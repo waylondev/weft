@@ -174,6 +174,28 @@ class PlayerViewModel(
         }
     }
 
+    /**
+     * 播完之后写历史。
+     *
+     * 这里**不能**用当前位置（= 时长）落盘：那样下次从首页/详情页点进来，
+     * 续播位置就是片尾，播放器一开就直接结束，等于把这条内容变成了"看不了"。
+     * 正确语义是"看完了，下次从头"。
+     */
+    fun markFinished(durationMs: Long) {
+        if (_state.value.isLive) return
+        savedPositionMs = 0
+        val entry = HistoryEntry(
+            providerId = request.mediaId.providerId,
+            mediaId = request.mediaId.value,
+            title = request.title,
+            episodeId = request.episodeId,
+            episodeTitle = request.title,
+            positionMs = 0,
+            durationMs = durationMs,
+        )
+        viewModelScope.launch { store.recordProgress(entry) }
+    }
+
     /** 播完该不该自动切下一集：设置允许且有下一集。 */
     fun nextRequest(): dev.waylon.weft.tv.di.PlayerRequest? =
         if (_state.value.autoplayNext) request.next() else null

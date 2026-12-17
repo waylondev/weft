@@ -514,9 +514,18 @@ fun PlayerScreen(
                         }
 
                         override fun onPlaybackStateChanged(playbackState: Int) {
+                            // 首页/我的 传来的续播点可能落在片尾（历史旧数据）：
+                            // 一开就结束比从头播更糟，这里兜一次底
+                            if (playbackState == Player.STATE_READY &&
+                                duration > 0 &&
+                                currentPosition >= duration - 5_000 &&
+                                !ended
+                            ) {
+                                seekTo(0)
+                            }
                             if (playbackState == Player.STATE_ENDED) {
-                                // 播完先落一次进度（否则下一集会从上一次的 10s 节拍点续播）
-                                vm.saveProgress(durationMs, durationMs)
+                                // 播完按"看完了"落盘，而不是把片尾写成续播点
+                                vm.markFinished(durationMs)
                                 val next = vm.nextRequest()
                                 if (next != null) {
                                     onPlayNext(next)

@@ -46,7 +46,7 @@ class DetailViewModel(
                             loading = false,
                             detail = detail,
                             favorite = mediaId.toString() in store.favoriteKeys(),
-                            resumeMs = store.progressOf(mediaId.toString())?.positionMs ?: 0,
+                            resumeMs = store.progressOf(mediaId.toString())?.resumePosition() ?: 0,
                         )
                     }
                 }

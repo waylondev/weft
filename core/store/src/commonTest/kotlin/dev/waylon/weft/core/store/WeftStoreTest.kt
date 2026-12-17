@@ -133,3 +133,33 @@ class WeftStoreTest {
         assertTrue(reopened.settings.value.recentSearches.isEmpty())
     }
 }
+
+class ResumePositionTest {
+
+    private fun entry(position: Long, duration: Long) = HistoryEntry(
+        providerId = "bilibili",
+        mediaId = "BV1",
+        title = "t",
+        positionMs = position,
+        durationMs = duration,
+    )
+
+    @Test
+    fun finishedEntryStartsFromBeginning() {
+        // 播完写成 position=duration 是最容易犯的错：留着会让这条内容一点就结束
+        assertEquals(0L, entry(600_000, 600_000).resumePosition())
+        // 离片尾 5 秒内也算看完
+        assertEquals(0L, entry(597_000, 600_000).resumePosition())
+    }
+
+    @Test
+    fun normalPositionIsKept() {
+        assertEquals(120_000L, entry(120_000, 600_000).resumePosition())
+    }
+
+    @Test
+    fun missingDurationFallsBackToStart() {
+        assertEquals(0L, entry(120_000, 0).resumePosition())
+        assertEquals(0L, entry(0, 600_000).resumePosition())
+    }
+}

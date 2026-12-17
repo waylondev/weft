@@ -17,8 +17,20 @@ data class HistoryEntry(
     val isLive: Boolean = false,
 ) {
     val key: String get() = "$providerId:$mediaId"
+
     val progress: Float
         get() = if (durationMs <= 0) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+
+    /**
+     * 该从哪里续播。
+     *
+     * 离片尾不足 5 秒视为"已看完"，从头开始——否则从首页点进来会停在片尾，
+     * 播放器一开就结束，这条内容等于打不开了。历史里的脏数据也靠这条兜底。
+     */
+    fun resumePosition(): Long {
+        if (durationMs <= 0 || positionMs <= 0) return 0
+        return if (positionMs >= durationMs - 5_000) 0 else positionMs
+    }
 }
 
 @Serializable
