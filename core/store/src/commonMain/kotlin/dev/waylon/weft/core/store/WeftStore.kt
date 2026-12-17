@@ -103,6 +103,8 @@ class WeftStore(
 
     suspend fun clearRecentSearches() = updateSettings { it.copy(recentSearches = emptyList()) }
 
+    suspend fun setDanmakuEnabled(enabled: Boolean) = updateSettings { it.copy(danmakuEnabled = enabled) }
+
     suspend fun clearHistory() = mutate {
         _history.value = emptyList()
         write(FILE_HISTORY, emptyList<HistoryEntry>())

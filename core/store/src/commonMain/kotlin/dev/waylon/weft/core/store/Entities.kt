@@ -50,6 +50,8 @@ data class AppSettings(
     val showDemoSource: Boolean = true,
     /** 第三方源的登录态（如 bili 的 SESSDATA cookie）。按 providerId 存，Provider 自己不认识存储。 */
     val providerSessions: Map<String, String> = emptyMap(),
+    /** 弹幕开关。默认开：B 站内容没弹幕就像少了半条命，但用户随时能关。 */
+    val danmakuEnabled: Boolean = true,
     /** 最近搜索词，最新在前，最多 [RECENT_SEARCH_LIMIT] 个。电视端打字贵，这个列表是主入口。 */
     val recentSearches: List<String> = emptyList(),
 ) {

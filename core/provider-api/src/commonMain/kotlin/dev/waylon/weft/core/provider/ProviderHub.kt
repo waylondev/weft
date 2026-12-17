@@ -1,6 +1,7 @@
 package dev.waylon.weft.core.provider
 
 import dev.waylon.weft.core.model.Capability
+import dev.waylon.weft.core.model.DanmakuComment
 import dev.waylon.weft.core.model.FeedSection
 import dev.waylon.weft.core.model.MediaDetail
 import dev.waylon.weft.core.model.MediaId
@@ -29,6 +30,7 @@ class ProviderHub(
     private val homeTimeoutMs: Long = 18_000,
     private val searchTimeoutMs: Long = 10_000,
     private val resolveTimeoutMs: Long = 8_000,
+    private val danmakuTimeoutMs: Long = 8_000,
 ) {
 
     private val all: List<VideoProvider> = providers
@@ -96,6 +98,21 @@ class ProviderHub(
             items = items,
             hasMore = pages.any { it.nextPage != null },
         )
+    }
+
+    /**
+     * 取某个内容的弹幕。不支持弹幕的源返回空，失败也返回空——
+     * 弹幕是叠加层，拿不到不能影响播放。
+     */
+    suspend fun danmaku(id: MediaId): List<DanmakuComment> {
+        val provider = provider(id.providerId) as? DanmakuProvider ?: return emptyList()
+        return try {
+            withTimeout(danmakuTimeoutMs) { provider.danmaku(id) }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Throwable) {
+            emptyList()
+        }
     }
 
     /**

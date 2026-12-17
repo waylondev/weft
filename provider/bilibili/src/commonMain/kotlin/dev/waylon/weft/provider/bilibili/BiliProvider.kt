@@ -6,12 +6,14 @@ import dev.waylon.weft.core.model.Episode
 import dev.waylon.weft.core.model.FeedPage
 import dev.waylon.weft.core.model.FeedSection
 import dev.waylon.weft.core.model.MediaDetail
+import dev.waylon.weft.core.model.DanmakuComment
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.PlaybackSpec
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.network.WeftHttp
+import dev.waylon.weft.core.provider.DanmakuProvider
 import dev.waylon.weft.core.provider.SearchDiscovery
 import dev.waylon.weft.core.provider.VideoProvider
 import kotlinx.coroutines.async
@@ -27,7 +29,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class BiliProvider(
     private val http: WeftHttp = WeftHttp(),
-) : VideoProvider, SearchDiscovery {
+) : VideoProvider, SearchDiscovery, DanmakuProvider {
 
     private val api = BiliApi(http)
 
@@ -69,7 +71,8 @@ class BiliProvider(
 
     override val displayName: String = "哔哩哔哩"
 
-    override val capabilities: Set<Capability> = setOf(Capability.FEED, Capability.SEARCH)
+    override val capabilities: Set<Capability> =
+        setOf(Capability.FEED, Capability.SEARCH, Capability.DANMAKU)
 
     override suspend fun home(): List<FeedSection> {
         val now = clock()
@@ -134,6 +137,14 @@ class BiliProvider(
         }
         hotCache = now to fetched
         return fetched.take(limit)
+    }
+
+    override suspend fun danmaku(id: MediaId): List<DanmakuComment> {
+        // bili 的集 id 形如 "BV1xx|cid"；cid 是弹幕的唯一锚点
+        val cid = id.value.substringAfter('|', missingDelimiterValue = "").toLongOrNull()
+            ?: id.value.toLongOrNull()
+            ?: return emptyList()
+        return runCatching { api.danmaku(cid) }.getOrElse { emptyList() }
     }
 
     override suspend fun detail(id: MediaId): MediaDetail {

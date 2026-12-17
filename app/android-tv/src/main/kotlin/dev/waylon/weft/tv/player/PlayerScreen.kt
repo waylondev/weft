@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Comment
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
@@ -268,6 +269,14 @@ fun PlayerScreen(request: PlayerRequest, onExit: () -> Unit) {
             })
         }
         add(OsdAction(Icons.Rounded.AspectRatio, "画面 ${ASPECT_LABELS[aspectIndex]}") { openPanel(Panel.Aspect) })
+        if (state.danmaku.isNotEmpty()) {
+            add(
+                OsdAction(
+                    icon = Icons.Rounded.Comment,
+                    label = "弹幕 ${if (state.danmakuEnabled) "开" else "关"}",
+                ) { vm.setDanmakuEnabled(!state.danmakuEnabled) },
+            )
+        }
         add(OsdAction(Icons.Rounded.ArrowBack, "退出") { saveAndExit() })
     }
 
@@ -619,6 +628,17 @@ fun PlayerScreen(request: PlayerRequest, onExit: () -> Unit) {
             },
             modifier = Modifier.fillMaxSize(),
         )
+
+        // 弹幕叠在画面之上、控制层之下：开控制条时它不该被挡住，也不该挡住按钮
+        if (state.danmakuEnabled && state.danmaku.isNotEmpty() && state.error == null) {
+            DanmakuLayer(
+                comments = state.danmaku,
+                positionProvider = { player?.currentPosition ?: 0L },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+            )
+        }
 
         if (state.loading) LoadingPane(label = "正在解析播放地址…")
 

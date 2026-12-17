@@ -160,6 +160,19 @@ internal class BiliApi(private val http: WeftHttp) {
         return parseBiliHotKeywords(body)
     }
 
+    /**
+     * 弹幕。`list.so` 一次给整段视频（上限约 1200-1500 条），对电视端足够：
+     * 分 P 视频每 P 一个 cid，天然对齐。
+     */
+    suspend fun danmaku(cid: Long): List<dev.waylon.weft.core.model.DanmakuComment> {
+        val body = http.getText(
+            "$API/x/v1/dm/list.so?oid=$cid",
+            headers = headers() + mapOf("Referer" to "https://www.bilibili.com"),
+            timeoutMs = 12_000,
+        )
+        return BiliDanmakuParser.parse(body)
+    }
+
     suspend fun pages(bvid: String): List<BiliPage> {
         val body = http.getText("$API/x/player/pagelist?bvid=$bvid", headers())
         val root = root(body)

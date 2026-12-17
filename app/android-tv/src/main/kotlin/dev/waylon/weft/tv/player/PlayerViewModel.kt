@@ -2,6 +2,7 @@ package dev.waylon.weft.tv.player
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.waylon.weft.core.model.DanmakuComment
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.PlaybackCandidate
 import dev.waylon.weft.core.model.PlaybackPrefs
@@ -40,6 +41,10 @@ class PlayerViewModel(
         val startPositionMs: Long = 0,
         val isLive: Boolean = false,
         val title: String = "",
+        /** 弹幕；空表示这个源/这个视频没有。 */
+        val danmaku: List<DanmakuComment> = emptyList(),
+        /** 开关的持久化值，进页面时从设置里读。 */
+        val danmakuEnabled: Boolean = true,
         val error: String? = null,
     ) {
         val candidate: PlaybackCandidate? get() = candidates.getOrNull(index)
@@ -64,6 +69,7 @@ class PlayerViewModel(
             val target = request.episodeId?.let { MediaId(request.mediaId.providerId, it) } ?: request.mediaId
             runCatching { hub.resolve(target, Quality.AUTO) }
                 .onSuccess { spec ->
+                    loadDanmaku(target)
                     val plan = PlaybackPlanner.plan(spec, PlaybackPrefs())
                     _state.update {
                         it.copy(
@@ -81,6 +87,21 @@ class PlayerViewModel(
                 .onFailure { error ->
                     _state.update { it.copy(loading = false, error = error.toUserMessage()) }
                 }
+        }
+    }
+
+    /**
+     * 弹幕单独拉，不阻塞起播：拿不到就是没有，播放照常。
+     * 用户关掉弹幕时不请求——不是每次都要为看不见的东西付流量。
+     */
+    private fun loadDanmaku(target: MediaId) {
+        viewModelScope.launch {
+            store.load()
+            val enabled = store.settings.value.danmakuEnabled
+            _state.update { it.copy(danmakuEnabled = enabled) }
+            if (!enabled) return@launch
+            val comments = hub.danmaku(target)
+            _state.update { it.copy(danmaku = comments) }
         }
     }
 
@@ -117,6 +138,12 @@ class PlayerViewModel(
                 it.copy(error = "所有播放地址都失败了。可能是网络问题，或这个源已经失效。")
             }
         }
+    }
+
+    /** 弹幕开关落盘：下次进任何视频都沿用这个选择。 */
+    fun setDanmakuEnabled(enabled: Boolean) {
+        _state.update { it.copy(danmakuEnabled = enabled) }
+        viewModelScope.launch { store.setDanmakuEnabled(enabled) }
     }
 
     fun updatePosition(positionMs: Long) {
