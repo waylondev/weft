@@ -1,0 +1,86 @@
+package dev.waylon.weft.tv.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.waylon.weft.core.model.MediaDetail
+import dev.waylon.weft.core.model.MediaId
+import dev.waylon.weft.core.model.ProviderError
+import dev.waylon.weft.core.provider.ProviderHub
+import dev.waylon.weft.core.store.FavoriteEntry
+import dev.waylon.weft.core.store.WeftStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+class DetailViewModel(
+    private val hub: ProviderHub,
+    private val store: WeftStore,
+    private val mediaId: MediaId,
+) : ViewModel() {
+
+    data class UiState(
+        val loading: Boolean = true,
+        val detail: MediaDetail? = null,
+        val favorite: Boolean = false,
+        val error: String? = null,
+        val resumeMs: Long = 0,
+    )
+
+    private val _state = MutableStateFlow(UiState())
+    val state: StateFlow<UiState> = _state.asStateFlow()
+
+    init {
+        load()
+    }
+
+    fun load() {
+        viewModelScope.launch {
+            store.load()
+            _state.update { it.copy(loading = true, error = null) }
+            runCatching { hub.detail(mediaId) }
+                .onSuccess { detail ->
+                    _state.update {
+                        it.copy(
+                            loading = false,
+                            detail = detail,
+                            favorite = mediaId.toString() in store.favoriteKeys(),
+                            resumeMs = store.progressOf(mediaId.toString())?.positionMs ?: 0,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _state.update { it.copy(loading = false, error = error.toUserMessage()) }
+                }
+        }
+    }
+
+    fun toggleFavorite() {
+        val detail = _state.value.detail ?: return
+        viewModelScope.launch {
+            val added = store.toggleFavorite(
+                FavoriteEntry(
+                    providerId = mediaId.providerId,
+                    mediaId = mediaId.value,
+                    title = detail.title,
+                    posterUrl = detail.posterUrl,
+                    year = detail.year,
+                ),
+            )
+            _state.update { it.copy(favorite = added) }
+        }
+    }
+}
+
+/** 错误按类型给话术，不把上游原文丢给用户。 */
+fun Throwable.toUserMessage(): String = when (this) {
+    is ProviderError.AuthRequired -> "这个源需要登录，暂时不支持。"
+    is ProviderError.RegionBlocked -> "该内容在当前网络下不可访问。"
+    is ProviderError.RateLimited -> "请求太频繁，稍后再试。"
+    is ProviderError.NotFound -> "内容不存在或已被移除。"
+    is ProviderError.UpstreamChanged -> "上游接口有变化，这个源可能需要更新。"
+    is ProviderError.Timeout -> "请求超时，检查网络后重试。"
+    is ProviderError.Network -> "网络不可用，检查网络后重试。"
+    else -> message ?: "未知错误"
+}

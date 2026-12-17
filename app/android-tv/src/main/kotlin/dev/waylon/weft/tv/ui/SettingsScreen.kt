@@ -1,0 +1,156 @@
+package dev.waylon.weft.tv.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.waylon.weft.ui.tokens.WeftColors
+import dev.waylon.weft.ui.tokens.WeftDimen
+import dev.waylon.weft.ui.tokens.WeftType
+import dev.waylon.weft.ui.tv.ButtonTone
+import dev.waylon.weft.ui.tv.FocusableSurface
+import dev.waylon.weft.ui.tv.WeftButton
+
+@Composable
+fun SettingsScreen(
+    vm: SettingsViewModel,
+    onOpenAccount: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {},
+) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(WeftColors.Void)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = WeftDimen.ScreenPadding),
+    ) {
+        Spacer(Modifier.height(40.dp))
+        Text("设置", style = WeftType.Display.copy(fontSize = 42.sp), color = WeftColors.TextPrimary)
+        Spacer(Modifier.height(6.dp))
+        Text("播放偏好与本地数据", style = WeftType.Body, color = WeftColors.TextSecondary)
+
+        Spacer(Modifier.height(34.dp))
+        SettingRow(
+            title = "清晰度上限",
+            description = "只影响候选排序；若该内容只有超上限的地址，仍会正常播放",
+            value = settings.maxQuality.label,
+            onClick = vm::cycleQuality,
+        )
+        Spacer(Modifier.height(14.dp))
+        SettingRow(
+            title = "自动连播",
+            description = "多集内容播放结束后自动进入下一集",
+            value = if (settings.autoplayNext) "开" else "关",
+            onClick = vm::toggleAutoplay,
+        )
+        Spacer(Modifier.height(14.dp))
+        SettingRow(
+            title = "分批候选策略",
+            description = "首选 HLS、丢弃 AV1（电视盒子对 AV1 支持参差）",
+            value = "默认",
+            onClick = {},
+        )
+
+        Spacer(Modifier.height(34.dp))
+        Text("账号", style = WeftType.Title, color = WeftColors.TextPrimary)
+        Spacer(Modifier.height(12.dp))
+        SettingRow(
+            title = "哔哩哔哩 · 扫码登录",
+            description = "电视上没法打字：手机扫一扫把登录态带过来，解锁 1080P 请求",
+            value = if (settings.providerSessions.containsKey("bili")) "已登录" else "未登录",
+            onClick = onOpenAccount,
+        )
+
+        Spacer(Modifier.height(34.dp))
+        Text("诊断", style = WeftType.Title, color = WeftColors.TextPrimary)
+        Spacer(Modifier.height(12.dp))
+        SettingRow(
+            title = "真机自检与日志",
+            description = "设备 / 解码器 / 起播耗时 / 丢帧，一屏可拍照；也可用浏览器取日志",
+            value = "打开",
+            onClick = onOpenDiagnostics,
+        )
+
+        Spacer(Modifier.height(34.dp))
+        Text("本地数据", style = WeftType.Title, color = WeftColors.TextPrimary)
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            WeftButton(
+                text = "清空观看记录",
+                icon = Icons.Rounded.Delete,
+                tone = ButtonTone.Ghost,
+                onClick = vm::clearHistory,
+            )
+        }
+
+        Spacer(Modifier.height(40.dp))
+        Text("关于", style = WeftType.Title, color = WeftColors.TextPrimary)
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "Weft 是 loom 家族的名字：织机是 loom，纬线是 weft。\n" +
+                "把多个视频源织进同一块屏幕——薄壳 + 可插拔 Provider，业务逻辑全在纯 Kotlin 层。",
+            style = WeftType.Body,
+            color = WeftColors.TextSecondary,
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "版本 ${dev.waylon.weft.tv.BuildConfig.VERSION_NAME} · Compose for TV · Media3",
+            style = WeftType.Mono,
+            color = WeftColors.TextDisabled,
+        )
+        Spacer(Modifier.height(60.dp))
+    }
+}
+
+@Composable
+private fun SettingRow(
+    title: String,
+    description: String,
+    value: String,
+    onClick: () -> Unit,
+) {
+    FocusableSurface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        focusScale = 1.01f,
+        glow = false,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = WeftType.Title.copy(fontSize = 20.sp), color = WeftColors.TextPrimary)
+                Spacer(Modifier.height(4.dp))
+                Text(description, style = WeftType.Mono.copy(fontSize = 14.sp), color = WeftColors.TextSecondary)
+            }
+            Spacer(Modifier.width(20.dp))
+            Text(value, style = WeftType.Label.copy(fontSize = 16.sp), color = WeftColors.Accent)
+        }
+    }
+}

@@ -1,0 +1,176 @@
+package dev.waylon.weft.core.store
+
+import dev.waylon.weft.core.model.Quality
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import okio.FileSystem
+import okio.Path
+import kotlin.random.Random
+
+/**
+ * 本地状态仓库：收藏、观看进度、设置。
+ *
+ * 用 JSON 文件而不是数据库：当前数据量在千条以内，读写都是全量，
+ * 换取零迁移成本与可直接排查的落盘格式。切 SQLDelight 的触发条件是
+ * 「历史超过 5000 条」或「需要按字段查询」，届时只需替换本类实现。
+ */
+class WeftStore(
+    private val root: Path,
+    private val nowMs: () -> Long,
+    private val fs: FileSystem = FileSystem.SYSTEM,
+    private val json: Json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        prettyPrint = false
+    },
+) {
+
+    private val mutex = Mutex()
+    private val loaded = MutableStateFlow(false)
+
+    private val _history = MutableStateFlow<List<HistoryEntry>>(emptyList())
+    val history: StateFlow<List<HistoryEntry>> = _history.asStateFlow()
+
+    private val _favorites = MutableStateFlow<List<FavoriteEntry>>(emptyList())
+    val favorites: StateFlow<List<FavoriteEntry>> = _favorites.asStateFlow()
+
+    private val _settings = MutableStateFlow(AppSettings())
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    val isLoaded: StateFlow<Boolean> = loaded.asStateFlow()
+
+    fun favoriteKeys(): Set<String> = _favorites.value.map { it.key }.toSet()
+
+    /** 登录态写入：value 为空即清除。 */
+    suspend fun setProviderSession(providerId: String, value: String?) = updateSettings { settings ->
+        val next = if (value.isNullOrBlank()) {
+            settings.providerSessions - providerId
+        } else {
+            settings.providerSessions + (providerId to value)
+        }
+        settings.copy(providerSessions = next)
+    }
+
+    suspend fun load() = mutex.withLock {
+        if (loaded.value) return@withLock
+        fs.createDirectories(root)
+        _history.value = readList<HistoryEntry>(FILE_HISTORY)
+        _favorites.value = readList<FavoriteEntry>(FILE_FAVORITES)
+        _settings.value = read<AppSettings>(FILE_SETTINGS) ?: AppSettings()
+        loaded.value = true
+    }
+
+    /** 记录进度；同一内容的旧记录会被覆盖并顶到最前。 */
+    suspend fun recordProgress(entry: HistoryEntry) = mutate {
+        val stamped = entry.copy(updatedAt = nowMs())
+        val next = (listOf(stamped) + _history.value.filterNot { it.key == stamped.key })
+            .take(MAX_HISTORY)
+        _history.value = next
+        write(FILE_HISTORY, next)
+    }
+
+    suspend fun progressOf(key: String): HistoryEntry? = _history.value.firstOrNull { it.key == key }
+
+    suspend fun removeHistory(key: String) = mutate {
+        val next = _history.value.filterNot { it.key == key }
+        _history.value = next
+        write(FILE_HISTORY, next)
+    }
+
+    suspend fun clearHistory() = mutate {
+        _history.value = emptyList()
+        write(FILE_HISTORY, emptyList<HistoryEntry>())
+    }
+
+    suspend fun toggleFavorite(entry: FavoriteEntry): Boolean = mutateReturning {
+        val exists = _favorites.value.any { it.key == entry.key }
+        val next = if (exists) {
+            _favorites.value.filterNot { it.key == entry.key }
+        } else {
+            listOf(entry.copy(addedAt = nowMs())) + _favorites.value
+        }
+        _favorites.value = next
+        write(FILE_FAVORITES, next)
+        !exists
+    }
+
+    suspend fun updateSettings(transform: (AppSettings) -> AppSettings) = mutate {
+        val next = transform(_settings.value)
+        _settings.value = next
+        write(FILE_SETTINGS, next)
+    }
+
+    suspend fun setProviderEnabled(providerId: String, enabled: Boolean) = updateSettings {
+        it.copy(providerEnabled = it.providerEnabled + (providerId to enabled))
+    }
+
+    suspend fun addPlaylist(name: String, url: String): PlaylistConfig = mutateReturning {
+        val config = PlaylistConfig(
+            id = "pl-" + Random.nextLong(1_000_000).toString(36),
+            name = name.ifBlank { displayNameFor(url) },
+            url = url.trim(),
+        )
+        val next = _settings.value.copy(playlists = _settings.value.playlists + config)
+        _settings.value = next
+        write(FILE_SETTINGS, next)
+        config
+    }
+
+    /** 播单默认名取主机名（可带一级路径），比裸 URL 更适合当标题。 */
+    private fun displayNameFor(url: String): String {
+        val withoutScheme = url.substringAfter("://", url)
+        val host = withoutScheme.substringBefore('/')
+        val tail = withoutScheme.substringAfter('/', "").trim('/').substringBefore('/')
+        val base = if (tail.isBlank()) host else "$host/$tail"
+        return base.take(32).ifBlank { url.take(24) }
+    }
+
+    suspend fun removePlaylist(id: String) = updateSettings {
+        it.copy(playlists = it.playlists.filterNot { config -> config.id == id })
+    }
+
+    private suspend fun mutate(block: suspend () -> Unit) {
+        mutex.withLock { ensureLoaded(); block() }
+    }
+
+    private suspend fun <T> mutateReturning(block: suspend () -> T): T =
+        mutex.withLock { ensureLoaded(); block() }
+
+    private suspend fun ensureLoaded() {
+        if (loaded.value) return
+        fs.createDirectories(root)
+        _history.value = readList(FILE_HISTORY)
+        _favorites.value = readList(FILE_FAVORITES)
+        _settings.value = read(FILE_SETTINGS) ?: AppSettings()
+        loaded.value = true
+    }
+
+    private inline fun <reified T> readList(name: String): List<T> = read<List<T>>(name) ?: emptyList()
+
+    private inline fun <reified T> read(name: String): T? {
+        val path = root / name
+        if (!fs.exists(path)) return null
+        return runCatching { json.decodeFromString<T>(fs.read(path) { readUtf8() }) }.getOrNull()
+    }
+
+    private inline fun <reified T> write(name: String, value: T) {
+        val target = root / name
+        val tmp = root / "$name.tmp"
+        fs.write(tmp) { writeUtf8(json.encodeToString(value)) }
+        fs.atomicMove(tmp, target)
+    }
+
+    private companion object {
+        const val FILE_HISTORY = "history.json"
+        const val FILE_FAVORITES = "favorites.json"
+        const val FILE_SETTINGS = "settings.json"
+        const val MAX_HISTORY = 300
+    }
+}
+
+/** 设置页需要的默认质量展示顺序。 */
+val QualityOptions: List<Quality> = listOf(Quality.AUTO, Quality.FHD, Quality.HD, Quality.SD)

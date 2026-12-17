@@ -1,0 +1,84 @@
+package dev.waylon.weft.ui.tv
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.waylon.weft.ui.tokens.WeftColors
+import dev.waylon.weft.ui.tokens.WeftType
+
+enum class ButtonTone { Primary, Ghost }
+
+@Composable
+fun WeftButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    tone: ButtonTone = ButtonTone.Primary,
+    focusRequester: FocusRequester? = null,
+) {
+    val shape = RoundedCornerShape(50)
+    FocusableSurface(
+        onClick = onClick,
+        modifier = modifier.height(52.dp),
+        shape = shape,
+        focusScale = 1.04f,
+        glow = false,
+        focusRequester = focusRequester,
+        focusBorderColor = if (tone == ButtonTone.Primary) Color.White else WeftColors.Accent,
+    ) {
+        Row(
+            modifier = Modifier
+                .background(
+                    if (tone == ButtonTone.Primary) WeftColors.Accent else Color.White.copy(alpha = 0.10f),
+                )
+                .padding(horizontal = 26.dp)
+                .height(52.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            icon?.let {
+                Icon(
+                    imageVector = it,
+                    contentDescription = null,
+                    tint = if (tone == ButtonTone.Primary) WeftColors.Void else WeftColors.TextPrimary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            // TV 按钮永远单行：一旦换行（如「返回」拆成两行）整行高度会塌，很难看
+            Text(
+                text = text,
+                style = WeftType.Label.copy(fontSize = 16.sp),
+                color = if (tone == ButtonTone.Primary) WeftColors.Void else WeftColors.TextPrimary,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+fun MetaChip(text: String, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .border(1.dp, WeftColors.Outline, RoundedCornerShape(6.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Text(text = text, style = WeftType.Mono, color = WeftColors.TextSecondary)
+    }
+}

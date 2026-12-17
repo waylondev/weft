@@ -1,0 +1,95 @@
+package dev.waylon.weft.core.provider
+
+import dev.waylon.weft.core.model.FeedSection
+import dev.waylon.weft.core.model.MediaDetail
+import dev.waylon.weft.core.model.MediaId
+import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.model.PlaybackSpec
+import dev.waylon.weft.core.model.ProviderError
+import dev.waylon.weft.core.model.Quality
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeout
+
+/**
+ * 多源聚合。
+ *
+ * 规则：
+ * 1. 任一 provider 失败或超时都不得拖垮整页，失败源直接缺席（错误由上层按源单独提示）。
+ * 2. 分区 key 追加 providerId 前缀，避免不同源撞车导致滚动位置串位。
+ * 3. 所有并发都有硬超时，超时视为该源不可用，不做无限等待。
+ */
+class ProviderHub(
+    providers: List<VideoProvider>,
+    private val enabledIds: () -> Set<String>,
+    private val homeTimeoutMs: Long = 18_000,
+    private val searchTimeoutMs: Long = 10_000,
+    private val resolveTimeoutMs: Long = 8_000,
+) {
+
+    private val all: List<VideoProvider> = providers
+
+    fun descriptors(): List<ProviderDescriptor> = all.map {
+        ProviderDescriptor(it.id, it.displayName, it.capabilities)
+    }
+
+    fun active(): List<VideoProvider> {
+        val enabled = enabledIds()
+        return all.filter { it.id in enabled }
+    }
+
+    fun provider(id: String): VideoProvider? = all.firstOrNull { it.id == id }
+
+    suspend fun home(): List<FeedSection> = coroutineScope {
+        val jobs = active().map { provider ->
+            async {
+                val sections = runCatching {
+                    withTimeout(homeTimeoutMs) { provider.home() }
+                }.getOrElse { emptyList() }
+                sections.map { it.copy(key = "${provider.id}/${it.key}") }
+            }
+        }
+        jobs.awaitAll().flatten().filter { it.items.isNotEmpty() }
+    }
+
+    suspend fun search(query: String, page: Int = 1): List<MediaItem> {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return emptyList()
+        val targets = active().filter { dev.waylon.weft.core.model.Capability.SEARCH in it.capabilities }
+        return coroutineScope {
+            targets
+                .map { provider ->
+                    async {
+                        runCatching { withTimeout(searchTimeoutMs) { provider.search(keyword, page).items } }
+                            .getOrElse { emptyList() }
+                    }
+                }
+                .awaitAll()
+                .flatten()
+                .distinctBy { it.id.toString() }
+        }
+    }
+
+    suspend fun detail(id: MediaId): MediaDetail {
+        val provider = provider(id.providerId) ?: throw ProviderError.NotFound("未知源 ${id.providerId}")
+        return withProviderTimeout(homeTimeoutMs) { provider.detail(id) }
+    }
+
+    suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec {
+        val provider = provider(id.providerId) ?: throw ProviderError.NotFound("未知源 ${id.providerId}")
+        return withProviderTimeout(resolveTimeoutMs) { provider.resolve(id, quality) }
+    }
+
+    /**
+     * 超时必须转换成本模块的错误类型：
+     * TimeoutCancellationException 是 CancellationException，直接透出去会被上层当成「协程取消」静默吞掉。
+     */
+    private suspend fun <T> withProviderTimeout(timeoutMs: Long, block: suspend () -> T): T =
+        try {
+            withTimeout(timeoutMs) { block() }
+        } catch (e: TimeoutCancellationException) {
+            throw ProviderError.Timeout("源响应超过 ${timeoutMs}ms")
+        }
+}

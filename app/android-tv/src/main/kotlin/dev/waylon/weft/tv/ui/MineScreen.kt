@@ -1,0 +1,115 @@
+package dev.waylon.weft.tv.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.ui.tokens.WeftColors
+import dev.waylon.weft.ui.tokens.WeftDimen
+import dev.waylon.weft.ui.tokens.WeftType
+import dev.waylon.weft.ui.tv.ButtonTone
+import dev.waylon.weft.ui.tv.EmptyPane
+import dev.waylon.weft.ui.tv.PosterCard
+import dev.waylon.weft.ui.tv.WeftButton
+import dev.waylon.weft.ui.tv.WideCard
+
+@Composable
+fun MineScreen(
+    vm: MineViewModel,
+    onOpen: (MediaItem) -> Unit,
+    onResume: (MediaItem) -> Unit,
+) {
+    val state by vm.state.collectAsStateWithLifecycle()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(WeftColors.Void)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = WeftDimen.ScreenPadding),
+    ) {
+        Spacer(Modifier.height(40.dp))
+        Text("我的", style = WeftType.Display.copy(fontSize = 42.sp), color = WeftColors.TextPrimary)
+        Spacer(Modifier.height(6.dp))
+        Text("收藏与观看记录只保存在本机", style = WeftType.Body, color = WeftColors.TextSecondary)
+
+        Spacer(Modifier.height(36.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("收藏 · ${state.favorites.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
+            Spacer(Modifier.width(20.dp))
+        }
+        Spacer(Modifier.height(14.dp))
+        if (state.favorites.isEmpty()) {
+            EmptyPane(title = "还没有收藏", hint = "在详情页按「收藏」，这里会按最近收藏排序。")
+        } else {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
+                contentPadding = PaddingValues(vertical = 6.dp),
+            ) {
+                items(state.favorites, key = { "f-${it.id}" }) { item ->
+                    PosterCard(item = item, onClick = { onOpen(item) })
+                }
+            }
+        }
+
+        Spacer(Modifier.height(44.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("观看记录 · ${state.history.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
+            Spacer(Modifier.width(20.dp))
+            if (state.history.isNotEmpty()) {
+                WeftButton(
+                    text = "清空记录",
+                    icon = Icons.Rounded.Delete,
+                    tone = ButtonTone.Ghost,
+                    onClick = vm::clearHistory,
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        if (state.history.isEmpty()) {
+            EmptyPane(title = "还没有观看记录", hint = "播放任意内容后，这里会出现在哪里看到一半。")
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                state.history.forEach { item ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        WideCard(item = item, onClick = { onResume(item) })
+                        Spacer(Modifier.width(18.dp))
+                        Column {
+                            Text(item.title, style = WeftType.Body, color = WeftColors.TextPrimary)
+                            Text(
+                                text = "还剩 ${"%.0f".format((1f - (item.progress ?: 0f)) * 100)}%",
+                                style = WeftType.Mono,
+                                color = WeftColors.TextSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(60.dp))
+    }
+}

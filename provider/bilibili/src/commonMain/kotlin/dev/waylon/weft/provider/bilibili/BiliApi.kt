@@ -1,0 +1,393 @@
+package dev.waylon.weft.provider.bilibili
+
+import dev.waylon.weft.core.model.Container
+import dev.waylon.weft.core.model.PlaybackCandidate
+import dev.waylon.weft.core.model.ProviderError
+import dev.waylon.weft.core.network.WeftHttp
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.concurrent.Volatile
+
+/** 列表页需要的字段，刻意扁平。 */
+internal data class BiliVideo(
+    val bvid: String,
+    val title: String,
+    val cover: String,
+    val owner: String,
+    val durationSec: Int,
+    val views: Long?,
+    val category: String?,
+    val pubYear: Int?,
+    val cid: Long?,
+)
+
+/** 扫码登录：一张二维码（内容 + 轮询 key）。 */
+data class BiliQr(val url: String, val key: String)
+
+/** 扫码进度。B 站用 86101/86090/86038 表达，这里翻成四态。 */
+sealed interface BiliQrState {
+    data object Waiting : BiliQrState
+    data object Scanned : BiliQrState
+    data object Expired : BiliQrState
+    data class Confirmed(val cookie: String) : BiliQrState
+}
+
+/** 已登录账号的最小画像。 */
+data class BiliMe(val mid: Long, val name: String, val face: String)
+
+internal data class BiliPage(val cid: Long, val title: String, val durationSec: Int, val index: Int)
+
+internal data class BiliStream(
+    val candidates: List<PlaybackCandidate>,
+    val durationMs: Long,
+)
+
+/**
+ * B 站公开网页接口封装。
+ *
+ * 只用免登录可用的五个端点：热门、分区排行、搜索（WBI 签名）、分集列表、取流。
+ * 取流走 `fnval=1` 的 progressive MP4（durl），因为电视端不引入 DASH 合并的复杂度；
+ * 无登录态下最高 720P，这是平台侧限制，不造假。
+ */
+internal class BiliApi(private val http: WeftHttp) {
+
+    private var mixinKey: String? = null
+    private var mixinKeyAt: Long = 0
+
+    /** 指纹 cookie：不带 buvid3/buvid4 时，家用 IP 上部分 ranking 分区会被风控打 -352。 */
+    private var cookie: String? = null
+    private var cookieAt: Long = 0
+
+    /** 登录态 cookie（SESSDATA / bili_jct / DedeUserID）。为空即免登录模式，不伪造能力。 */
+    @Volatile
+    private var session: String? = null
+
+    fun setSession(value: String?) {
+        session = value?.takeIf { it.isNotBlank() }
+    }
+
+    val hasSession: Boolean get() = session != null
+
+    /** 二维码：generate 拿 url + key，poll 用 key 轮询。 */
+    suspend fun qrTicket(): BiliQr {
+        val body = http.getText("$PASSPORT/x/passport-login/web/qrcode/generate", headers())
+        val data = root(body)["data"] as? JsonObject ?: throw ProviderError.UpstreamChanged("二维码接口缺少 data")
+        val url = data.string("url").orEmpty()
+        val key = data.string("qrcode_key").orEmpty()
+        if (url.isBlank() || key.isBlank()) throw ProviderError.UpstreamChanged("二维码接口返回空值")
+        return BiliQr(url = url, key = key)
+    }
+
+    suspend fun qrPoll(key: String): BiliQrState {
+        val body = http.getText("$PASSPORT/x/passport-login/web/qrcode/poll?qrcode_key=$key", headers())
+        val data = root(body)["data"] as? JsonObject ?: return BiliQrState.Waiting
+        return when (data.int("code")) {
+            0 -> cookieFromCrossDomain(data.string("url"))
+                ?.let { BiliQrState.Confirmed(it) }
+                ?: BiliQrState.Expired
+            86090 -> BiliQrState.Scanned
+            86038 -> BiliQrState.Expired
+            else -> BiliQrState.Waiting
+        }
+    }
+
+    /** 用当前 cookie 换账号信息；未登录返回 null，不抛异常。 */
+    suspend fun me(): BiliMe? = runCatching {
+        val root = root(http.getText("$API/x/web-interface/nav", headers()))
+        if ((root.int("code") ?: -1) != 0) return@runCatching null
+        val data = root["data"] as? JsonObject ?: return@runCatching null
+        val mid = data.long("mid") ?: 0L
+        if (mid == 0L) return@runCatching null
+        BiliMe(
+            mid = mid,
+            name = data.string("uname").orEmpty().ifBlank { "已登录" },
+            face = data.string("face").orEmpty().replace("http://", "https://"),
+        )
+    }.getOrNull()
+
+    suspend fun popular(ps: Int = 18, pn: Int = 1): List<BiliVideo> {
+        val body = http.getText("$API/x/web-interface/popular?ps=$ps&pn=$pn", headers())
+        return parseVideoList(body, "data.list")
+    }
+
+    suspend fun ranking(rid: Int, ps: Int = 18): List<BiliVideo> {
+        val body = http.getText("$API/x/web-interface/ranking/v2?rid=$rid&type=all", headers())
+        return parseVideoList(body, "data.list").take(ps)
+    }
+
+    suspend fun search(keyword: String, page: Int): List<BiliVideo> {
+        val query = runCatching {
+            val key = key()
+            Wbi.sign(
+                params = mapOf(
+                    "search_type" to "video",
+                    "keyword" to keyword,
+                    "page" to page.toString(),
+                ),
+                mixinKey = key,
+                timestampSec = nowSec(),
+            )
+        }.getOrElse {
+            // 拿不到密钥时退回老接口，失败也不影响其它分区
+            "search_type=video&keyword=${Wbi.encode(keyword)}&page=$page"
+        }
+        val body = http.getText("$API/x/web-interface/wbi/search/type?$query", headers())
+        return parseVideoList(body, "data.result")
+    }
+
+    suspend fun pages(bvid: String): List<BiliPage> {
+        val body = http.getText("$API/x/player/pagelist?bvid=$bvid", headers())
+        val root = root(body)
+        val array = root["data"] as? JsonArray ?: return emptyList()
+        return array.mapIndexedNotNull { index, element ->
+            val node = element as? JsonObject ?: return@mapIndexedNotNull null
+            val cid = node.long("cid") ?: return@mapIndexedNotNull null
+            BiliPage(
+                cid = cid,
+                title = node.string("part").orEmpty().ifBlank { "P${index + 1}" },
+                durationSec = node.int("duration") ?: 0,
+                index = index + 1,
+            )
+        }
+    }
+
+    /** 取流：先按 1080P 试，再按平台实际允许的最高档补一条降级候选。 */
+    suspend fun stream(bvid: String, cid: Long): BiliStream {
+        val high = playurl(bvid, cid, qn = 80)
+        val quality = high.int("quality") ?: 0
+        val durl = high["durl"] as? JsonArray ?: throw ProviderError.NotFound("该视频没有可播放地址")
+
+        val primary = toCandidate(durl, quality)
+        val fallback = if (quality > 32) {
+            runCatching { playurl(bvid, cid, qn = 32) }
+                .getOrNull()
+                ?.let { low ->
+                    val lowQuality = low.int("quality") ?: 0
+                    if (lowQuality in 1 until quality) toCandidate(low["durl"] as? JsonArray ?: JsonArray(emptyList()), lowQuality)
+                    else null
+                }
+        } else {
+            null
+        }
+
+        val candidates = listOfNotNull(primary, fallback)
+        if (candidates.isEmpty()) throw ProviderError.NotFound("没有可播放地址")
+        return BiliStream(candidates = candidates, durationMs = high.long("timelength") ?: 0L)
+    }
+
+    private suspend fun playurl(bvid: String, cid: Long, qn: Int): JsonObject {
+        val url = "$API/x/player/playurl?bvid=$bvid&cid=$cid&qn=$qn&fnval=1&fourk=1"
+        val body = http.getText(url, headers())
+        val root = root(body)
+        val code = root.int("code") ?: -1
+        if (code != 0) {
+            val message = root.string("message").orEmpty()
+            throw when (code) {
+                -403 -> ProviderError.RegionBlocked("该视频仅限特定地区播放")
+                -404 -> ProviderError.NotFound("视频不存在或已下架")
+                -10403 -> ProviderError.RegionBlocked("该视频在当前地区不可用")
+                else -> ProviderError.UpstreamChanged("playurl 返回 $code $message")
+            }
+        }
+        return root["data"] as? JsonObject ?: throw ProviderError.UpstreamChanged("playurl 缺少 data")
+    }
+
+    private fun toCandidate(durl: JsonArray, quality: Int): PlaybackCandidate {
+        val parts = durl.mapNotNull { element ->
+            (element as? JsonObject)?.string("url")?.takeIf { it.isNotBlank() }
+        }
+        if (parts.isEmpty()) throw ProviderError.NotFound("取流地址为空")
+        val height = when (quality) {
+            120, 116, 112 -> 2160
+            80 -> 1080
+            74 -> 720
+            64 -> 720
+            32 -> 480
+            16 -> 360
+            else -> 0
+        }
+        return PlaybackCandidate(
+            url = parts.first(),
+            container = Container.PROGRESSIVE,
+            videoCodec = "avc1",
+            height = height.takeIf { it > 0 },
+            headers = STREAM_HEADERS,
+            segments = if (parts.size > 1) parts else emptyList(),
+        )
+    }
+
+    /** 懒加载指纹 cookie；拿不到就退回无 cookie 请求，不阻塞首页。登录态叠加在最外层。 */
+    private suspend fun headers(): Map<String, String> {
+        val extra = session
+        val cached = cookie
+        if (cached != null && nowMs() - cookieAt < COOKIE_TTL_MS) return withCookies(cached, extra)
+        val value = runCatching {
+            val body = http.getText("$API/x/frontend/finger/spi", HEADERS)
+            val data = root(body)["data"] as? JsonObject ?: return@runCatching null
+            val b3 = data.string("b_3")
+            val b4 = data.string("b_4")
+            if (b3.isNullOrBlank()) null else "buvid3=$b3" + (if (b4.isNullOrBlank()) "" else "; buvid4=$b4")
+        }.getOrNull()
+        if (value == null) return withCookies(null, extra)
+        cookie = value
+        cookieAt = nowMs()
+        return withCookies(value, extra)
+    }
+
+    private fun withCookies(fingerprint: String?, session: String?): Map<String, String> {
+        val merged = listOfNotNull(
+            fingerprint?.takeIf { it.isNotBlank() },
+            session?.takeIf { it.isNotBlank() },
+        ).joinToString("; ")
+        return if (merged.isBlank()) {
+            HEADERS + BOOK_COOKIE_FALLBACK
+        } else {
+            HEADERS + BOOK_COOKIE_FALLBACK + ("Cookie" to merged)
+        }
+    }
+
+    private suspend fun key(): String {
+        val cached = mixinKey
+        val fresh = cached != null && nowMs() - mixinKeyAt < KEY_TTL_MS
+        if (fresh && cached != null) return cached
+        val body = http.getText("$API/x/web-interface/nav", headers())
+        val wbi = root(body)["data"]?.jsonObject?.get("wbi_img") as? JsonObject
+            ?: throw ProviderError.UpstreamChanged("nav 缺少 wbi_img")
+        val img = wbi.string("img_url").orEmpty()
+        val sub = wbi.string("sub_url").orEmpty()
+        val mixin = Wbi.mixinKey(Wbi.rawKey(img, sub))
+        mixinKey = mixin
+        mixinKeyAt = nowMs()
+        return mixin
+    }
+
+    /** 登录成功时 B 站把 cookie 放在 crossDomain 回调 URL 的 query 里，解码后拼成 Cookie 头。 */
+    private fun cookieFromCrossDomain(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val query = raw.substringAfter('?', "")
+        if (query.isBlank()) return null
+        val pairs = query.split('&').mapNotNull { part ->
+            val index = part.indexOf('=')
+            if (index <= 0) null else part.substring(0, index) to percentDecode(part.substring(index + 1))
+        }.toMap()
+        val sess = pairs["SESSDATA"]?.takeIf { it.isNotBlank() } ?: return null
+        return buildString {
+            append("SESSDATA=").append(sess)
+            pairs["bili_jct"]?.takeIf { it.isNotBlank() }?.let { append("; bili_jct=").append(it) }
+            pairs["DedeUserID"]?.takeIf { it.isNotBlank() }?.let { append("; DedeUserID=").append(it) }
+        }
+    }
+
+    private fun percentDecode(raw: String): String {
+        val out = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            val c = raw[i]
+            if (c == '%' && i + 2 < raw.length) {
+                val hex = raw.substring(i + 1, i + 3).toIntOrNull(16)
+                if (hex != null) {
+                    out.append(hex.toChar())
+                    i += 3
+                    continue
+                }
+            }
+            out.append(c)
+            i++
+        }
+        return out.toString()
+    }
+
+    private fun root(body: String): JsonObject = runCatching {
+        Json.parseToJsonElement(body).jsonObject
+    }.getOrElse {
+        throw ProviderError.UpstreamChanged("响应不是 JSON: ${body.take(120)}")
+    }
+
+    private fun parseVideoList(body: String, path: String): List<BiliVideo> {
+        val root = root(body)
+        val code = root.int("code") ?: -1
+        if (code != 0) {
+            val message = root.string("message").orEmpty()
+            throw when (code) {
+                -412 -> ProviderError.RateLimited(message = "风控拦截 $message")
+                -101 -> ProviderError.AuthRequired("需要登录")
+                else -> ProviderError.UpstreamChanged("接口返回 $code $message")
+            }
+        }
+        val data = root["data"] as? JsonObject ?: return emptyList()
+        val list = when {
+            path.endsWith("list") -> data["list"] as? JsonArray
+            else -> data["result"] as? JsonArray
+        } ?: return emptyList()
+        return list.mapNotNull { element ->
+            val node = element as? JsonObject ?: return@mapNotNull null
+            val bvid = node.string("bvid")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            BiliVideo(
+                bvid = bvid,
+                title = node.string("title").orEmpty().replace("<em class=\"keyword\">", "").replace("</em>", ""),
+                cover = node.string("pic").orEmpty().replace("http://", "https://"),
+                owner = (node["owner"] as? JsonObject)?.string("name").orEmpty(),
+                durationSec = parseDuration(node.string("duration")),
+                views = (node["stat"] as? JsonObject)?.long("view"),
+                category = node.string("tname"),
+                pubYear = node.long("pubdate")?.let { epochToYear(it) },
+                cid = node.long("cid"),
+            )
+        }
+    }
+
+    private fun parseDuration(raw: String?): Int {
+        if (raw.isNullOrBlank()) return 0
+        if (raw.contains(":")) {
+            return raw.split(':').fold(0) { acc, part -> acc * 60 + (part.toIntOrNull() ?: 0) }
+        }
+        return raw.toIntOrNull() ?: 0
+    }
+
+    private fun epochToYear(epochSec: Long): Int {
+        // 1970–2100 之间用 365.2425 天近似即可，误差不会跨年
+        val days = epochSec / 86_400
+        return (1970 + (days / 365.2425).toInt())
+    }
+
+    private fun nowMs(): Long = nowSec() * 1000
+
+    @OptIn(kotlin.time.ExperimentalTime::class)
+    private fun nowSec(): Long = kotlin.time.Clock.System.now().epochSeconds
+
+    private fun JsonObject.string(key: String): String? =
+        (this[key] as? JsonElement)?.let { runCatching { it.jsonPrimitive.content }.getOrNull() }
+
+    private fun JsonObject.long(key: String): Long? = string(key)?.toLongOrNull()
+
+    private fun JsonObject.int(key: String): Int? = string(key)?.toIntOrNull()
+
+    companion object {
+        private const val TAG = "BiliApi"
+        private const val API = "https://api.bilibili.com"
+        private const val PASSPORT = "https://passport.bilibili.com"
+        private const val KEY_TTL_MS = 6 * 60 * 60 * 1000L
+        private const val COOKIE_TTL_MS = 12 * 60 * 60 * 1000L
+
+        /** 与指纹无关、只为让请求看起来像正常网页的最小 cookie 集。 */
+        private val BOOK_COOKIE_FALLBACK = mapOf("Origin" to "https://www.bilibili.com")
+
+        val HEADERS = mapOf(
+            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Referer" to "https://www.bilibili.com/",
+            "Accept" to "application/json, text/plain, */*",
+        )
+
+        /** 取流地址必须带 Referer，否则 CDN 直接 403。 */
+        val STREAM_HEADERS = mapOf(
+            "Referer" to "https://www.bilibili.com/",
+            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Origin" to "https://www.bilibili.com",
+        )
+    }
+}

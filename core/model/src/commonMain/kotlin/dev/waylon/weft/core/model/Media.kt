@@ -1,0 +1,74 @@
+package dev.waylon.weft.core.model
+
+/** provider 能提供的能力位。UI 只按能力位决定是否显示入口，不做 provider 特判。 */
+enum class Capability {
+    FEED,
+    SEARCH,
+    LIVE,
+    SUBTITLE,
+    DANMAKU,
+    PGC,
+    DOWNLOAD,
+}
+
+/** 用户可选的清晰度上限。AUTO 表示不限制，交由候选列表与硬解能力决定。 */
+enum class Quality(val label: String, val maxHeight: Int) {
+    AUTO("自动", Int.MAX_VALUE),
+    FHD("1080p", 1080),
+    HD("720p", 720),
+    SD("480p", 480),
+}
+
+/** 列表卡片。字段刻意保持扁平，便于跨源聚合与缓存。 */
+data class MediaItem(
+    val id: MediaId,
+    val title: String,
+    val subtitle: String? = null,
+    val posterUrl: String? = null,
+    val backdropUrl: String? = null,
+    val year: Int? = null,
+    val badge: String? = null,
+    val live: Boolean = false,
+    val durationMs: Long? = null,
+    val progress: Float? = null,
+    /** 从观看记录进入时带上具体的集，保证续播落在正确的那一集。 */
+    val episodeId: String? = null,
+)
+
+/** 首页一行。key 需在单个 provider 内稳定，用于滚动位置记忆。 */
+data class FeedSection(
+    val key: String,
+    val title: String,
+    val items: List<MediaItem>,
+)
+
+data class FeedPage(
+    val items: List<MediaItem>,
+    val nextPage: Int? = null,
+)
+
+data class Episode(
+    val id: String,
+    val title: String,
+    val index: Int,
+    val durationMs: Long? = null,
+    val subtitle: String? = null,
+)
+
+data class MediaDetail(
+    val id: MediaId,
+    val title: String,
+    val summary: String? = null,
+    val posterUrl: String? = null,
+    val backdropUrl: String? = null,
+    val year: Int? = null,
+    val rating: Double? = null,
+    val genres: List<String> = emptyList(),
+    val author: String? = null,
+    val episodes: List<Episode> = emptyList(),
+    val isLive: Boolean = false,
+    val providerLabel: String? = null,
+) {
+    /** 无分集信息时，详情页直接播放自身。 */
+    val playableId: String get() = episodes.firstOrNull()?.id ?: id.value
+}

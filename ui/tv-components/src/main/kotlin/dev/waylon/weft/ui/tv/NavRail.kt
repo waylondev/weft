@@ -1,0 +1,229 @@
+package dev.waylon.weft.ui.tv
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.waylon.weft.ui.tokens.WeftColors
+import dev.waylon.weft.ui.tokens.WeftDimen
+import dev.waylon.weft.ui.tokens.WeftMotion
+import dev.waylon.weft.ui.tokens.WeftType
+
+data class NavItem(
+    val key: String,
+    val label: String,
+    val icon: ImageVector,
+)
+
+private val ITEM_HEIGHT = 56.dp
+private val ITEM_GAP = 6.dp
+
+/**
+ * 左侧常驻导航。TV 上不折叠：遥控器横向移动成本高，折叠态会多出一次展开操作。
+ * 0.3 起改成「滑动高亮块」：选中项的背景不是逐个淡入，而是一整块在项之间滑动，视线跟着走。
+ */
+@Composable
+fun NavRail(
+    items: List<NavItem>,
+    selected: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // 窄屏（<700dp 宽，低端盒子常见）下导航栏按比例收窄，把宽度留给内容
+    val screenWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val railWidth = if (screenWidthDp < 700) (screenWidthDp * 0.24f).dp else WeftDimen.NavRailWidth
+
+    var focusedKey by remember { mutableStateOf<String?>(null) }
+    val highlightKey = focusedKey ?: selected
+    val highlightIndex = items.indexOfFirst { it.key == highlightKey }.coerceAtLeast(0)
+    val highlightOffset by animateDpAsState(
+        targetValue = (ITEM_HEIGHT + ITEM_GAP) * highlightIndex,
+        animationSpec = WeftMotion.focus(),
+        label = "navPill",
+    )
+    val highlightAlpha by animateFloatAsState(
+        targetValue = if (focusedKey != null) 1f else 0.72f,
+        animationSpec = WeftMotion.enter(),
+        label = "navPillAlpha",
+    )
+
+    Column(
+        modifier = modifier
+            .width(railWidth)
+            .fillMaxHeight()
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(Color(0xFF090B0F), Color(0x00090B0F)),
+                ),
+            )
+            .padding(vertical = 36.dp),
+    ) {
+        // 品牌区
+        Column(Modifier.padding(start = 30.dp, bottom = 38.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "WEFT",
+                    style = WeftType.Title.copy(letterSpacing = 5.sp, fontSize = 20.sp),
+                    color = WeftColors.TextPrimary,
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(WeftColors.Accent),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .width(28.dp)
+                    .height(2.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(WeftColors.Accent, WeftColors.Accent.copy(alpha = 0f)),
+                        ),
+                    ),
+            )
+        }
+
+        Box(Modifier.fillMaxWidth()) {
+            // 滑动高亮块
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 14.dp)
+                    .offset(y = highlightOffset)
+                    .fillMaxWidth()
+                    .height(ITEM_HEIGHT)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                WeftColors.Accent.copy(alpha = 0.16f * highlightAlpha),
+                                WeftColors.Accent.copy(alpha = 0.03f * highlightAlpha),
+                            ),
+                        ),
+                    )
+                    .border(
+                        1.dp,
+                        WeftColors.Accent.copy(alpha = 0.22f * highlightAlpha),
+                        RoundedCornerShape(12.dp),
+                    ),
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(ITEM_GAP)) {
+                items.forEach { item ->
+                    NavRailItem(
+                        item = item,
+                        selected = item.key == selected,
+                        onClick = { onSelect(item.key) },
+                        onFocusChange = { focused ->
+                            focusedKey = if (focused) item.key else null
+                        },
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.weight(1f))
+        Text(
+            text = "MULTI-SOURCE\nTV CLIENT",
+            style = WeftType.Mono.copy(fontSize = 10.sp, letterSpacing = 1.5.sp, lineHeight = 15.sp),
+            color = WeftColors.TextDisabled.copy(alpha = 0.7f),
+            modifier = Modifier.padding(start = 30.dp),
+        )
+    }
+}
+
+@Composable
+private fun NavRailItem(
+    item: NavItem,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onFocusChange: (Boolean) -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val iconTint by animateColorAsState(
+        targetValue = when {
+            focused -> WeftColors.Accent
+            selected -> WeftColors.Accent
+            else -> WeftColors.TextDisabled
+        },
+        animationSpec = WeftMotion.enter(),
+        label = "navIcon",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (focused || selected) WeftColors.TextPrimary else WeftColors.TextSecondary,
+        animationSpec = WeftMotion.enter(),
+        label = "navText",
+    )
+    val labelAlpha by animateFloatAsState(
+        targetValue = if (focused || selected) 1f else 0.86f,
+        animationSpec = WeftMotion.enter(),
+        label = "navLabelAlpha",
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(ITEM_HEIGHT)
+            .padding(horizontal = 14.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .onFocusChanged {
+                focused = it.isFocused
+                onFocusChange(it.isFocused)
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(start = 20.dp, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Icon(
+            imageVector = item.icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(21.dp),
+        )
+        Text(
+            text = item.label,
+            style = WeftType.Label.copy(fontSize = 16.sp, letterSpacing = 0.5.sp),
+            color = textColor.copy(alpha = labelAlpha),
+        )
+    }
+}

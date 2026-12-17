@@ -1,0 +1,242 @@
+package dev.waylon.weft.tv.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+import dev.waylon.weft.core.model.Episode
+import dev.waylon.weft.ui.tokens.WeftColors
+import dev.waylon.weft.ui.tokens.WeftDimen
+import dev.waylon.weft.ui.tokens.WeftType
+import dev.waylon.weft.ui.tv.AmbientBackdrop
+import dev.waylon.weft.ui.tv.ButtonTone
+import dev.waylon.weft.ui.tv.ErrorPane
+import dev.waylon.weft.ui.tv.FocusableSurface
+import dev.waylon.weft.ui.tv.LoadingPane
+import dev.waylon.weft.ui.tv.MetaChip
+import dev.waylon.weft.ui.tv.PosterArt
+import dev.waylon.weft.ui.tv.WeftButton
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DetailScreen(
+    vm: DetailViewModel,
+    onPlay: (Episode?) -> Unit,
+) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    val playFocus = remember { FocusRequester() }
+    LaunchedEffect(state.detail?.id) {
+        if (state.detail != null) {
+            delay(160)
+            runCatching { playFocus.requestFocus() }
+        }
+    }
+
+    AmbientBackdrop(Modifier.fillMaxSize()) {
+        val detail = state.detail
+        when {
+            state.loading -> LoadingPane()
+
+            detail == null -> Box(Modifier.padding(WeftDimen.ScreenPadding)) {
+                ErrorPane(message = state.error ?: "加载失败", onRetry = vm::load)
+            }
+
+            else -> {
+                PosterArt(
+                    title = detail.title,
+                    imageUrl = detail.backdropUrl ?: detail.posterUrl,
+                    modifier = Modifier.fillMaxWidth().height(360.dp),
+                )
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(360.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Black.copy(alpha = 0.42f), WeftColors.Void),
+                            ),
+                        ),
+                )
+                // 左侧横向压暗：封面可能很花，标题必须永远读得清
+                Box(
+                    Modifier
+                        .fillMaxWidth(0.72f)
+                        .height(360.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.88f),
+                                    Color.Black.copy(alpha = 0.55f),
+                                    Color.Transparent,
+                                ),
+                            ),
+                        ),
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = WeftDimen.ScreenPadding)
+                        .padding(top = 130.dp, bottom = 48.dp),
+                    horizontalArrangement = Arrangement.spacedBy(34.dp),
+                ) {
+                    Column(Modifier.width(WeftDimen.PosterWidth)) {
+                        FocusableSurface(
+                            onClick = { onPlay(detail.episodes.firstOrNull()) },
+                            modifier = Modifier.width(WeftDimen.PosterWidth).height(WeftDimen.PosterHeight),
+                        ) {
+                            PosterArt(
+                                title = detail.title,
+                                imageUrl = detail.posterUrl,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(
+                            text = detail.title,
+                            style = WeftType.Display.copy(fontSize = 40.sp, lineHeight = 46.sp),
+                            color = WeftColors.TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(14.dp))
+
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            detail.providerLabel?.let { MetaChip(it) }
+                            detail.year?.let { MetaChip(it.toString()) }
+                            detail.rating?.let { MetaChip("评分 ${"%.1f".format(it)}") }
+                            if (detail.isLive) MetaChip("直播")
+                            detail.author?.let { MetaChip(it) }
+                            detail.genres.take(3).forEach { MetaChip(it) }
+                        }
+
+                        Spacer(Modifier.height(18.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            val resume = state.resumeMs
+                            WeftButton(
+                                text = if (resume > 5_000) "继续播放" else "播放",
+                                icon = Icons.Rounded.PlayArrow,
+                                onClick = { onPlay(detail.episodes.firstOrNull()) },
+                                focusRequester = playFocus,
+                            )
+                            WeftButton(
+                                text = if (state.favorite) "已收藏" else "收藏",
+                                icon = if (state.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                tone = ButtonTone.Ghost,
+                                onClick = vm::toggleFavorite,
+                            )
+                        }
+
+                        detail.summary?.takeIf { it.isNotBlank() }?.let {
+                            Spacer(Modifier.height(24.dp))
+                            Text(
+                                text = it,
+                                style = WeftType.Body,
+                                color = WeftColors.TextSecondary,
+                                maxLines = 8,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        if (detail.episodes.isNotEmpty()) {
+                            Spacer(Modifier.height(28.dp))
+                            Text(
+                                text = if (detail.episodes.size == 1) "播放信息" else "选集 · ${detail.episodes.size}",
+                                style = WeftType.Title,
+                                color = WeftColors.TextPrimary,
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                detail.episodes.forEach { episode ->
+                                    EpisodeChip(episode = episode, onClick = { onPlay(episode) })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeChip(episode: Episode, onClick: () -> Unit) {
+    FocusableSurface(
+        onClick = onClick,
+        modifier = Modifier.height(58.dp),
+        shape = RoundedCornerShape(10.dp),
+        focusScale = 1.03f,
+        glow = false,
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .padding(horizontal = 18.dp)
+                .fillMaxHeight(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(26.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.08f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = WeftColors.Accent,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Text(
+                text = episode.title,
+                style = WeftType.Label.copy(fontSize = 15.sp),
+                color = WeftColors.TextPrimary,
+                maxLines = 1,
+            )
+        }
+    }
+}

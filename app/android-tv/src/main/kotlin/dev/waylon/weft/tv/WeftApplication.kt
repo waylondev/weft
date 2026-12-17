@@ -1,0 +1,72 @@
+package dev.waylon.weft.tv
+
+import android.app.Application
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
+import okio.Path.Companion.toOkioPath
+import org.koin.android.ext.koin.androidContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import org.koin.core.context.GlobalContext
+import org.koin.core.context.startKoin
+import org.koin.dsl.module
+import dev.waylon.weft.core.store.WeftStore
+import dev.waylon.weft.provider.bilibili.BiliProvider
+import dev.waylon.weft.tv.di.appModule
+import dev.waylon.weft.tv.diag.CrashCatcher
+import dev.waylon.weft.tv.diag.DeviceProbe
+import dev.waylon.weft.tv.diag.Diag
+import dev.waylon.weft.tv.diag.DiagServer
+import dev.waylon.weft.tv.diag.LogTee
+
+class WeftApplication : Application(), SingletonImageLoader.Factory {
+
+    override fun onCreate() {
+        super.onCreate()
+
+        // 诊断先于一切：后面任何一次请求、任何一次崩溃都要能被记录并回传。
+        LogTee.install()
+        CrashCatcher.install(this)
+        Diag.log("boot", "进程启动 v${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE})")
+        DeviceProbe.collect(this)
+        DiagServer.start()
+
+        startKoin {
+            androidContext(this@WeftApplication)
+            modules(appModule)
+        }
+
+        // 登录态要在首屏详情页之前就生效，否则用户会先看到一次 720P 再"变好"
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching {
+                val store = GlobalContext.get().get<WeftStore>()
+                store.load()
+                val session = store.settings.value.providerSessions["bili"]
+                if (!session.isNullOrBlank()) {
+                    GlobalContext.get().get<BiliProvider>().setSession(session)
+                    Diag.log("auth", "启动时恢复 B 站登录态")
+                }
+            }
+        }
+    }
+
+    /** 统一图片加载：磁盘缓存 64MB，封面在弱网下也能秒开上一次看过的内容。 */
+    override fun newImageLoader(context: PlatformContext): ImageLoader =
+        ImageLoader.Builder(context)
+            .components { add(OkHttpNetworkFetcherFactory()) }
+            .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("image_cache").toOkioPath())
+                    .maxSizeBytes(64L * 1024 * 1024)
+                    .build()
+            }
+            .crossfade(true)
+            .build()
+}

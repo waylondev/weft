@@ -1,0 +1,68 @@
+package dev.waylon.weft.core.store
+
+import dev.waylon.weft.core.model.Quality
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class HistoryEntry(
+    val providerId: String,
+    val mediaId: String,
+    val title: String,
+    val posterUrl: String? = null,
+    val episodeId: String? = null,
+    val episodeTitle: String? = null,
+    val positionMs: Long = 0,
+    val durationMs: Long = 0,
+    val updatedAt: Long = 0,
+    val isLive: Boolean = false,
+) {
+    val key: String get() = "$providerId:$mediaId"
+    val progress: Float
+        get() = if (durationMs <= 0) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+}
+
+@Serializable
+data class FavoriteEntry(
+    val providerId: String,
+    val mediaId: String,
+    val title: String,
+    val posterUrl: String? = null,
+    val year: Int? = null,
+    val addedAt: Long = 0,
+) {
+    val key: String get() = "$providerId:$mediaId"
+}
+
+@Serializable
+data class PlaylistConfig(
+    val id: String,
+    val name: String,
+    val url: String,
+    val enabled: Boolean = true,
+)
+
+@Serializable
+data class AppSettings(
+    val maxQuality: Quality = Quality.AUTO,
+    val autoplayNext: Boolean = true,
+    val providerEnabled: Map<String, Boolean> = emptyMap(),
+    val playlists: List<PlaylistConfig> = emptyList(),
+    val showDemoSource: Boolean = true,
+    /** 第三方源的登录态（如 bili 的 SESSDATA cookie）。按 providerId 存，Provider 自己不认识存储。 */
+    val providerSessions: Map<String, String> = emptyMap(),
+) {
+    /**
+     * 启用判定只有这一处：装完即可播（内置演示源默认开），
+     * 其余源默认关，由用户在「源管理」里自己决定。
+     * 任何页面都不得再写一套自己的默认值，否则首屏和源管理会互相打脸。
+     */
+    fun isProviderEnabled(providerId: String): Boolean =
+        providerEnabled[providerId] ?: (providerId in DEFAULT_ENABLED_PROVIDERS)
+
+    val enabledProviderIds: Set<String>
+        get() = providerEnabled.filterValues { it }.keys + DEFAULT_ENABLED_PROVIDERS.filter { isProviderEnabled(it) }
+
+    companion object {
+        val DEFAULT_ENABLED_PROVIDERS: Set<String> = setOf("demo", "bili")
+    }
+}

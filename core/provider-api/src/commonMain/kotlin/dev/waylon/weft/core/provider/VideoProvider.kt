@@ -1,0 +1,60 @@
+package dev.waylon.weft.core.provider
+
+import dev.waylon.weft.core.model.Capability
+import dev.waylon.weft.core.model.FeedPage
+import dev.waylon.weft.core.model.FeedSection
+import dev.waylon.weft.core.model.MediaDetail
+import dev.waylon.weft.core.model.MediaId
+import dev.waylon.weft.core.model.PlaybackSpec
+import dev.waylon.weft.core.model.Quality
+
+/**
+ * 视频源契约。实现者只允许依赖 core:model 与本模块，
+ * 禁止引入 UI 或播放实现，保证 provider 可以在任意端复用。
+ */
+interface VideoProvider {
+
+    /** 稳定标识，参与 MediaId 拼接，发布后不可修改。 */
+    val id: String
+
+    /** 设置页展示名。 */
+    val displayName: String
+
+    val capabilities: Set<Capability>
+
+    /** 首页分区。允许返回空列表（例如播单尚未导入）。 */
+    suspend fun home(): List<FeedSection>
+
+    suspend fun search(query: String, page: Int): FeedPage
+
+    suspend fun detail(id: MediaId): MediaDetail
+
+    suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec
+
+    suspend fun auth(): AuthFlow = AuthFlow.None
+}
+
+/** 认证形态。当前版本只用到 [None]，其余为后续 provider 预留。 */
+sealed interface AuthFlow {
+    data object None : AuthFlow
+
+    data class Credentials(val fields: List<CredentialField>) : AuthFlow
+
+    data class DevicePairing(val code: String, val pollIntervalMs: Long) : AuthFlow
+
+    data class QrCode(val imageUrl: String) : AuthFlow
+}
+
+data class CredentialField(
+    val key: String,
+    val label: String,
+    val secret: Boolean = false,
+    val default: String = "",
+)
+
+/** 设置页需要的只读元信息，不触发网络。 */
+data class ProviderDescriptor(
+    val id: String,
+    val displayName: String,
+    val capabilities: Set<Capability>,
+)

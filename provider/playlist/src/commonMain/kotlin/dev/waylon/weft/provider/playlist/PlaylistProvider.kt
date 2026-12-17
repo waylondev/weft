@@ -1,0 +1,163 @@
+package dev.waylon.weft.provider.playlist
+
+import dev.waylon.weft.core.model.Capability
+import dev.waylon.weft.core.model.Container
+import dev.waylon.weft.core.model.Episode
+import dev.waylon.weft.core.model.FeedPage
+import dev.waylon.weft.core.model.FeedSection
+import dev.waylon.weft.core.model.MediaDetail
+import dev.waylon.weft.core.model.MediaId
+import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.model.PlaybackCandidate
+import dev.waylon.weft.core.model.PlaybackSpec
+import dev.waylon.weft.core.model.ProviderError
+import dev.waylon.weft.core.model.Quality
+import dev.waylon.weft.core.network.WeftHttp
+import dev.waylon.weft.core.provider.VideoProvider
+
+/** 播单引用。刻意不复用 core:store 里的持久化模型，避免 provider 反向依赖存储层。 */
+data class PlaylistRef(
+    val id: String,
+    val name: String,
+    val url: String,
+    val enabled: Boolean = true,
+)
+
+/**
+ * 通用播单源：用户自己贴 M3U 地址，程序只做解析与播放。
+ *
+ * 边界声明：本 provider 不内置、不分发任何播单，内容与授权由用户自行负责。
+ * 因为播单可能上百个频道，列表按需拉取并做 10 分钟内存缓存。
+ */
+class PlaylistProvider(
+    private val playlists: suspend () -> List<PlaylistRef>,
+    private val http: WeftHttp = WeftHttp(),
+    private val clock: () -> Long,
+) : VideoProvider {
+
+    private data class CacheEntry(val channels: List<PlaylistChannel>, val fetchedAt: Long)
+
+    private val cache = mutableMapOf<String, CacheEntry>()
+
+    override val id: String = ID
+
+    override val displayName: String = "我的播单"
+
+    override val capabilities: Set<Capability> =
+        setOf(Capability.FEED, Capability.SEARCH, Capability.LIVE)
+
+    override suspend fun home(): List<FeedSection> {
+        val configs = playlists().filter { it.enabled }
+        if (configs.isEmpty()) return emptyList()
+        val cards = configs.map { config ->
+            MediaItem(
+                id = MediaId(this.id, playlistValue(config.id)),
+                title = config.name,
+                subtitle = "播单 · 点击查看频道",
+                badge = "M3U",
+            )
+        }
+        return listOf(FeedSection(key = "playlists", title = "我的播单", items = cards))
+    }
+
+    override suspend fun search(query: String, page: Int): FeedPage {
+        val keyword = query.trim()
+        if (keyword.length < 2) return FeedPage(emptyList())
+        val hits = mutableListOf<MediaItem>()
+        playlists().filter { it.enabled }.forEach { config ->
+            val channels = runCatching { channels(config.id) }.getOrElse { emptyList() }
+            channels.filter { it.name.contains(keyword, ignoreCase = true) }.take(20).forEach { channel ->
+                hits += MediaItem(
+                    id = MediaId(this.id, channelValue(config.id, channel.index)),
+                    title = channel.name,
+                    subtitle = config.name,
+                    live = true,
+                    badge = "直播",
+                )
+            }
+        }
+        return FeedPage(hits.take(40))
+    }
+
+    override suspend fun detail(id: MediaId): MediaDetail {
+        val (playlistId, channelIndex) = split(id.value)
+        val config = playlists().firstOrNull { it.id == playlistId }
+            ?: throw ProviderError.NotFound("播单已删除")
+        if (channelIndex != null) {
+            val channel = channels(playlistId).getOrNull(channelIndex)
+                ?: throw ProviderError.NotFound("频道不存在")
+            return MediaDetail(
+                id = MediaId(this.id, channelValue(playlistId, channelIndex)),
+                title = channel.name,
+                summary = "来自播单「${config.name}」" + (channel.group?.let { " · $it" } ?: ""),
+                genres = listOfNotNull(channel.group),
+                isLive = true,
+                providerLabel = displayName,
+            )
+        }
+        val list = channels(playlistId)
+        return MediaDetail(
+            id = MediaId(this.id, playlistValue(playlistId)),
+            title = config.name,
+            summary = "共 ${list.size} 个频道，来自 ${config.url}",
+            genres = listOf("直播"),
+            isLive = true,
+            providerLabel = displayName,
+            episodes = list.map { channel ->
+                Episode(
+                    id = channelValue(playlistId, channel.index),
+                    title = channel.name,
+                    index = channel.index + 1,
+                    subtitle = channel.group,
+                )
+            },
+        )
+    }
+
+    override suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec {
+        val (playlistId, channelIndex) = split(id.value)
+        if (channelIndex == null) throw ProviderError.Unsupported("播单本身不可播放，请选择频道")
+        val channel = channels(playlistId).getOrNull(channelIndex)
+            ?: throw ProviderError.NotFound("频道不存在")
+        val container = if (channel.url.contains(".mpd", ignoreCase = true)) {
+            Container.DASH
+        } else {
+            Container.HLS
+        }
+        return PlaybackSpec(
+            candidates = listOf(PlaybackCandidate(url = channel.url, container = container)),
+            isLive = true,
+            title = channel.name,
+        )
+    }
+
+    private suspend fun channels(playlistId: String): List<PlaylistChannel> {
+        val config = playlists().firstOrNull { it.id == playlistId }
+            ?: throw ProviderError.NotFound("播单已删除")
+        val cached = cache[playlistId]
+        val now = clock()
+        if (cached != null && now - cached.fetchedAt < CACHE_TTL_MS) return cached.channels
+        val content = http.getText(config.url, timeoutMs = 15_000)
+        val parsed = M3uParser.parse(content)
+        cache[playlistId] = CacheEntry(parsed, now)
+        return parsed
+    }
+
+    private fun playlistValue(playlistId: String) = "$playlistId"
+
+    private fun channelValue(playlistId: String, index: Int) = "$playlistId#$index"
+
+    private fun split(value: String): Pair<String, Int?> {
+        val hash = value.indexOf('#')
+        return if (hash < 0) {
+            value to null
+        } else {
+            value.substring(0, hash) to value.substring(hash + 1).toIntOrNull()
+        }
+    }
+
+    companion object {
+        const val ID = "playlist"
+        private const val CACHE_TTL_MS = 10 * 60 * 1000L
+    }
+}

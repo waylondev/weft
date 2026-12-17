@@ -1,0 +1,25 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Unit tests
+        run: ./gradlew test --no-daemon
+      - name: Assemble debug
+        run: ./gradlew :app:android-tv:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weft-debug-apk
+          path: app/android-tv/build/outputs/apk/debug/*.apk

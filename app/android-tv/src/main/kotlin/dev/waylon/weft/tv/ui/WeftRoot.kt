@@ -1,0 +1,224 @@
+package dev.waylon.weft.tv.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.tv.di.PlayerRequest
+import dev.waylon.weft.provider.bilibili.BiliProvider
+import dev.waylon.weft.tv.di.koinGet
+import dev.waylon.weft.tv.nav.Destination
+import dev.waylon.weft.tv.player.PlayerScreen
+import dev.waylon.weft.ui.tokens.WeftColors
+import dev.waylon.weft.ui.tv.NavItem
+import dev.waylon.weft.ui.tv.NavRail
+
+private val NAV_ITEMS = listOf(
+    NavItem("home", "首页", Icons.Rounded.Home),
+    NavItem("search", "搜索", Icons.Rounded.Search),
+    NavItem("mine", "我的", Icons.Rounded.Favorite),
+    NavItem("sources", "源管理", Icons.Rounded.Tune),
+    NavItem("settings", "设置", Icons.Rounded.Settings),
+)
+
+@Composable
+fun WeftRoot(initial: Destination = Destination.Home) {
+    val backStack: SnapshotStateList<Destination> = remember { mutableStateListOf(initial) }
+    val current = backStack.last()
+
+    fun push(destination: Destination) {
+        backStack.add(destination)
+    }
+
+    fun back() {
+        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+    }
+
+    fun openDetail(item: MediaItem) {
+        push(Destination.Detail(item.id))
+    }
+
+    fun play(request: PlayerRequest) {
+        push(Destination.Player(request))
+    }
+
+    BackHandler(enabled = backStack.size > 1) { back() }
+
+    if (current is Destination.Player) {
+        PlayerScreen(request = current.request, onExit = { back() })
+        return
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(WeftColors.Void),
+    ) {
+        NavRail(
+            items = NAV_ITEMS,
+            selected = current.railKey ?: backStack.dropLast(1).lastOrNull()?.railKey ?: "home",
+            onSelect = { key ->
+                backStack.clear()
+                backStack.add(destinationOf(key))
+            },
+        )
+
+        Box(Modifier.weight(1f)) {
+            // 页面切换：淡入 + 极轻的缩放，让「换页」有连贯感而不是硬切
+            AnimatedContent(
+                targetState = current,
+                transitionSpec = {
+                    (fadeIn(tween(240)) + scaleIn(tween(240), initialScale = 0.985f)) togetherWith
+                        (fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 1.01f))
+                },
+                label = "destination",
+            ) { dest ->
+            when (dest) {
+                Destination.Home -> {
+                    val vm: HomeViewModel = viewModel(
+                        factory = viewModelFactory {
+                            initializer { HomeViewModel(hub = koinGet(), store = koinGet()) }
+                        },
+                    )
+                    LaunchedEffect(Unit) { vm.refresh() }
+                    HomeScreen(
+                        vm = vm,
+                        onOpen = { openDetail(it) },
+                        onResume = { item ->
+                            val position = ((item.durationMs ?: 0L) * (item.progress ?: 0f)).toLong()
+                            play(
+                                PlayerRequest(
+                                    mediaId = item.id,
+                                    episodeId = item.episodeId,
+                                    title = item.title,
+                                    positionMs = position,
+                                ),
+                            )
+                        },
+                    )
+                }
+
+                Destination.Search -> {
+                    val vm: SearchViewModel = viewModel(
+                        factory = viewModelFactory { initializer { SearchViewModel(hub = koinGet()) } },
+                    )
+                    SearchScreen(vm = vm, onOpen = { openDetail(it) })
+                }
+
+                Destination.Mine -> {
+                    val vm: MineViewModel = viewModel(
+                        factory = viewModelFactory { initializer { MineViewModel(store = koinGet()) } },
+                    )
+                    MineScreen(
+                        vm = vm,
+                        onOpen = { openDetail(it) },
+                        onResume = { item ->
+                            val position = ((item.durationMs ?: 0L) * (item.progress ?: 0f)).toLong()
+                            play(
+                                PlayerRequest(
+                                    mediaId = item.id,
+                                    episodeId = item.episodeId,
+                                    title = item.title,
+                                    positionMs = position,
+                                ),
+                            )
+                        },
+                    )
+                }
+
+                Destination.Sources -> {
+                    val vm: SourcesViewModel = viewModel(
+                        factory = viewModelFactory {
+                            initializer { SourcesViewModel(hub = koinGet(), store = koinGet()) }
+                        },
+                    )
+                    SourcesScreen(vm = vm)
+                }
+
+                Destination.Settings -> {
+                    val vm: SettingsViewModel = viewModel(
+                        factory = viewModelFactory { initializer { SettingsViewModel(store = koinGet()) } },
+                    )
+                    SettingsScreen(
+                        vm = vm,
+                        onOpenAccount = { push(Destination.Account) },
+                        onOpenDiagnostics = { push(Destination.Diagnostics) },
+                    )
+                }
+
+                Destination.Account -> {
+                    val vm: AccountViewModel = viewModel(
+                        factory = viewModelFactory {
+                            initializer { AccountViewModel(store = koinGet(), bili = koinGet()) }
+                        },
+                    )
+                    AccountScreen(vm = vm, onBack = { back() })
+                }
+
+                Destination.Diagnostics -> DiagnosticsScreen()
+
+                is Destination.Detail -> {
+                    val mediaId = dest.mediaId
+                    val vm: DetailViewModel = viewModel(
+                        key = "detail-$mediaId",
+                        factory = viewModelFactory {
+                            initializer {
+                                DetailViewModel(hub = koinGet(), store = koinGet(), mediaId = mediaId)
+                            }
+                        },
+                    )
+                    DetailScreen(
+                        vm = vm,
+                        onPlay = { episode ->
+                            play(
+                                PlayerRequest(
+                                    mediaId = mediaId,
+                                    episodeId = episode?.id,
+                                    title = episode?.title?.let { "${vm.state.value.detail?.title ?: ""} · $it" }
+                                        ?: (vm.state.value.detail?.title ?: ""),
+                                    positionMs = vm.state.value.resumeMs,
+                                ),
+                            )
+                        },
+                    )
+                }
+
+                is Destination.Player -> Unit
+            }
+            }
+        }
+    }
+}
+
+private fun destinationOf(key: String): Destination = when (key) {
+    "search" -> Destination.Search
+    "mine" -> Destination.Mine
+    "sources" -> Destination.Sources
+    "settings" -> Destination.Settings
+    else -> Destination.Home
+}

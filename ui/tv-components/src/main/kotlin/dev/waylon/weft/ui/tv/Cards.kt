@@ -1,0 +1,215 @@
+package dev.waylon.weft.ui.tv
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.ui.tokens.WeftColors
+import dev.waylon.weft.ui.tokens.WeftDimen
+import dev.waylon.weft.ui.tokens.WeftType
+
+@Composable
+fun PosterCard(
+    item: MediaItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onFocused: (Boolean) -> Unit = {},
+) {
+    FocusableSurface(
+        onClick = onClick,
+        modifier = modifier
+            .width(WeftDimen.PosterWidth)
+            .height(WeftDimen.PosterHeight),
+        onFocused = onFocused,
+    ) {
+        PosterArt(
+            title = item.title,
+            imageUrl = item.posterUrl,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        val badge = item.badge
+        if (item.live) {
+            LiveBadge(modifier = Modifier.align(Alignment.TopEnd).padding(10.dp))
+        } else if (badge != null && badge.isNotBlank()) {
+            Badge(text = badge, modifier = Modifier.align(Alignment.TopStart).padding(10.dp))
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f))))
+                .padding(start = 12.dp, end = 12.dp, top = 28.dp, bottom = 10.dp),
+        ) {
+            Text(
+                text = item.title,
+                style = WeftType.Label.copy(fontSize = 15.sp, color = WeftColors.TextPrimary),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val subtitle = listOfNotNull(
+                item.year?.toString(),
+                item.subtitle?.takeIf { !it.equals(item.title, ignoreCase = true) },
+            ).joinToString(" · ")
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = WeftType.Mono,
+                    color = WeftColors.TextSecondary.copy(alpha = 0.8f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        val progress = item.progress
+        if (progress != null && progress > 0f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Color.White.copy(alpha = 0.16f)),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .height(3.dp)
+                        .background(WeftColors.Accent),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun WideCard(
+    item: MediaItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onFocused: (Boolean) -> Unit = {},
+) {
+    FocusableSurface(
+        onClick = onClick,
+        modifier = modifier
+            .width(WeftDimen.WideCardWidth)
+            .height(WeftDimen.WideCardHeight),
+        onFocused = onFocused,
+    ) {
+        PosterArt(
+            title = item.title,
+            imageUrl = item.backdropUrl ?: item.posterUrl,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f))))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (item.live) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = WeftColors.Accent,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Column {
+                Text(
+                    text = item.title,
+                    style = WeftType.Label.copy(fontSize = 16.sp),
+                    color = WeftColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                item.subtitle
+                    ?.takeIf { it.isNotBlank() && !it.equals(item.title, ignoreCase = true) }
+                    ?.let {
+                    Text(
+                        text = it,
+                        style = WeftType.Mono,
+                        color = WeftColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        val progress = item.progress
+        if (progress != null && progress > 0f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(Color.White.copy(alpha = 0.16f)),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth(progress)
+                    .height(3.dp)
+                    .background(WeftColors.Accent),
+            )
+        }
+    }
+}
+
+@Composable
+fun Badge(text: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color.Black.copy(alpha = 0.55f))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    ) {
+        Text(text = text, style = WeftType.Mono, color = WeftColors.TextSecondary)
+    }
+}
+
+@Composable
+fun LiveBadge(modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(WeftColors.Danger.copy(alpha = 0.9f))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(text = "LIVE", style = WeftType.Mono, color = Color.White)
+    }
+}
