@@ -1,7 +1,21 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// 发布签名：口令优先读 keystore/keystore.properties（.gitignore 已排除），其次读 -P 参数。
+// 两者都没有就不签，退回 debug 签名让任何人 clone 都能构建，绝不把口令写进仓库。
+val keystoreProps = Properties().apply {
+    val file = rootProject.file("keystore/keystore.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+
+fun secret(name: String): String =
+    (findProperty(name) as String?) ?: keystoreProps.getProperty(name) ?: ""
+
+val releaseKeystore = rootProject.file("keystore/weft-release.jks")
 
 android {
     namespace = "dev.waylon.weft.tv"
@@ -12,21 +26,19 @@ android {
         applicationId = "dev.waylon.weft.tv"
         minSdk = 26
         targetSdk = 37
-        versionCode = 27
-        versionName = "0.12.0"
+        versionCode = 28
+        versionName = "0.13.0"
     }
 
     // 签名口令可用 -PweftStorePassword=... 覆盖；keystore 不入库（会泄漏更新签名），
     // 仓库里没有 keystore 时退回 debug 签名，保证任何人 clone 都能构建。
-    val releaseKeystore = rootProject.file("keystore/weft-release.jks")
-
     signingConfigs {
         create("release") {
-            if (releaseKeystore.exists()) {
+            if (releaseKeystore.exists() && secret("weftStorePassword").isNotEmpty()) {
                 storeFile = releaseKeystore
-                storePassword = (findProperty("weftStorePassword") as String?) ?: "weftweft"
-                keyAlias = (findProperty("weftKeyAlias") as String?) ?: "weft"
-                keyPassword = (findProperty("weftKeyPassword") as String?) ?: "weftweft"
+                storePassword = secret("weftStorePassword")
+                keyAlias = secret("weftKeyAlias").ifEmpty { "weft" }
+                keyPassword = secret("weftKeyPassword")
             }
         }
     }

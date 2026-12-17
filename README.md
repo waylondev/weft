@@ -115,3 +115,29 @@ CI（`.github/workflows/ci.yml`）在每次 push / PR 上跑：JDK 21 + SDK 37 �
 
 它与作者另一个项目 [loom](https://github.com/waylondev/loom) 只是同源的命名隐喻，**技术上毫无关系**：
 loom 是 Go 写的协议 CLI，weft 是 Kotlin 写的 Android TV 应用，两者不共享代码、不共享依赖、不互相引用。
+
+## 分发与签名
+
+正式包用仓库外的 keystore 签名，`keystore/` 已在 `.gitignore` 中排除：
+
+```
+keystore/weft-release.jks        # 私钥，务必备份，丢了就不能再覆盖升级
+keystore/keystore.properties     # 口令，格式见下
+```
+
+```properties
+weftStorePassword=...
+weftKeyAlias=weft
+weftKeyPassword=...
+```
+
+构建时 `app/android-tv/build.gradle.kts` 自动读取；也可以用 `-PweftStorePassword=...` 覆盖。
+仓库里没有 keystore 时退回 debug 签名——保证任何人都能 `./gradlew assembleRelease` 出一个能装的包，但那个包**不能**用作正式分发（换签名后无法覆盖安装）。
+
+### 分发检查单
+
+1. `./gradlew allTests :app:android-tv:testDebugUnitTest :app:android-tv:lintDebug :app:android-tv:assembleRelease`
+2. `apksigner verify --print-certs app/android-tv/build/outputs/apk/release/android-tv-release.apk`
+   证书 DN 应为 `CN=Weft`，不是 `CN=Android Debug`。
+3. `aapt2 dump badging ... | grep -E "versionName|leanback"`：确认版本号、`leanback-launchable-activity` 存在。
+4. 真机：冷启动 → 首页出内容 → 播放 → 弹幕/字幕开关 → 播完连播 → 退出后历史位置正确。

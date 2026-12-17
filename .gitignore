@@ -8,3 +8,5 @@ captures/
 keystore/*.jks
 *.apk
 .kotlin/
+keystore/keystore.properties
+keystore/*.properties

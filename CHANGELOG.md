@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.13.0 — 变成"可以发出去"的包
+
+功能不变，这一版解决的是"能不能分发"：签名、可核对、可回归。
+
+### 新增
+- **发布签名落地**：生成 4096 位 RSA 的 `weft-release.jks`（有效期 10000 天），口令写在 `keystore/keystore.properties`，两者都在 `.gitignore` 里。`build.gradle.kts` 自动读取；没有 keystore 时仍退回 debug 签名，保证任何人 clone 都能构建。
+  - 从这一版起，正式包签名是 `CN=Weft`，`apksigner verify --print-certs` 可核对。
+  - **警告**：keystore 一旦丢失，后续版本无法覆盖安装，只能卸载重装。请自行备份。
+- `README` 增加「分发与签名」和四步分发检查单。
+
+### 修复（review 出来的）
+- `DanmakuLayer` 的 `remember` 在"无弹幕"提前返回之后：同一条视频有无弹幕会走两套组合 slot 表，弹幕中途加载完成时状态会被重建。现在所有 hook 都在提前返回之前。
+- 弹幕文字量测缓存无上限：长视频里唯一文案多时会一路涨。超过 512 条整块清空重来，缓存只做加速，不做存储。
+
+### 验证
+- 全量 95 个测试通过；`lintDebug` 0 error；release 包 2.9MB。
+- `aapt2 dump badging`：`versionCode=28 / versionName=0.13.0`，`leanback-launchable-activity` 与 `LAUNCHER` 入口都在，`touchscreen`/`leanback` 均为 not-required（一个包同时装电视和手机）。
+
 ## 0.12.0 — 把播放页拆开，把判定变成可测的
 
 上一轮自评里我承认了两件事：`PlayerScreen` 一个文件 1394 行，app 层测试覆盖率是 0。这一版就是拆这两块，没有加任何新功能。

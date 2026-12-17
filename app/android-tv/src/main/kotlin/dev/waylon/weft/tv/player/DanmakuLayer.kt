@@ -43,7 +43,6 @@ fun DanmakuLayer(
     opacity: Float = 1f,
     areaRatio: Float = 0.62f,
 ) {
-    if (comments.isEmpty()) return
     // 播放页的进度状态是 500ms 刷一次的，拿来画弹幕会一顿一顿。
     // 弹幕自己按帧取播放器时钟，只重组这一层，不牵动整页。
     var clock by remember { mutableLongStateOf(0L) }
@@ -58,6 +57,10 @@ fun DanmakuLayer(
     val measurer = rememberTextMeasurer(cacheSize = 32)
     // 文字量测很贵，按 (正文, 字号) 缓存；命中率在实际数据上接近 100%
     val cache = remember { HashMap<String, androidx.compose.ui.text.TextLayoutResult>(256) }
+
+    // 所有 remember 都在这一行之前：组合结构不随数据有无而变化，
+    // 否则"这条视频没弹幕"和"有弹幕"会走两套 slot 表
+    if (comments.isEmpty()) return
 
     Canvas(modifier) {
         val topInset = 8.dp.toPx()
@@ -76,6 +79,8 @@ fun DanmakuLayer(
                 shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), offset = Offset(1.5f, 1.5f), blurRadius = 2f),
             )
             val cacheKey = "${comment.colorArgb}|${comment.fontSizeSp}|$fontScale|$opacity|${comment.text}"
+            // 长视频里唯一文案可能很多；缓存只做加速，超过阈值整块丢掉重来，避免无界增长
+            if (cache.size > 512) cache.clear()
             val layout = cache.getOrPut(cacheKey) {
                 measurer.measure(AnnotatedString(comment.text), style)
             }
