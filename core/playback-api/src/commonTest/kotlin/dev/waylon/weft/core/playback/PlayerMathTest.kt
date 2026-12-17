@@ -31,3 +31,25 @@ class PlayerMathTest {
         assertEquals(0L, PlayerMath.dragSeekMs(0f, 1_000f))
     }
 }
+
+class TimeFormatTest {
+
+    @Test
+    fun underOneHourShowsMinutesAndSeconds() {
+        assertEquals("00:00", PlayerMath.formatTime(0))
+        assertEquals("00:09", PlayerMath.formatTime(9_400))
+        assertEquals("01:02", PlayerMath.formatTime(62_000))
+        assertEquals("59:59", PlayerMath.formatTime(3_599_000))
+    }
+
+    @Test
+    fun overOneHourAddsHourPart() {
+        assertEquals("1:00:00", PlayerMath.formatTime(3_600_000))
+        assertEquals("2:03:04", PlayerMath.formatTime(7_384_000))
+    }
+
+    @Test
+    fun negativeAndGarbageFallBackToZero() {
+        assertEquals("00:00", PlayerMath.formatTime(-1))
+    }
+}

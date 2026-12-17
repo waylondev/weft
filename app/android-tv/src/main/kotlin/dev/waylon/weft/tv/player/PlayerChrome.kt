@@ -100,7 +100,7 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import dev.waylon.weft.core.playback.PlaybackFailure
+import dev.waylon.weft.core.playback.PlayerMath
 import dev.waylon.weft.tv.di.PlayerRequest
 import dev.waylon.weft.tv.diag.Diag
 import dev.waylon.weft.tv.di.koinGet
@@ -545,47 +545,7 @@ internal fun ControlButton(
     }
 }
 
-internal fun formatTime(ms: Long): String {
-    if (ms <= 0) return "00:00"
-    val totalSeconds = ms / 1000
-    val hours = totalSeconds / 3600
-    val minutes = (totalSeconds % 3600) / 60
-    val seconds = totalSeconds % 60
-    return if (hours > 0) {
-        "%d:%02d:%02d".format(hours, minutes, seconds)
-    } else {
-        "%02d:%02d".format(minutes, seconds)
-    }
-}
+internal fun formatTime(ms: Long): String = PlayerMath.formatTime(ms)
 
 internal fun formatSpeed(speed: Float): String =
     if (speed == speed.toInt().toFloat()) "${speed.toInt()}x" else "${speed}x"
-
-internal fun PlaybackException.toPlaybackFailure(): PlaybackFailure = when (errorCode) {
-    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
-    PlaybackException.ERROR_CODE_DECODING_FAILED,
-    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
-    -> PlaybackFailure.CODEC_UNSUPPORTED
-
-    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-    PlaybackException.ERROR_CODE_TIMEOUT,
-    -> PlaybackFailure.NETWORK
-
-    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
-    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
-    -> PlaybackFailure.HTTP_CLIENT_ERROR
-
-    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
-    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
-    PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
-    -> PlaybackFailure.SOURCE_UNSUPPORTED
-
-    PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED,
-    PlaybackException.ERROR_CODE_DRM_PROVISIONING_FAILED,
-    PlaybackException.ERROR_CODE_DRM_SYSTEM_ERROR,
-    PlaybackException.ERROR_CODE_DRM_UNSPECIFIED,
-    -> PlaybackFailure.DRM
-
-    else -> PlaybackFailure.UNKNOWN
-}

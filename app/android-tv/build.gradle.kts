@@ -22,12 +22,19 @@ android {
     compileSdk = 37
     compileSdkMinor = 1
 
+    // 单测里给 android.jar 一个最小可用形态：否则 media3 构造 PlaybackException 时
+    // 碰到 SystemClock.elapsedRealtime 未 mock 直接抛 RuntimeException，
+    // 让纯逻辑映射测试完全测不了
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
     defaultConfig {
         applicationId = "dev.waylon.weft.tv"
         minSdk = 26
         targetSdk = 37
-        versionCode = 28
-        versionName = "0.13.0"
+        versionCode = 29
+        versionName = "0.14.0"
     }
 
     // 签名口令可用 -PweftStorePassword=... 覆盖；keystore 不入库（会泄漏更新签名），

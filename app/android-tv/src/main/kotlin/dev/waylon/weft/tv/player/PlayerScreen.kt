@@ -84,28 +84,19 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.analytics.AnalyticsListener
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import dev.waylon.weft.core.playback.PlaybackFailure
 import dev.waylon.weft.core.playback.PlayerMath
 import dev.waylon.weft.tv.di.PlayerRequest
-import dev.waylon.weft.tv.diag.Diag
 import dev.waylon.weft.tv.di.koinGet
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
@@ -117,9 +108,8 @@ import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.GlassPanel
 import dev.waylon.weft.ui.tv.LoadingPane
 import kotlinx.coroutines.delay
-import okhttp3.OkHttpClient
 
-@OptIn(UnstableApi::class)
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
     request: PlayerRequest,
@@ -229,8 +219,8 @@ fun PlayerScreen(
                 for (index in 0 until group.length) {
                     if (!group.isTrackSupported(index)) continue
                     val format = group.getTrackFormat(index)
-                    val height = format.height ?: 0
-                    val label = format.height?.let { "${it}p" }
+                    val height = format.height
+                    val label = height?.let { "${it}p" }
                         ?: format.id
                         ?: "轨道 ${index + 1}"
                     val bitrate = format.bitrate.takeIf { it > 0 }?.let { "· ${it / 1000} kbps" } ?: ""
@@ -359,190 +349,43 @@ fun PlayerScreen(
     val actionsRef = rememberUpdatedState(actions)
     val panelEntriesRef = rememberUpdatedState(panelEntries)
 
-    DisposableEffect(state.index, state.attempt, state.loading) {
-        val candidate = state.candidate
-        if (candidate == null || state.loading) {
-            onDispose { }
-        } else {
-            val dataSource = OkHttpDataSource.Factory(StreamingClient.INSTANCE)
-                .setDefaultRequestProperties(candidate.headers)
-                .setUserAgent("Weft/0.2 (Android TV)")
-            Diag.beginSession(request.title)
-            var bufferingSince = 0L
-            val analytics = object : AnalyticsListener {
-                override fun onVideoDecoderInitialized(
-                    eventTime: AnalyticsListener.EventTime,
-                    decoderName: String,
-                    initializedTimestampMs: Long,
-                    initializationDurationMs: Long,
-                ) {
-                    Diag.noteDecoder(decoderName, initializationDurationMs)
-                }
+    var tickCount by remember { mutableIntStateOf(0) }
 
-                override fun onVideoInputFormatChanged(
-                    eventTime: AnalyticsListener.EventTime,
-                    format: androidx.media3.common.Format,
-                    decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
-                ) {
-                    Diag.noteFormat(
-                        "${format.width}x${format.height} · ${format.sampleMimeType} · " +
-                            "${format.frameRate.toInt()}fps · ${format.bitrate / 1000}kbps",
-                    )
-                }
-
-                override fun onRenderedFirstFrame(
-                    eventTime: AnalyticsListener.EventTime,
-                    output: Any,
-                    renderTimeMs: Long,
-                ) {
-                    Diag.markFirstFrame()
-                }
-
-                override fun onDroppedVideoFrames(
-                    eventTime: AnalyticsListener.EventTime,
-                    droppedFrames: Int,
-                    elapsedMs: Long,
-                ) {
-                    Diag.noteDrop(droppedFrames, elapsedMs)
-                }
-
-                override fun onAudioUnderrun(
-                    eventTime: AnalyticsListener.EventTime,
-                    bufferSize: Int,
-                    bufferSizeMs: Long,
-                    elapsedSinceLastFeedMs: Long,
-                ) {
-                    Diag.noteAudioUnderrun()
-                }
-
-                override fun onBandwidthEstimate(
-                    eventTime: AnalyticsListener.EventTime,
-                    totalLoadTimeMs: Int,
-                    totalBytesLoaded: Long,
-                    bitrateEstimate: Long,
-                ) {
-                    if (bitrateEstimate > 0) Diag.noteBitrate((bitrateEstimate / 1000).toInt())
-                }
+    PlayerEngine(
+        candidate = state.candidate,
+        loading = state.loading,
+        subtitles = state.subtitles,
+        startPositionMs = state.startPositionMs,
+        title = request.title,
+        restartKey = Triple(state.index, state.attempt, state.loading),
+        endedState = { ended },
+        onPlayer = { exo -> player = exo },
+        onTick = { exo ->
+            positionMs = exo.currentPosition.coerceAtLeast(0)
+            bufferedMs = exo.bufferedPosition
+            if (exo.duration > 0) durationMs = exo.duration
+            playWhenReady = exo.playWhenReady
+            renderedHeight = exo.videoFormat?.height ?: renderedHeight
+            buffering = exo.playbackState == Player.STATE_BUFFERING
+            vm.updatePosition(positionMs)
+            tickCount++
+            // 每 10 秒（20 个节拍）落一次盘，避免频繁写文件
+            if (tickCount % 20 == 0) vm.saveProgress(positionMs, durationMs)
+        },
+        onPlaybackState = { playbackState -> buffering = playbackState == Player.STATE_BUFFERING },
+        onPausedWhileReady = { controlsVisible = true },
+        onError = vm::onFailure,
+        onEnded = {
+            vm.markFinished(durationMs)
+            val next = vm.nextRequest()
+            if (next != null) {
+                onPlayNext(next)
+            } else {
+                ended = true
+                controlsVisible = true
             }
-            // 电视盒子多半是百兆口 + 抖动大的 Wi-Fi：缓冲给"够起播"而不是"够稳"，
-            // 起播慢是用户第一眼就能感知的失败，卡顿排在第二。
-            val loadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    12_000, // 最少缓冲
-                    45_000, // 最多缓冲
-                    800,    // 起播所需
-                    1_600,  // 卡顿后重新起播所需
-                )
-                .build()
-            val exo = ExoPlayer.Builder(context)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
-                .setLoadControl(loadControl)
-                .build()
-                .apply {
-                    setAudioAttributes(
-                        androidx.media3.common.AudioAttributes.Builder()
-                            .setUsage(C.USAGE_MEDIA)
-                            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                            .build(),
-                        true,
-                    )
-                    // 插拔耳机/蓝牙断开时暂停，而不是突然外放
-                    setHandleAudioBecomingNoisy(true)
-                    setSeekBackIncrementMs(10_000)
-                    setSeekForwardIncrementMs(10_000)
-                    // 电视端默认按最高可用档起播：慢机器上 ABR 往往先挑 184p，观感崩坏
-                    trackSelectionParameters = trackSelectionParameters.buildUpon()
-                        .setForceHighestSupportedBitrate(true)
-                        .build()
-                    val builder = MediaItem.Builder().setUri(candidate.url)
-                    if (state.subtitles.isNotEmpty()) {
-                        builder.setSubtitleConfigurations(
-                            state.subtitles.map { track ->
-                                MediaItem.SubtitleConfiguration.Builder(track.url.toUri())
-                                    .setMimeType(track.mimeType)
-                                    .setLanguage(track.language)
-                                    .setLabel(track.label)
-                                    .build()
-                            },
-                        )
-                    }
-                    // 分片源（B 站 durl 多段）按顺序串成一条播放队列；单段时就是一个普通 item
-                    val pieces = candidate.segments
-                    if (pieces.size > 1) {
-                        setMediaItems(pieces.map { MediaItem.fromUri(it) }, 0, state.startPositionMs)
-                    } else {
-                        setMediaItem(builder.build(), state.startPositionMs)
-                    }
-                    prepare()
-                    playWhenReady = true
-                    addAnalyticsListener(analytics)
-                    addListener(object : Player.Listener {
-                        override fun onPlayerError(error: PlaybackException) {
-                            vm.onFailure(error.toPlaybackFailure())
-                        }
-
-                        override fun onIsPlayingChanged(playing: Boolean) {
-                            if (!playing && !playWhenReady) controlsVisible = true
-                        }
-
-                        override fun onPlaybackStateChanged(playbackState: Int) {
-                            // 首页/我的 传来的续播点可能落在片尾（历史旧数据）：
-                            // 一开就结束比从头播更糟，这里兜一次底
-                            if (playbackState == Player.STATE_READY &&
-                                duration > 0 &&
-                                currentPosition >= duration - 5_000 &&
-                                !ended
-                            ) {
-                                seekTo(0)
-                            }
-                            if (playbackState == Player.STATE_ENDED) {
-                                // 播完按"看完了"落盘，而不是把片尾写成续播点
-                                vm.markFinished(durationMs)
-                                val next = vm.nextRequest()
-                                if (next != null) {
-                                    onPlayNext(next)
-                                    return
-                                }
-                                ended = true
-                                controlsVisible = true
-                            }
-                            buffering = playbackState == Player.STATE_BUFFERING
-                            // 已经开始放过的位置再次进入缓冲，才算一次「卡顿」
-                            if (playbackState == Player.STATE_BUFFERING && currentPosition > 1_000) {
-                                if (bufferingSince == 0L) bufferingSince = System.currentTimeMillis()
-                            } else if (playbackState == Player.STATE_READY && bufferingSince > 0) {
-                                Diag.noteRebuffer(System.currentTimeMillis() - bufferingSince)
-                                bufferingSince = 0L
-                            }
-                        }
-                    })
-                }
-            exo.play()
-            player = exo
-            onDispose {
-                exo.release()
-                if (player === exo) player = null
-            }
-        }
-    }
-
-    LaunchedEffect(player) {
-        var ticks = 0
-        while (true) {
-            delay(500)
-            player?.let { exo ->
-                positionMs = exo.currentPosition.coerceAtLeast(0)
-                bufferedMs = exo.bufferedPosition
-                if (exo.duration > 0) durationMs = exo.duration
-                playWhenReady = exo.playWhenReady
-                renderedHeight = exo.videoFormat?.height ?: renderedHeight
-                buffering = exo.playbackState == Player.STATE_BUFFERING
-                vm.updatePosition(positionMs)
-                ticks++
-                if (ticks % 20 == 0) vm.saveProgress(positionMs, durationMs)
-            }
-        }
-    }
+        },
+    )
 
     val latestPosition by rememberUpdatedState(positionMs)
     val latestDuration by rememberUpdatedState(durationMs)

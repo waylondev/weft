@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.14.0 — 把播放器的"基础设施"从页面里拔出来
+
+依旧没有新功能。这一版清的是上一版留下的技术债：`PlayerScreen` 还是 929 行，其中约 200 行是和「控制条长什么样」毫无关系的
+ExoPlayer 装配代码；`formatTime` 还挂在界面文件里，纯逻辑测不到。
+
+### 重构
+- **新增 `PlayerEngine`**（`player/PlayerEngine.kt`）：数据源（OkHttp + Referer 透传）、`DefaultLoadControl`、音频焦点、
+  `AnalyticsListener`（解码器 / 分辨率 / 首帧 / 掉帧 / 音频欠载 / 带宽）、`Player.Listener`（错误、播放态、播放结束兜底）
+  全部收进一个 composable。
+  - 界面只通过回调拿信息：`onPlayer` / `onTick` / `onPlaybackState` / `onPausedWhileReady` / `onError` / `onEnded`，
+    引擎不反向读页面状态，页面也不碰 media3 的装配细节。
+  - 500ms 轮询也搬进去；"每 20 拍落一次盘"这种业务节奏留在页面，引擎只负责按拍子喊一声。
+  - 续播点落在片尾时的兜底（`seekTo(0)`）保留在引擎里，因为它取决于播放器此刻的真实状态，页面拿不到。
+- **`formatTime` 下沉到 `core:playback-api` 的 `PlayerMath`**：时长格式化是纯函数，没理由住在界面文件里。
+- **`PlaybackException → PlaybackFailure` 映射搬到 `PlayerEngine.kt`**，不再和界面代码混在一处。
+- `PlayerScreen.kt`：929 → 782 行，且只剩"编排"；顺手清掉抽取后失效的 10 个导入。
+- 改正 `@OptIn(UnstableApi::class)`（Kotlin 版）为 `@androidx.annotation.OptIn`——前者对 media3 的 `UnstableApi` 完全无效，
+  是上一轮 lint 30 个 error 的同一个根因，这里还漏了一处。
+- 清晰度面板里 `format.height ?: 0` 又 `format.height?.let` 的矛盾写法改为一次取值，去掉恒真判空。
+
+### 测试
+- 新增 `PlaybackFailureMappingTest`（5 个）：每种 media3 错误码钉死一个产品语义。写错这层映射，
+  用户要么只看到「播放失败」，要么编码不支持的片被当成网络问题反复重试。
+- 新增 `TimeFormatTest`（3 个）：`0` / 负数 / 超过一小时 的格式化边界。
+- `app` 模块 `testOptions { unitTests.isReturnDefaultValues = true }`：media3 构造 `PlaybackException` 时会走
+  `SystemClock.elapsedRealtime`，不打开这个开关，映射测试连跑都跑不起来（不是断言失败，是构造就抛）。
+- 测试总数 95 → 103（core 74 + app 29），全绿。
+
+### 验证
+- `allTests` + `:app:android-tv:testDebugUnitTest` + `lintDebug` 0 error + `assembleRelease` 全通过，发布签名包 2.9MB。
+
 ## 0.13.0 — 变成"可以发出去"的包
 
 功能不变，这一版解决的是"能不能分发"：签名、可核对、可回归。

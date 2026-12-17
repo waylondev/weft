@@ -22,4 +22,19 @@ object PlayerMath {
     }
 
     const val DRAG_FULL_WIDTH_MS: Float = 120_000f
+
+    /**
+     * 播放时间格式化。放在 core 里是因为它出现在控制条、HUD、历史卡片三处，
+     * 一旦各写一份，迟早出现"控制条 1:02:03、HUD 62:03"这种不一致。
+     */
+    fun formatTime(ms: Long): String {
+        if (ms <= 0) return "00:00"
+        val totalSeconds = ms / 1000
+        val hours = totalSeconds / 3600
+        val minutes = (totalSeconds % 3600) / 60
+        val seconds = totalSeconds % 60
+        val mm = if (minutes < 10) "0$minutes" else "$minutes"
+        val ss = if (seconds < 10) "0$seconds" else "$seconds"
+        return if (hours > 0) "$hours:$mm:$ss" else "$mm:$ss"
+    }
 }
