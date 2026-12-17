@@ -2,6 +2,7 @@ package dev.waylon.weft.tv.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.waylon.weft.core.model.Capability
 import dev.waylon.weft.core.model.MediaDetail
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.ProviderError
@@ -26,6 +27,8 @@ class DetailViewModel(
         val favorite: Boolean = false,
         val error: String? = null,
         val resumeMs: Long = 0,
+        /** 该源是否声明了评论能力，决定详情页显不显示「评论」入口。 */
+        val commentsSupported: Boolean = false,
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -47,6 +50,7 @@ class DetailViewModel(
                             detail = detail,
                             favorite = mediaId.toString() in store.favoriteKeys(),
                             resumeMs = store.progressOf(mediaId.toString())?.resumePosition() ?: 0,
+                            commentsSupported = hub.supports(mediaId.providerId, Capability.COMMENT),
                         )
                     }
                 }

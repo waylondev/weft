@@ -7,6 +7,7 @@ enum class Capability {
     LIVE,
     SUBTITLE,
     DANMAKU,
+    COMMENT,
     PGC,
     DOWNLOAD,
 }

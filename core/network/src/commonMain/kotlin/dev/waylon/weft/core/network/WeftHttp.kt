@@ -26,7 +26,25 @@ class WeftHttp(
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Long = 8_000,
         retries: Int = 1,
-    ): String {
+    ): String = fetch(url, headers, timeoutMs, retries).decodeToString()
+
+    /**
+     * 二进制响应（弹幕分段这类 protobuf 接口）。
+     * 与 [getText] 共用同一套状态码翻译与重试，只是不做解码。
+     */
+    suspend fun getBytes(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Long = 8_000,
+        retries: Int = 1,
+    ): ByteArray = fetch(url, headers, timeoutMs, retries)
+
+    private suspend fun fetch(
+        url: String,
+        headers: Map<String, String>,
+        timeoutMs: Long,
+        retries: Int,
+    ): ByteArray {
         var attempt = 0
         var lastError: Throwable? = null
         while (attempt <= retries) {
@@ -34,7 +52,7 @@ class WeftHttp(
                 val response = transport.execute(TransportRequest(url, headers, timeoutMs))
                 val status = response.status
                 when {
-                    status in 200..204 -> return response.body
+                    status in 200..204 -> return response.bytes
                     status == 401 || status == 403 ->
                         throw ProviderError.AuthRequired("HTTP $status $url")
                     status == 404 -> throw ProviderError.NotFound("HTTP 404 $url")

@@ -2,6 +2,8 @@ package dev.waylon.weft.provider.bilibili
 
 import co.touchlab.kermit.Logger
 import dev.waylon.weft.core.model.Capability
+import dev.waylon.weft.core.model.CommentPage
+import dev.waylon.weft.core.model.MediaComment
 import dev.waylon.weft.core.model.Episode
 import dev.waylon.weft.core.model.FeedPage
 import dev.waylon.weft.core.model.FeedSection
@@ -75,7 +77,7 @@ class BiliProvider(
     override val displayName: String = "哔哩哔哩"
 
     override val capabilities: Set<Capability> =
-        setOf(Capability.FEED, Capability.SEARCH, Capability.DANMAKU, Capability.SUBTITLE)
+        setOf(Capability.FEED, Capability.SEARCH, Capability.DANMAKU, Capability.SUBTITLE, Capability.COMMENT)
 
     override suspend fun home(): List<FeedSection> {
         val now = clock()
@@ -151,10 +153,44 @@ class BiliProvider(
 
     override suspend fun danmaku(id: MediaId): List<DanmakuComment> {
         // bili 的集 id 形如 "BV1xx|cid"；cid 是弹幕的唯一锚点
-        val cid = id.value.substringAfter('|', missingDelimiterValue = "").toLongOrNull()
-            ?: id.value.toLongOrNull()
+        val value = id.value
+        val bvid = bvidOf(value)
+        val cid = cidOf(value)
+            ?: value.toLongOrNull()
             ?: return emptyList()
-        return runCatching { api.danmaku(cid) }.getOrElse { emptyList() }
+        // 分段数按时长算：先问一次分集列表（通常已缓存上游），拿不到时长就退回整段 XML
+        val durationSec = runCatching { api.pages(bvid) }
+            .getOrNull()
+            ?.firstOrNull { it.cid == cid }
+            ?.durationSec
+            ?: 0
+        if (durationSec <= SEGMENT_SECONDS_FOR_XML_ONLY) {
+            return runCatching { api.danmaku(cid) }.getOrElse { emptyList() }
+        }
+        return api.danmakuSliced(cid, durationSec)
+    }
+
+    override suspend fun comments(id: MediaId, page: Int): CommentPage {
+        val bvid = bvidOf(id.value)
+        val aid = BvId.toAid(bvid)
+            ?: throw ProviderError.Unsupported("无法从 $bvid 解析出 av 号，评论区暂不可用")
+        return api.comments(aid, page).let { raw ->
+            CommentPage(
+                items = raw.items.map {
+                    MediaComment(
+                        id = it.id.toString(),
+                        author = it.user,
+                        avatarUrl = it.avatar.takeIf { avatar -> avatar.isNotBlank() },
+                        text = it.content,
+                        likes = it.likes,
+                        replies = it.replies,
+                        postedAtSec = it.ctimeSec.takeIf { sec -> sec > 0 },
+                    )
+                },
+                total = raw.total,
+                nextPage = raw.nextPage,
+            )
+        }
     }
 
     override suspend fun detail(id: MediaId): MediaDetail {
@@ -200,6 +236,9 @@ class BiliProvider(
             title = meta[bvid]?.title,
         )
     }
+
+    /** 6 分钟以内一条 XML 就够，省掉分段请求。 */
+    private val SEGMENT_SECONDS_FOR_XML_ONLY = 360
 
     private fun toItem(video: BiliVideo): MediaItem {
         meta[video.bvid] = video

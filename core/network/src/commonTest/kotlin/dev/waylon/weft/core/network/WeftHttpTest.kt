@@ -30,11 +30,11 @@ class WeftHttpTest {
     }
 
     private fun ok(body: String): () -> TransportResponse = {
-        TransportResponse(200, body, mapOf("Content-Type" to "application/json"))
+        TransportResponse(200, body.encodeToByteArray(), mapOf("Content-Type" to "application/json"))
     }
 
     private fun status(code: Int, headers: Map<String, String> = emptyMap()): () -> TransportResponse =
-        { TransportResponse(code, "", headers) }
+        { TransportResponse(code, ByteArray(0), headers) }
 
     @Test
     fun `success body is returned verbatim`() = runTest {

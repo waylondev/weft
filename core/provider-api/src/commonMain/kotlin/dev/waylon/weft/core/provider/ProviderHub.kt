@@ -1,6 +1,7 @@
 package dev.waylon.weft.core.provider
 
 import dev.waylon.weft.core.model.Capability
+import dev.waylon.weft.core.model.CommentPage
 import dev.waylon.weft.core.model.DanmakuComment
 import dev.waylon.weft.core.model.FeedSection
 import dev.waylon.weft.core.model.MediaDetail
@@ -47,6 +48,10 @@ class ProviderHub(
     }
 
     fun provider(id: String): VideoProvider? = all.firstOrNull { it.id == id }
+
+    /** 界面按能力位决定入口显不显示，不写 provider 特判。 */
+    fun supports(providerId: String, capability: Capability): Boolean =
+        provider(providerId)?.capabilities?.contains(capability) == true
 
     suspend fun home(): List<FeedSection> = coroutineScope {
         val jobs = active().map { provider ->
@@ -168,6 +173,11 @@ class ProviderHub(
     suspend fun detail(id: MediaId): MediaDetail {
         val provider = provider(id.providerId) ?: throw ProviderError.NotFound("未知源 ${id.providerId}")
         return withProviderTimeout(homeTimeoutMs) { provider.detail(id) }
+    }
+
+    suspend fun comments(id: MediaId, page: Int = 1): CommentPage {
+        val provider = provider(id.providerId) ?: throw ProviderError.NotFound("未知源 ${id.providerId}")
+        return withProviderTimeout(homeTimeoutMs) { provider.comments(id, page) }
     }
 
     suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec {

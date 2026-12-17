@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Comment
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
@@ -57,6 +58,7 @@ import dev.waylon.weft.ui.tv.WeftButton
 fun DetailScreen(
     vm: DetailViewModel,
     onPlay: (Episode?) -> Unit,
+    onOpenComments: (String) -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val playFocus = remember { FocusRequester() }
@@ -163,6 +165,14 @@ fun DetailScreen(
                                 tone = ButtonTone.Ghost,
                                 onClick = vm::toggleFavorite,
                             )
+                            if (state.commentsSupported) {
+                                WeftButton(
+                                    text = "评论",
+                                    icon = Icons.Rounded.Comment,
+                                    tone = ButtonTone.Ghost,
+                                    onClick = { onOpenComments(detail.title) },
+                                )
+                            }
                         }
 
                         detail.summary?.takeIf { it.isNotBlank() }?.let {

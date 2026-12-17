@@ -1,6 +1,7 @@
 package dev.waylon.weft.core.provider
 
 import dev.waylon.weft.core.model.Capability
+import dev.waylon.weft.core.model.CommentPage
 import dev.waylon.weft.core.model.FeedPage
 import dev.waylon.weft.core.model.FeedSection
 import dev.waylon.weft.core.model.MediaDetail
@@ -32,6 +33,12 @@ interface VideoProvider {
     suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec
 
     suspend fun auth(): AuthFlow = AuthFlow.None
+
+    /**
+     * 评论。默认空实现：不是每个源都有评论区，没有的时候详情页自然不显示入口，
+     * 而不是让五个 provider 都写一个 `return CommentPage()`。
+     */
+    suspend fun comments(id: MediaId, page: Int = 1): CommentPage = CommentPage()
 }
 
 /** 认证形态。当前版本只用到 [None]，其余为后续 provider 预留。 */

@@ -6,7 +6,7 @@ import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
 import io.ktor.client.request.header
-import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.readRawBytes
 import kotlinx.coroutines.CancellationException
 
 /** 一次出网请求的最小描述。provider 只能经由 [HttpTransport] 出网。 */
@@ -16,12 +16,15 @@ data class TransportRequest(
     val timeoutMs: Long,
 )
 
-/** 一次出网响应的最小描述：只要状态码、响应头和原文。 */
+/** 一次出网响应的最小描述：只要状态码、响应头和原始字节。 */
 data class TransportResponse(
     val status: Int,
-    val body: String,
+    val bytes: ByteArray,
     val headers: Map<String, String> = emptyMap(),
-)
+) {
+    /** 文本响应。非 UTF-8 的老页面会得到替换字符，但真正需要原样字节的调用方走 [bytes]。 */
+    val body: String get() = bytes.decodeToString()
+}
 
 /**
  * 出网传输层。
@@ -50,7 +53,7 @@ class KtorTransport(
         val headers = response.headers.entries().associate { it.key to it.value.joinToString(",") }
         return TransportResponse(
             status = response.status.value,
-            body = response.bodyAsText(),
+            bytes = response.readRawBytes(),
             headers = headers,
         )
     }

@@ -190,6 +190,17 @@ fun WeftRoot(initial: Destination = Destination.Home) {
 
                 Destination.Diagnostics -> DiagnosticsScreen()
 
+                is Destination.Comments -> {
+                    val mediaId = dest.mediaId
+                    val vm: CommentsViewModel = viewModel(
+                        key = "comments-$mediaId",
+                        factory = viewModelFactory {
+                            initializer { CommentsViewModel(hub = koinGet(), mediaId = mediaId) }
+                        },
+                    )
+                    CommentsScreen(vm = vm, title = dest.title, onBack = { back() })
+                }
+
                 is Destination.Detail -> {
                     val mediaId = dest.mediaId
                     val vm: DetailViewModel = viewModel(
@@ -202,6 +213,7 @@ fun WeftRoot(initial: Destination = Destination.Home) {
                     )
                     DetailScreen(
                         vm = vm,
+                        onOpenComments = { title -> push(Destination.Comments(mediaId, title)) },
                         onPlay = { episode ->
                             val detail = vm.state.value.detail
                             play(

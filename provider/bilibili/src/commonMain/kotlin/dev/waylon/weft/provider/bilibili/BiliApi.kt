@@ -1,6 +1,7 @@
 package dev.waylon.weft.provider.bilibili
 
 import dev.waylon.weft.core.model.Container
+import dev.waylon.weft.core.model.DanmakuComment
 import dev.waylon.weft.core.model.PlaybackCandidate
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.network.WeftHttp
@@ -12,6 +13,9 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.concurrent.Volatile
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 /** 列表页需要的字段，刻意扁平。 */
 internal data class BiliVideo(
@@ -41,6 +45,23 @@ sealed interface BiliQrState {
 data class BiliMe(val mid: Long, val name: String, val face: String)
 
 internal data class BiliPage(val cid: Long, val title: String, val durationSec: Int, val index: Int)
+
+/** 一条评论，字段只留界面上真正显示的部分。 */
+internal data class BiliComment(
+    val id: Long,
+    val user: String,
+    val avatar: String,
+    val content: String,
+    val likes: Int,
+    val replies: Int,
+    val ctimeSec: Long,
+)
+
+internal data class BiliCommentPage(
+    val items: List<BiliComment>,
+    val total: Int,
+    val nextPage: Int?,
+)
 
 internal data class BiliStream(
     val candidates: List<PlaybackCandidate>,
@@ -171,6 +192,53 @@ internal class BiliApi(private val http: WeftHttp) {
             timeoutMs = 12_000,
         )
         return BiliDanmakuParser.parse(body)
+    }
+
+    /**
+     * 分段弹幕：每段 6 分钟，长视频不再被 `list.so` 截断。
+     *
+     * 每段独立失败：上游偶发 5xx 时宁可少一段弹幕，也不能让整个播放页拿不到弹幕。
+     * 分段数按视频时长算，上限 [MAX_SEGMENTS]——两小时以上的片子再往后拉收益极低，
+     * 而并发请求过多会直接吃 412。
+     */
+    suspend fun danmakuSliced(cid: Long, durationSec: Int): List<DanmakuComment> {
+        val segments = ((durationSec.coerceAtLeast(1) + SEGMENT_SECONDS - 1) / SEGMENT_SECONDS)
+            .coerceIn(1, MAX_SEGMENTS)
+        val merged = coroutineScope {
+            (1..segments).chunked(SEGMENT_CONCURRENCY).flatMap { batch ->
+                batch.map { index ->
+                    async {
+                        runCatching { segment(cid, index) }.getOrDefault(emptyList())
+                    }
+                }.awaitAll()
+            }
+        }.flatten()
+        if (merged.isEmpty()) {
+            // 全段都失败时退回整段 XML：有弹幕总比没有强
+            return runCatching { danmaku(cid) }.getOrDefault(emptyList())
+        }
+        return merged.distinctBy { it.progressMs to it.text }.sortedBy { it.progressMs }
+    }
+
+    private suspend fun segment(cid: Long, index: Int): List<DanmakuComment> {
+        val bytes = http.getBytes(
+            "$API/x/v2/dm/web/seg.so?type=1&oid=$cid&segment_index=$index",
+            headers = headers() + mapOf("Referer" to "https://www.bilibili.com"),
+            timeoutMs = 12_000,
+        )
+        return DmSegParser.parse(bytes)
+    }
+
+    /**
+     * 评论。`sort=2` 是热度排序——电视端只想看"大家最认可的几条"，不是按时间刷。
+     */
+    suspend fun comments(aid: Long, page: Int): BiliCommentPage {
+        val body = http.getText(
+            "$API/x/v2/reply?type=1&oid=$aid&sort=2&ps=20&pn=$page",
+            headers = headers() + mapOf("Referer" to "https://www.bilibili.com/video/av$aid"),
+            timeoutMs = 10_000,
+        )
+        return BiliCommentParser.parse(body)
     }
 
     /**
@@ -437,6 +505,11 @@ internal class BiliApi(private val http: WeftHttp) {
         private const val API = "https://api.bilibili.com"
         private const val PASSPORT = "https://passport.bilibili.com"
         private const val KEY_TTL_MS = 6 * 60 * 60 * 1000L
+
+        /** 弹幕分段：每段 6 分钟，最多拉 20 段（两小时）。 */
+        private const val SEGMENT_SECONDS = 360
+        private const val MAX_SEGMENTS = 20
+        private const val SEGMENT_CONCURRENCY = 4
         private const val COOKIE_TTL_MS = 12 * 60 * 60 * 1000L
 
         /** 与指纹无关、只为让请求看起来像正常网页的最小 cookie 集。 */

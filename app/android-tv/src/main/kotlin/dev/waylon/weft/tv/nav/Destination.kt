@@ -41,6 +41,11 @@ sealed interface Destination {
         override val railKey: String? = null
     }
 
+    /** 评论区：从详情页进入，返回后回到详情。 */
+    data class Comments(val mediaId: MediaId, val title: String) : Destination {
+        override val railKey: String? = null
+    }
+
     data class Player(val request: PlayerRequest) : Destination {
         override val railKey: String? = null
     }
