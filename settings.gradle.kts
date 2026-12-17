@@ -31,6 +31,7 @@ include(
     ":provider:archive",
     ":provider:playlist",
     ":provider:bilibili",
+    ":provider:peertube",
     ":ui:design-tokens",
     ":ui:tv-components",
     ":app:android-tv",

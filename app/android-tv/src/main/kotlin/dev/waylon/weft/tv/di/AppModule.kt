@@ -8,6 +8,7 @@ import dev.waylon.weft.core.store.WeftStore
 import dev.waylon.weft.provider.archive.ArchiveProvider
 import dev.waylon.weft.provider.bilibili.BiliProvider
 import dev.waylon.weft.provider.demo.DemoProvider
+import dev.waylon.weft.provider.peertube.PeerTubeProvider
 import dev.waylon.weft.provider.playlist.PlaylistProvider
 import dev.waylon.weft.provider.playlist.PlaylistRef
 import okio.Path.Companion.toPath
@@ -29,6 +30,8 @@ val appModule = module {
 
     single { ArchiveProvider(http = get()) }
 
+    single { PeerTubeProvider(http = get()) }
+
     single { BiliProvider(http = get()) }
 
     single {
@@ -49,6 +52,7 @@ val appModule = module {
                 get<DemoProvider>(),
                 get<BiliProvider>(),
                 get<ArchiveProvider>(),
+                get<PeerTubeProvider>(),
                 get<PlaylistProvider>(),
             ),
             enabledIds = { store.settings.value.enabledProviderIds },

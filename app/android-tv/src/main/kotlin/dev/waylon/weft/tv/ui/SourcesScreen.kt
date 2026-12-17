@@ -71,8 +71,9 @@ fun SourcesScreen(vm: SourcesViewModel) {
         Spacer(Modifier.height(28.dp))
         state.providers.forEach { provider ->
             ProviderRow(
+                id = provider.id,
                 name = provider.displayName,
-                capabilities = provider.capabilities.map { it.name },
+                capabilities = provider.capabilities,
                 enabled = state.enabled[provider.id] == true,
                 onToggle = { vm.toggleProvider(provider.id, it) },
             )
@@ -186,10 +187,36 @@ private val SUGGESTED_PLAYLISTS = listOf(
     "Free-TV" to "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8",
 )
 
+/**
+ * 每个源的一句话定位。
+ *
+ * 放在 UI 而不是 ProviderDescriptor 里：这是「给用户看的卖点」，不是能力契约，
+ * 由产品侧维护更合适；新源忘了写也只是少一行说明，不影响功能。
+ */
+private val PROVIDER_BLURB = mapOf(
+    "bili" to "哔哩哔哩 · 分区、跨源搜索、多 P、扫码登录解锁 1080P",
+    "archive" to "Internet Archive · 公共领域老片与黑白电影，免登录",
+    "peertube" to "PeerTube · 联邦式开源平台，科技与教育创作者，免登录",
+    "playlist" to "M3U 播单 · 你自己导入的 IPTV / 直播列表",
+    "demo" to "演示源 · 无网络也能跑的本地样例，用来验证界面",
+)
+
+/** 能力枚举 → 用户看得懂的中文。枚举名直接上屏是开发者视角，不是产品视角。 */
+private val CAPABILITY_LABEL = mapOf(
+    "FEED" to "首页",
+    "SEARCH" to "搜索",
+    "LIVE" to "直播",
+    "SUBTITLE" to "字幕",
+    "DANMAKU" to "弹幕",
+    "PGC" to "影视库",
+    "DOWNLOAD" to "离线",
+)
+
 @Composable
 private fun ProviderRow(
+    id: String,
     name: String,
-    capabilities: List<String>,
+    capabilities: Set<dev.waylon.weft.core.model.Capability>,
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
 ) {
@@ -207,10 +234,23 @@ private fun ProviderRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text(name, style = WeftType.Title.copy(fontSize = 20.sp), color = WeftColors.TextPrimary)
-                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, style = WeftType.Title.copy(fontSize = 20.sp), color = WeftColors.TextPrimary)
+                    PROVIDER_BLURB[id]?.let { blurb ->
+                        Spacer(Modifier.width(14.dp))
+                        Text(
+                            text = blurb,
+                            style = WeftType.Body.copy(fontSize = 14.sp),
+                            color = WeftColors.TextDisabled,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    capabilities.take(4).forEach { MetaChip(it) }
+                    capabilities.take(5).forEach { capability ->
+                        MetaChip(CAPABILITY_LABEL[capability.name] ?: capability.name)
+                    }
                 }
             }
             Box(

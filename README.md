@@ -7,7 +7,7 @@
 ![minSdk](https://img.shields.io/badge/minSdk-26-green.svg)
 ![compileSdk](https://img.shields.io/badge/compileSdk-37-green.svg)
 
-当前版本只做 TV（手机端将来复用同一批 core/provider 模块，不共享 Compose UI）。
+电视是主目标；同一个 APK 也能装到手机上直接点着用（触屏可用，界面按 TV 尺度设计）。
 名字的由来放在文末「关于名字」，与代码无关。
 
 ## 现在能做什么
@@ -17,7 +17,7 @@
 - **详情页**：简介、年份、类型、多集/多频道列表
 - **播放页**：Media3 + 候选地址降级（解码失败→换码率、网络抖动→重试、DRM→明确拒绝）、断点续播、倍速、清晰度切换、字幕轨挂载
 - **我的**：收藏与观看记录（本地 JSON，不上云）
-- **源管理**：源开关、M3U 播单导入
+- **源管理**：源开关、M3U 播单导入；每个源标注能力（首页 / 搜索 / 直播 / 字幕 / 弹幕）和一句话定位
 
 ## 内置源
 
@@ -26,6 +26,7 @@
 | 哔哩哔哩 | 网络 | 开 | 热门 / 全站 / 动画 / 游戏 / 知识五个分区、跨源搜索、多 P、扫码登录解锁 1080P |
 | Weft 演示源 | 内置 | 开 | 公开测试流，覆盖 HLS / DASH / fMP4，装完即可播 |
 | Internet Archive | 网络 | 关 | 公共领域影片，免 key；需要能访问 archive.org |
+| PeerTube | 网络 | 关 | 联邦式开源视频平台；首页取 tilvids 实例，搜索走 sepiasearch 全局索引，免 key 免登录 |
 | 我的播单 | M3U | 关 | 用户自贴 M3U 地址；**Weft 不内置任何播单，不对播单内容授权负责** |
 
 ## 快速开始
@@ -77,6 +78,7 @@ provider/demo         内置演示源
 provider/archive      Internet Archive
 provider/playlist     M3U 播单
 provider/bilibili     哔哩哔哩（分区、搜索、多 P、扫码登录）
+provider/peertube     PeerTube（联邦首页、跨实例搜索、HLS 取流）
 ```
 
 依赖铁律：
