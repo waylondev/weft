@@ -168,6 +168,26 @@ fun SearchScreen(
                         color = WeftColors.TextDisabled,
                     )
                 }
+                // 每个源各命中多少，一眼能看出「这个源到底有没有」
+                if (state.facets.size > 1) {
+                    Spacer(Modifier.height(12.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        item {
+                            KeywordChip(
+                                text = "全部 ${state.results.size}",
+                                onClick = { vm.setSourceFilter(null) },
+                                forceFocused = state.sourceFilter == null,
+                            )
+                        }
+                        items(state.facets, key = { "facet-${it.first}" }) { (providerId, count) ->
+                            KeywordChip(
+                                text = "${state.sourceNames[providerId] ?: providerId} $count",
+                                onClick = { vm.setSourceFilter(providerId) },
+                                forceFocused = state.sourceFilter == providerId,
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(14.dp))
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(WeftDimen.PosterWidth + 12.dp),
@@ -176,7 +196,7 @@ fun SearchScreen(
                     horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
-                    gridItems(state.results, key = { it.id.toString() }) { item ->
+                    gridItems(state.visible, key = { it.id.toString() }) { item ->
                         PosterCard(item = item, onClick = { onOpen(item) })
                     }
                     if (state.hasMore || state.loadingMore) {

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.provider.ProviderHub
+import dev.waylon.weft.core.provider.SearchFacets
 import dev.waylon.weft.core.store.WeftStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -40,7 +41,17 @@ class SearchViewModel(
         val hasMore: Boolean = false,
         val loadingMore: Boolean = false,
         val page: Int = 1,
+        /** 各源命中数（按源注册顺序），空表示没有结果可筛。 */
+        val facets: List<Pair<String, Int>> = emptyList(),
+        /** providerId → 展示名，用来把筛选条写成「哔哩哔哩 12」而不是「bili 12」。 */
+        val sourceNames: Map<String, String> = emptyMap(),
+        /** null = 全部源。 */
+        val sourceFilter: String? = null,
     ) {
+        /** 归一到界面上真正要画的那批。 */
+        val visible: List<MediaItem>
+            get() = SearchFacets.filter(results, sourceFilter)
+
         /** 结果来自几个源——用来告诉用户「跨源」不是文案，是真的合并过。 */
         val sourceCount: Int get() = results.map { it.id.providerId }.distinct().size
     }
@@ -50,8 +61,17 @@ class SearchViewModel(
 
     private var job: Job? = null
 
+    private val sourceOrder: List<String> = hub.descriptors().map { it.id }
+
     init {
+        val names = hub.descriptors().associate { it.id to it.displayName }
+        _state.update { it.copy(sourceNames = names) }
         refreshSuggestions()
+    }
+
+    /** 只看某个源；传 null 回到全部。筛选只影响展示，不重新请求。 */
+    fun setSourceFilter(providerId: String?) {
+        _state.update { it.copy(sourceFilter = providerId) }
     }
 
     /** 进页面先拉最近搜索（本地、瞬时）与热搜（网络、可失败），两者互不阻塞。 */
@@ -73,7 +93,16 @@ class SearchViewModel(
         job?.cancel()
         if (query.isBlank()) {
             _state.update {
-                it.copy(loading = false, results = emptyList(), searched = false, error = null, hasMore = false, page = 1)
+                it.copy(
+                    loading = false,
+                    results = emptyList(),
+                    searched = false,
+                    error = null,
+                    hasMore = false,
+                    page = 1,
+                    facets = emptyList(),
+                    sourceFilter = null,
+                )
             }
             return
         }
@@ -136,6 +165,10 @@ class SearchViewModel(
                         results = (current.results + next.items).distinctBy { it.id.toString() },
                         hasMore = next.hasMore,
                         page = current.page + 1,
+                        facets = SearchFacets.countBySource(
+                            (current.results + next.items).distinctBy { it.id.toString() },
+                            sourceOrder,
+                        ),
                     )
                 }
             } catch (cancel: CancellationException) {
@@ -159,6 +192,9 @@ class SearchViewModel(
                     hasMore = page.hasMore,
                     page = 1,
                     error = null,
+                    // 换词之后旧的筛选大概率没有命中，直接回到全部，避免「空屏但明明有结果」
+                    sourceFilter = null,
+                    facets = SearchFacets.countBySource(page.items, sourceOrder),
                 )
             }
             // 只有真搜出东西才记进最近搜索：打错字留下的垃圾词不该反复出现

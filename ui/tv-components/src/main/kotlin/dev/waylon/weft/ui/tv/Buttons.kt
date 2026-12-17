@@ -97,6 +97,8 @@ fun KeywordChip(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     focusRequester: FocusRequester? = null,
+    /** 选中态由应用自己的筛选状态驱动，不依赖系统焦点（遥控器上焦点只有一个）。 */
+    forceFocused: Boolean = false,
 ) {
     val shape = RoundedCornerShape(24.dp)
     FocusableSurface(
@@ -107,11 +109,16 @@ fun KeywordChip(
         glow = false,
         focusRequester = focusRequester,
         focusBorderColor = WeftColors.Accent,
+        forceFocused = forceFocused,
     ) {
         Row(
             modifier = Modifier
-                .background(WeftColors.SurfaceHigh, shape)
-                .border(1.dp, WeftColors.OutlineSoft.copy(alpha = 0.22f), shape)
+                .background(if (forceFocused) WeftColors.AccentDeep else WeftColors.SurfaceHigh, shape)
+                .border(
+                    width = 1.dp,
+                    color = if (forceFocused) WeftColors.Accent else WeftColors.OutlineSoft.copy(alpha = 0.22f),
+                    shape = shape,
+                )
                 .padding(horizontal = 22.dp)
                 .height(48.dp),
             verticalAlignment = Alignment.CenterVertically,
