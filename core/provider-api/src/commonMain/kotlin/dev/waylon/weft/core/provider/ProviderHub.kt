@@ -9,6 +9,7 @@ import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.PlaybackSpec
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
+import dev.waylon.weft.core.model.SubtitleDocument
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -31,6 +32,7 @@ class ProviderHub(
     private val searchTimeoutMs: Long = 10_000,
     private val resolveTimeoutMs: Long = 8_000,
     private val danmakuTimeoutMs: Long = 8_000,
+    private val subtitleTimeoutMs: Long = 10_000,
 ) {
 
     private val all: List<VideoProvider> = providers
@@ -104,6 +106,21 @@ class ProviderHub(
      * 取某个内容的弹幕。不支持弹幕的源返回空，失败也返回空——
      * 弹幕是叠加层，拿不到不能影响播放。
      */
+    /**
+     * 字幕正文。和弹幕一样是"有就有、没有就算"的附加能力：
+     * 源不支持、未登录、解析失败都返回空，绝不影响起播。
+     */
+    suspend fun subtitles(id: MediaId): List<SubtitleDocument> {
+        val provider = provider(id.providerId) as? SubtitleProvider ?: return emptyList()
+        return try {
+            withTimeout(subtitleTimeoutMs) { provider.subtitles(id) }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Throwable) {
+            emptyList()
+        }
+    }
+
     suspend fun danmaku(id: MediaId): List<DanmakuComment> {
         val provider = provider(id.providerId) as? DanmakuProvider ?: return emptyList()
         return try {

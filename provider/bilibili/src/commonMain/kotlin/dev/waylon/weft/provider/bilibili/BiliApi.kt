@@ -173,6 +173,38 @@ internal class BiliApi(private val http: WeftHttp) {
         return BiliDanmakuParser.parse(body)
     }
 
+    /**
+     * 字幕轨列表。AI 字幕要登录才有内容，未登录时 B 站返回空数组——这是正常结果，不是错误。
+     * `subtitle_url` 是 `//` 开头的协议相对地址，必须补 https。
+     */
+    suspend fun subtitles(bvid: String, cid: Long): List<dev.waylon.weft.core.model.SubtitleDocument> {
+        val body = http.getText(
+            "$API/x/player/v2?bvid=$bvid&cid=$cid",
+            headers = headers() + mapOf("Referer" to "https://www.bilibili.com"),
+            timeoutMs = 10_000,
+        )
+        val data = root(body)["data"] as? JsonObject ?: return emptyList()
+        val subtitle = data["subtitle"] as? JsonObject ?: return emptyList()
+        val tracks = subtitle["subtitles"] as? JsonArray ?: return emptyList()
+        val documents = mutableListOf<dev.waylon.weft.core.model.SubtitleDocument>()
+        for (element in tracks) {
+            val node = element as? JsonObject ?: continue
+            val url = node["subtitle_url"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() } ?: continue
+            val language = node["lan"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() } ?: "und"
+            val label = node["lan_doc"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() } ?: language
+            val raw = runCatching {
+                http.getText(
+                    if (url.startsWith("//")) "https:$url" else url,
+                    timeoutMs = 10_000,
+                )
+            }.getOrNull() ?: continue
+            val cues = BiliSubtitleParser.parse(raw)
+            if (cues.isEmpty()) continue
+            documents += dev.waylon.weft.core.model.SubtitleDocument(language, label, cues)
+        }
+        return documents.take(5)
+    }
+
     suspend fun pages(bvid: String): List<BiliPage> {
         val body = http.getText("$API/x/player/pagelist?bvid=$bvid", headers())
         val root = root(body)

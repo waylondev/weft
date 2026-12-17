@@ -41,6 +41,8 @@ class PlayerViewModel(
         val startPositionMs: Long = 0,
         val isLive: Boolean = false,
         val title: String = "",
+        /** 自绘字幕（B 站 AI 字幕等）。空表示这个视频没有可用的字幕正文。 */
+        val subtitleDocuments: List<dev.waylon.weft.core.model.SubtitleDocument> = emptyList(),
         /** 弹幕；空表示这个源/这个视频没有。 */
         val danmaku: List<DanmakuComment> = emptyList(),
         /** 开关的持久化值，进页面时从设置里读。 */
@@ -48,6 +50,9 @@ class PlayerViewModel(
         val danmakuFontScale: Float = 1f,
         val danmakuOpacity: Float = 1f,
         val danmakuAreaRatio: Float = 0.62f,
+        /** 设置里的"自动播放下一集"，播放结束时用它决定要不要切。 */
+        val autoplayNext: Boolean = true,
+        val hasNext: Boolean = false,
         val error: String? = null,
     ) {
         val candidate: PlaybackCandidate? get() = candidates.getOrNull(index)
@@ -69,10 +74,17 @@ class PlayerViewModel(
     fun load() {
         viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null) }
+            // 设置里的"最大清晰度"以前没生效——解析永远按 AUTO 走，用户在设置里选的档位是摆设。
+            store.load()
+            val settings = store.settings.value
+            _state.update {
+                it.copy(autoplayNext = settings.autoplayNext, hasNext = request.next() != null)
+            }
             val target = request.episodeId?.let { MediaId(request.mediaId.providerId, it) } ?: request.mediaId
-            runCatching { hub.resolve(target, Quality.AUTO) }
+            runCatching { hub.resolve(target, settings.maxQuality) }
                 .onSuccess { spec ->
                     loadDanmaku(target)
+                    loadSubtitles(target)
                     val plan = PlaybackPlanner.plan(spec, PlaybackPrefs())
                     _state.update {
                         it.copy(
@@ -116,6 +128,17 @@ class PlayerViewModel(
         }
     }
 
+    /**
+     * 字幕正文：需要登录才有内容，未登录返回空列表，属于正常情况。
+     * 与弹幕并行拉取，谁慢都不挡谁，更不挡起播。
+     */
+    private fun loadSubtitles(target: MediaId) {
+        viewModelScope.launch {
+            val documents = hub.subtitles(target)
+            _state.update { it.copy(subtitleDocuments = documents) }
+        }
+    }
+
     fun onFailure(failure: PlaybackFailure) {
         when (PlaybackPlanner.classify(failure)) {
             Recovery.RETRY_SAME -> {
@@ -150,6 +173,10 @@ class PlayerViewModel(
             }
         }
     }
+
+    /** 播完该不该自动切下一集：设置允许且有下一集。 */
+    fun nextRequest(): dev.waylon.weft.tv.di.PlayerRequest? =
+        if (_state.value.autoplayNext) request.next() else null
 
     /** 弹幕开关落盘：下次进任何视频都沿用这个选择。 */
     fun setDanmakuEnabled(enabled: Boolean) {

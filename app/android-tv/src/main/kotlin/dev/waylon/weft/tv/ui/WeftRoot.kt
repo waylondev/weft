@@ -29,6 +29,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.tv.di.PlayerEpisode
 import dev.waylon.weft.tv.di.PlayerRequest
 import dev.waylon.weft.provider.bilibili.BiliProvider
 import dev.waylon.weft.tv.di.koinGet
@@ -70,7 +71,14 @@ fun WeftRoot(initial: Destination = Destination.Home) {
     BackHandler(enabled = backStack.size > 1) { back() }
 
     if (current is Destination.Player) {
-        PlayerScreen(request = current.request, onExit = { back() })
+        PlayerScreen(
+            request = current.request,
+            onExit = { back() },
+            onPlayNext = { next ->
+                // 连播是"换一集"而不是"再开一层"：直接替换栈顶，返回键仍然回到详情页
+                backStack[backStack.lastIndex] = Destination.Player(next)
+            },
+        )
         return
     }
 
@@ -195,13 +203,18 @@ fun WeftRoot(initial: Destination = Destination.Home) {
                     DetailScreen(
                         vm = vm,
                         onPlay = { episode ->
+                            val detail = vm.state.value.detail
                             play(
                                 PlayerRequest(
                                     mediaId = mediaId,
                                     episodeId = episode?.id,
-                                    title = episode?.title?.let { "${vm.state.value.detail?.title ?: ""} · $it" }
-                                        ?: (vm.state.value.detail?.title ?: ""),
+                                    title = episode?.title?.let { "${detail?.title ?: ""} · $it" }
+                                        ?: (detail?.title ?: ""),
                                     positionMs = vm.state.value.resumeMs,
+                                    // 单集内容也带上（只 1 条即视为没有下一集），逻辑统一
+                                    episodes = detail?.episodes.orEmpty().map {
+                                        PlayerEpisode(id = it.id, title = it.title)
+                                    },
                                 ),
                             )
                         },

@@ -8,6 +8,7 @@ import dev.waylon.weft.core.model.FeedSection
 import dev.waylon.weft.core.model.MediaDetail
 import dev.waylon.weft.core.model.DanmakuComment
 import dev.waylon.weft.core.model.MediaId
+import dev.waylon.weft.core.model.SubtitleDocument
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.PlaybackSpec
 import dev.waylon.weft.core.model.ProviderError
@@ -15,6 +16,7 @@ import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.network.WeftHttp
 import dev.waylon.weft.core.provider.DanmakuProvider
 import dev.waylon.weft.core.provider.SearchDiscovery
+import dev.waylon.weft.core.provider.SubtitleProvider
 import dev.waylon.weft.core.provider.VideoProvider
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -29,7 +31,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class BiliProvider(
     private val http: WeftHttp = WeftHttp(),
-) : VideoProvider, SearchDiscovery, DanmakuProvider {
+) : VideoProvider, SearchDiscovery, DanmakuProvider, SubtitleProvider {
 
     private val api = BiliApi(http)
 
@@ -72,7 +74,7 @@ class BiliProvider(
     override val displayName: String = "哔哩哔哩"
 
     override val capabilities: Set<Capability> =
-        setOf(Capability.FEED, Capability.SEARCH, Capability.DANMAKU)
+        setOf(Capability.FEED, Capability.SEARCH, Capability.DANMAKU, Capability.SUBTITLE)
 
     override suspend fun home(): List<FeedSection> {
         val now = clock()
@@ -137,6 +139,13 @@ class BiliProvider(
         }
         hotCache = now to fetched
         return fetched.take(limit)
+    }
+
+    override suspend fun subtitles(id: MediaId): List<SubtitleDocument> {
+        val value = id.value
+        val bvid = value.substringBefore('|', missingDelimiterValue = value)
+        val cid = value.substringAfter('|', missingDelimiterValue = "").toLongOrNull() ?: return emptyList()
+        return runCatching { api.subtitles(bvid, cid) }.getOrElse { emptyList() }
     }
 
     override suspend fun danmaku(id: MediaId): List<DanmakuComment> {

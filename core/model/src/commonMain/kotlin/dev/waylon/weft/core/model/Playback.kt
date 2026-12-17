@@ -29,6 +29,38 @@ data class SubtitleTrack(
     val mimeType: String = "text/vtt",
 )
 
+/** 一条字幕。时间轴用毫秒，和播放器一致，省掉一层换算。 */
+data class SubtitleCue(val startMs: Long, val endMs: Long, val text: String)
+
+/**
+ * 一整份字幕（一个语言一个文档）。
+ *
+ * 自己渲染而不是交给播放器，是因为电视端的字幕字号/描边/位置都得另外调；
+ * 交给 Media3 就只有它默认那套小字。
+ */
+data class SubtitleDocument(
+    val language: String,
+    val label: String,
+    val cues: List<SubtitleCue>,
+) {
+    /** 当前时刻该显示的那条。cue 之间可能有空隙，此时返回 null。 */
+    fun cueAt(positionMs: Long): SubtitleCue? {
+        if (cues.isEmpty()) return null
+        var low = 0
+        var high = cues.lastIndex
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            val cue = cues[mid]
+            when {
+                positionMs < cue.startMs -> high = mid - 1
+                positionMs > cue.endMs -> low = mid + 1
+                else -> return cue
+            }
+        }
+        return null
+    }
+}
+
 data class AudioTrack(
     val id: String,
     val label: String,

@@ -18,6 +18,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Tune
@@ -54,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -106,6 +111,7 @@ import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.ErrorPane
+import dev.waylon.weft.ui.tv.WeftButton
 import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.GlassPanel
 import dev.waylon.weft.ui.tv.LoadingPane
@@ -142,7 +148,11 @@ private class PanelEntry(
 
 @OptIn(UnstableApi::class)
 @Composable
-fun PlayerScreen(request: PlayerRequest, onExit: () -> Unit) {
+fun PlayerScreen(
+    request: PlayerRequest,
+    onExit: () -> Unit,
+    onPlayNext: (PlayerRequest) -> Unit = {},
+) {
     val vm: PlayerViewModel = viewModel(
         key = "player-${request.mediaId}-${request.episodeId}",
         factory = viewModelFactory {
@@ -169,6 +179,8 @@ fun PlayerScreen(request: PlayerRequest, onExit: () -> Unit) {
     var speed by remember { mutableStateOf(1f) }
     var aspectIndex by remember { mutableIntStateOf(0) }
     var subtitleEnabled by remember { mutableStateOf(true) }
+    // -1 = 自绘字幕关闭；>=0 = 选中第几份 SubtitleDocument
+    var customSubtitleIndex by remember { mutableIntStateOf(-1) }
     var renderedHeight by remember { mutableIntStateOf(0) }
     var controlIndex by remember { mutableIntStateOf(0) }
     var panelIndex by remember { mutableIntStateOf(0) }
@@ -178,6 +190,8 @@ fun PlayerScreen(request: PlayerRequest, onExit: () -> Unit) {
     var hudLastText by remember { mutableStateOf("--:--") }
     var hudDelta by remember { mutableIntStateOf(0) }
     var hudKey by remember { mutableIntStateOf(0) }
+    // 播完且没有下一集时给一个明确的落点，而不是黑屏停在那儿
+    var ended by remember { mutableStateOf(false) }
 
     fun togglePlay() {
         if (playWhenReady) player?.pause() else player?.play()
@@ -274,8 +288,9 @@ fun PlayerScreen(request: PlayerRequest, onExit: () -> Unit) {
         add(OsdAction(Icons.Rounded.FastForward, "10 秒") { seekBy(10_000) })
         add(OsdAction(Icons.Rounded.HighQuality, "清晰度 $qualityText") { openPanel(Panel.Quality) })
         add(OsdAction(Icons.Rounded.Speed, "倍速 ${formatSpeed(speed)}") { openPanel(Panel.Speed) })
-        if (state.subtitles.isNotEmpty()) {
-            add(OsdAction(Icons.Rounded.Subtitles, if (subtitleEnabled) "字幕 开" else "字幕 关") {
+        if (state.subtitles.isNotEmpty() || state.subtitleDocuments.isNotEmpty()) {
+            val subtitleOn = customSubtitleIndex >= 0 || subtitleEnabled && state.subtitles.isNotEmpty()
+            add(OsdAction(Icons.Rounded.Subtitles, if (subtitleOn) "字幕 开" else "字幕 关") {
                 openPanel(Panel.Subtitle)
             })
         }
@@ -315,10 +330,20 @@ fun PlayerScreen(request: PlayerRequest, onExit: () -> Unit) {
         }
 
         Panel.Subtitle -> buildList {
-            add(PanelEntry("关闭", !subtitleEnabled) {
+            add(PanelEntry("关闭", !subtitleEnabled && customSubtitleIndex < 0) {
                 toggleSubtitle(false)
+                customSubtitleIndex = -1
                 panel = null
             })
+            state.subtitleDocuments.forEachIndexed { index, document ->
+                val label = document.label.ifBlank { document.language }
+                add(PanelEntry("$label · ${document.cues.size} 句", customSubtitleIndex == index) {
+                    customSubtitleIndex = index
+                    // 自绘字幕和播放器内嵌字幕不能同时开，否则一段话会画两遍
+                    toggleSubtitle(false)
+                    panel = null
+                })
+            }
             state.subtitles.forEach { track ->
                 val label = track.label.ifBlank { track.language }.ifBlank { "默认字幕" }
                 add(PanelEntry(label, subtitleEnabled) {
@@ -489,6 +514,17 @@ fun PlayerScreen(request: PlayerRequest, onExit: () -> Unit) {
                         }
 
                         override fun onPlaybackStateChanged(playbackState: Int) {
+                            if (playbackState == Player.STATE_ENDED) {
+                                // 播完先落一次进度（否则下一集会从上一次的 10s 节拍点续播）
+                                vm.saveProgress(durationMs, durationMs)
+                                val next = vm.nextRequest()
+                                if (next != null) {
+                                    onPlayNext(next)
+                                    return
+                                }
+                                ended = true
+                                controlsVisible = true
+                            }
                             buffering = playbackState == Player.STATE_BUFFERING
                             // 已经开始放过的位置再次进入缓冲，才算一次「卡顿」
                             if (playbackState == Player.STATE_BUFFERING && currentPosition > 1_000) {
@@ -661,10 +697,53 @@ fun PlayerScreen(request: PlayerRequest, onExit: () -> Unit) {
         }
     }
 
+    // 触屏手势：这个 APK 也能装手机。遥控器走 TvKeyBus，触摸走这里，互不干扰。
+    var dragAccum by remember { mutableFloatStateOf(0f) }
+    var dragStartPosition by remember { mutableLongStateOf(0L) }
+    val gestureModifier = Modifier
+        .pointerInput(Unit) {
+            detectTapGestures(
+                onTap = {
+                    controlsVisible = !controlsVisible
+                    lastInteraction = System.currentTimeMillis()
+                },
+                onDoubleTap = { togglePlay() },
+            )
+        }
+        .pointerInput(Unit) {
+            detectHorizontalDragGestures(
+                onDragStart = {
+                    dragAccum = 0f
+                    dragStartPosition = positionMs
+                },
+                onHorizontalDrag = { change, amount ->
+                    change.consume()
+                    dragAccum += amount
+                    // 横扫整个屏幕宽 = 前后各 2 分钟，和电视端"连按快进"一个量级
+                    val deltaMs = (dragAccum / size.width * 120_000).toLong()
+                    hudDelta = (deltaMs / 1000).toInt()
+                    hudLastText = "${formatTime((dragStartPosition + deltaMs).coerceAtLeast(0))}  /  ${if (durationMs > 0) formatTime(durationMs) else "--:--"}"
+                    hudText = hudLastText
+                    hudKey++
+                    lastInteraction = System.currentTimeMillis()
+                },
+                onDragEnd = {
+                    if (dragAccum != 0f) {
+                        val deltaMs = (dragAccum / size.width * 120_000).toLong()
+                        val target = (dragStartPosition + deltaMs).coerceAtLeast(0L)
+                        seekTo(if (durationMs > 0) target.coerceAtMost(durationMs) else target)
+                    }
+                    dragAccum = 0f
+                },
+                onDragCancel = { dragAccum = 0f },
+            )
+        }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(Color.Black)
+            .then(gestureModifier),
     ) {
         AndroidView(
             factory = { ctx ->
@@ -685,6 +764,14 @@ fun PlayerScreen(request: PlayerRequest, onExit: () -> Unit) {
             },
             modifier = Modifier.fillMaxSize(),
         )
+
+        val customSubtitle = state.subtitleDocuments.getOrNull(customSubtitleIndex)
+        if (customSubtitle != null && state.error == null) {
+            SubtitleLayer(
+                document = customSubtitle,
+                positionProvider = { player?.currentPosition ?: 0L },
+            )
+        }
 
         // 弹幕叠在画面之上、控制层之下：开控制条时它不该被挡住，也不该挡住按钮
         if (state.danmakuEnabled && state.danmaku.isNotEmpty() && state.error == null) {
@@ -708,6 +795,45 @@ fun PlayerScreen(request: PlayerRequest, onExit: () -> Unit) {
                 strokeWidth = 3.dp,
                 modifier = Modifier.align(Alignment.Center).size(44.dp),
             )
+        }
+
+        if (ended && state.error == null) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.78f)),
+            ) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    Text(
+                        text = "播放结束",
+                        color = WeftColors.TextPrimary,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        WeftButton(
+                            text = "重新播放",
+                            icon = Icons.Rounded.Refresh,
+                            onClick = {
+                                ended = false
+                                seekTo(0)
+                                player?.play()
+                            },
+                            tone = ButtonTone.Primary,
+                        )
+                        WeftButton(
+                            text = "返回",
+                            icon = Icons.Rounded.ArrowBack,
+                            onClick = { saveAndExit() },
+                            tone = ButtonTone.Ghost,
+                        )
+                    }
+                }
+            }
         }
 
         state.error?.let { message ->

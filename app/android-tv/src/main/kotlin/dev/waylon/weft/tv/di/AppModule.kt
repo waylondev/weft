@@ -60,10 +60,23 @@ val appModule = module {
     }
 }
 
+/** 剧集的最小身份，够播放页算"下一集"就行。 */
+data class PlayerEpisode(val id: String, val title: String)
+
 /** 首页跳转需要的轻量上下文，避免把整个 MediaDetail 塞进导航状态。 */
 data class PlayerRequest(
     val mediaId: MediaId,
     val episodeId: String?,
     val title: String,
     val positionMs: Long = 0,
-)
+    /** 同一个媒体下的剧集顺序。为空表示这条内容没有"下一集"概念（如单集视频）。 */
+    val episodes: List<PlayerEpisode> = emptyList(),
+) {
+    fun next(): PlayerRequest? {
+        if (episodes.size < 2) return null
+        val index = episodes.indexOfFirst { it.id == episodeId }
+        if (index < 0) return null
+        val next = episodes.getOrNull(index + 1) ?: return null
+        return copy(episodeId = next.id, title = next.title, positionMs = 0)
+    }
+}
