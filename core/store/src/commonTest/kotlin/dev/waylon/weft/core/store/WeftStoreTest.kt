@@ -87,4 +87,49 @@ class WeftStoreTest {
         store.clearHistory()
         assertTrue(store.history.value.isEmpty())
     }
+
+    @Test
+    fun recentSearch_dedupesAndKeepsNewestFirst() = runTest {
+        val store = WeftStore(tempRoot(), nowMs = { 1L })
+        store.load()
+        store.pushRecentSearch("三体")
+        store.pushRecentSearch("流浪地球")
+        store.pushRecentSearch("  三体  ")
+
+        val recent = store.settings.value.recentSearches
+        assertEquals(listOf("三体", "流浪地球"), recent)
+    }
+
+    @Test
+    fun recentSearch_ignoresBlankAndCapsAtLimit() = runTest {
+        val store = WeftStore(tempRoot(), nowMs = { 1L })
+        store.load()
+        store.pushRecentSearch("   ")
+        assertTrue(store.settings.value.recentSearches.isEmpty())
+
+        repeat(AppSettings.RECENT_SEARCH_LIMIT + 4) { index -> store.pushRecentSearch("kw$index") }
+        val recent = store.settings.value.recentSearches
+        assertEquals(AppSettings.RECENT_SEARCH_LIMIT, recent.size)
+        // 最新的在最前，最老的被挤掉
+        assertEquals("kw${AppSettings.RECENT_SEARCH_LIMIT + 3}", recent.first())
+        assertNull(recent.firstOrNull { it == "kw0" })
+    }
+
+    @Test
+    fun recentSearch_surviveReloadAndCanBeCleared() = runTest {
+        val root = tempRoot()
+        val store = WeftStore(root, nowMs = { 1L })
+        store.load()
+        store.pushRecentSearch("纪录片")
+        store.pushRecentSearch("动画")
+
+        val reopened = WeftStore(root, nowMs = { 1L })
+        reopened.load()
+        assertEquals(listOf("动画", "纪录片"), reopened.settings.value.recentSearches)
+
+        reopened.removeRecentSearch("动画")
+        assertEquals(listOf("纪录片"), reopened.settings.value.recentSearches)
+        reopened.clearRecentSearches()
+        assertTrue(reopened.settings.value.recentSearches.isEmpty())
+    }
 }

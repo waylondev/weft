@@ -53,6 +53,33 @@ private class FakeProvider(
     )
 }
 
+
+private class HotProvider(
+    override val id: String,
+    private val words: List<String>,
+    private val fail: Boolean = false,
+) : VideoProvider, SearchDiscovery {
+
+    private val inner = FakeProvider(id)
+
+    override val displayName: String = id
+
+    override val capabilities: Set<Capability> = setOf(Capability.SEARCH)
+
+    override suspend fun home(): List<FeedSection> = emptyList()
+
+    override suspend fun search(query: String, page: Int): FeedPage = inner.search(query, page)
+
+    override suspend fun detail(id: MediaId): MediaDetail = inner.detail(id)
+
+    override suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec = inner.resolve(id, quality)
+
+    override suspend fun hotKeywords(limit: Int): List<String> {
+        if (fail) error("boom")
+        return words.take(limit)
+    }
+}
+
 class ProviderHubTest {
 
     @Test
@@ -103,5 +130,40 @@ class ProviderHubTest {
     fun search_blankQueryReturnsEmpty() = runTest {
         val hub = ProviderHub(listOf(FakeProvider("a")), enabledIds = { setOf("a") })
         assertTrue(hub.search("   ").isEmpty())
+    }
+
+    @Test
+    fun hotKeywords_mergesSourcesDedupesAndSkipsFailures() = runTest {
+        val hub = ProviderHub(
+            listOf(
+                HotProvider("a", listOf("三体", "流浪地球")),
+                HotProvider("b", listOf("流浪地球", "狂飙")),
+                HotProvider("c", listOf("不该出现"), fail = true),
+            ),
+            enabledIds = { setOf("a", "b", "c") },
+        )
+
+        // 失败的源只是缺席，不能把整块热搜拖垮
+        assertEquals(listOf("三体", "流浪地球", "狂飙"), hub.hotKeywords())
+    }
+
+    @Test
+    fun hotKeywords_respectsLimitAndEnabledSources() = runTest {
+        val hub = ProviderHub(
+            listOf(
+                HotProvider("a", listOf("1", "2", "3")),
+                HotProvider("b", listOf("4")),
+            ),
+            enabledIds = { setOf("a") },
+        )
+
+        assertEquals(listOf("1", "2"), hub.hotKeywords(limit = 2))
+        assertEquals(emptyList(), hub.hotKeywords(limit = 0))
+    }
+
+    @Test
+    fun hotKeywords_emptyWhenNoProviderSupportsIt() = runTest {
+        val hub = ProviderHub(listOf(FakeProvider("a")), enabledIds = { setOf("a") })
+        assertEquals(emptyList(), hub.hotKeywords())
     }
 }

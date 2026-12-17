@@ -6,29 +6,38 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
@@ -40,11 +49,22 @@ import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
+import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.EmptyPane
 import dev.waylon.weft.ui.tv.ErrorPane
+import dev.waylon.weft.ui.tv.KeywordChip
 import dev.waylon.weft.ui.tv.LoadingPane
+import dev.waylon.weft.ui.tv.MetaChip
 import dev.waylon.weft.ui.tv.PosterCard
+import dev.waylon.weft.ui.tv.WeftButton
 
+/**
+ * 搜索页。
+ *
+ * 排版顺序是按「用户愿意付出的操作成本」排的：
+ * 一屏能点的词（0 次按键）> 输入框（N 次按键）> 结果。
+ * 所以空态不是一句「请输入关键词」，而是把最近搜索和热搜铺开。
+ */
 @Composable
 fun SearchScreen(
     vm: SearchViewModel,
@@ -52,7 +72,7 @@ fun SearchScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val keyboard = LocalSoftwareKeyboardController.current
-    var focused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var inputFocused by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -61,40 +81,42 @@ fun SearchScreen(
             .padding(horizontal = WeftDimen.ScreenPadding),
     ) {
         Spacer(Modifier.height(40.dp))
-        Text("搜索", style = WeftType.Display.copy(fontSize = 42.sp), color = WeftColors.TextPrimary)
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "在所有已启用的内容源里同时搜索",
-            style = WeftType.Body,
-            color = WeftColors.TextSecondary,
-        )
-        Spacer(Modifier.height(26.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text("搜索", style = WeftType.Display.copy(fontSize = 42.sp), color = WeftColors.TextPrimary)
+            Spacer(Modifier.width(16.dp))
+            Text(
+                "跨源同时搜索，也可以直接点下面的词",
+                style = WeftType.Body,
+                color = WeftColors.TextDisabled,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+        }
+        Spacer(Modifier.height(22.dp))
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
+                .height(62.dp)
                 .border(
-                    width = if (focused) 2.dp else 1.dp,
-                    color = if (focused) WeftColors.Accent else WeftColors.Outline,
+                    width = if (inputFocused) 2.dp else 1.dp,
+                    color = if (inputFocused) WeftColors.Accent else WeftColors.Outline,
                     shape = RoundedCornerShape(12.dp),
                 )
                 .background(WeftColors.Surface, RoundedCornerShape(12.dp))
                 .padding(horizontal = 18.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
-            androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = null,
-                    tint = WeftColors.TextSecondary,
+                    tint = if (inputFocused) WeftColors.Accent else WeftColors.TextSecondary,
                 )
-                Spacer(Modifier.height(0.dp))
                 Box(Modifier.padding(start = 12.dp).weight(1f)) {
                     if (state.query.isEmpty()) {
                         Text(
-                            "输入片名，例如 big buck",
-                            style = WeftType.Body,
+                            "输入片名，例如 三体 / big buck",
+                            style = WeftType.Body.copy(fontSize = 19.sp),
                             color = WeftColors.TextDisabled,
                         )
                     }
@@ -102,10 +124,7 @@ fun SearchScreen(
                         value = state.query,
                         onValueChange = vm::onQueryChange,
                         singleLine = true,
-                        textStyle = TextStyle(
-                            color = WeftColors.TextPrimary,
-                            fontSize = 20.sp,
-                        ),
+                        textStyle = TextStyle(color = WeftColors.TextPrimary, fontSize = 20.sp),
                         cursorBrush = SolidColor(WeftColors.Accent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = {
@@ -114,39 +133,164 @@ fun SearchScreen(
                         }),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .onFocusChanged { focused = it.isFocused },
+                            .onFocusChanged { inputFocused = it.isFocused },
                     )
+                }
+                if (state.query.isNotEmpty()) {
+                    // 取消搜索比「删二十个字」便宜得多，必须给一个一按到底的出口
+                    Spacer(Modifier.width(12.dp))
+                    KeywordChip(text = "清除", onClick = vm::clearQuery)
                 }
             }
         }
 
-        Spacer(Modifier.height(30.dp))
+        Spacer(Modifier.height(24.dp))
 
         when {
-            state.loading -> LoadingPane(label = "正在搜索…")
+            state.loading -> LoadingPane(label = "正在搜索所有源…")
 
             state.error != null -> ErrorPane(message = state.error!!, onRetry = vm::submitQuery)
 
-            state.results.isNotEmpty() -> LazyVerticalGrid(
-                columns = GridCells.Adaptive(WeftDimen.PosterWidth + 12.dp),
-                contentPadding = PaddingValues(vertical = 10.dp, horizontal = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                items(state.results, key = { it.id.toString() }) { item ->
-                    PosterCard(item = item, onClick = { onOpen(item) })
+            state.results.isNotEmpty() -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "${state.results.size} 个结果",
+                        style = WeftType.Title.copy(fontSize = 20.sp),
+                        color = WeftColors.TextPrimary,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    MetaChip(text = "来自 ${state.sourceCount} 个源")
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = "关键词「${state.query.trim()}」",
+                        style = WeftType.Body,
+                        color = WeftColors.TextDisabled,
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(WeftDimen.PosterWidth + 12.dp),
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    gridItems(state.results, key = { it.id.toString() }) { item ->
+                        PosterCard(item = item, onClick = { onOpen(item) })
+                    }
                 }
             }
 
             state.searched -> EmptyPane(
-                title = "没有结果",
-                hint = "换个关键词，或者去「源管理」多启用一个源——跨源搜索会一次问全部分源。",
+                title = "没有找到「${state.query.trim()}」",
+                hint = "换个说法，或者去「源管理」多启用一个源——每次搜索都会问遍所有已启用的源。",
             )
 
-            else -> EmptyPane(
-                title = "输入关键词开始搜索",
-                hint = "支持按片名、频道名搜索；结果是各源结果的合并，去重后按源排序。",
+            else -> DiscoveryPane(
+                recent = state.recent,
+                hot = state.hot,
+                hotLoading = state.hotLoading,
+                onPick = vm::useKeyword,
+                onClearRecent = vm::clearRecent,
             )
+        }
+    }
+}
+
+/**
+ * 空态发现区：最近搜索 + 热搜。
+ *
+ * 两段都用 LazyRow：热词长度差很多（「原神」和「2024年最值得看的纪录片」），
+ * 换行成网格会高低不齐，横向一条更整齐，也符合遥控器左右移动的方向键习惯。
+ */
+@Composable
+private fun DiscoveryPane(
+    recent: List<String>,
+    hot: List<String>,
+    hotLoading: Boolean,
+    onPick: (String) -> Unit,
+    onClearRecent: () -> Unit,
+) {
+    if (recent.isEmpty() && hot.isEmpty() && !hotLoading) {
+        EmptyPane(
+            title = "输入关键词开始搜索",
+            hint = "支持按片名、UP 主、频道名搜索；结果是各源合并去重后的列表。搜过的词会留在这里，下次一按就到。",
+        )
+        return
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+    ) {
+        if (recent.isNotEmpty()) {
+            DiscoveryHeader(title = "最近搜索", count = recent.size) {
+                WeftButton(
+                    text = "清空",
+                    onClick = onClearRecent,
+                    tone = ButtonTone.Ghost,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(recent, key = { "recent-$it" }) { keyword ->
+                    KeywordChip(
+                        text = keyword,
+                        icon = Icons.Rounded.History,
+                        onClick = { onPick(keyword) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(34.dp))
+        }
+
+        if (hot.isNotEmpty()) {
+            DiscoveryHeader(title = "大家都在搜", count = hot.size)
+            Spacer(Modifier.height(14.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(hot, key = { "hot-$it" }) { keyword ->
+                    KeywordChip(
+                        text = keyword,
+                        icon = Icons.Rounded.Whatshot,
+                        onClick = { onPick(keyword) },
+                    )
+                }
+            }
+        } else if (hotLoading) {
+            Text("正在取热搜…", style = WeftType.Body, color = WeftColors.TextDisabled)
+        }
+        Spacer(Modifier.height(40.dp))
+    }
+}
+
+/**
+ * 发现区的小标题：和首页的 [SectionHeader] 形制一致，但多一个尾部插槽（用来放「清空」），
+ * 所以单独一个函数而不是把首页那个改成可选参数——首页用不到尾巴，不该背这个参数。
+ */
+@Composable
+private fun DiscoveryHeader(
+    title: String,
+    count: Int? = null,
+    trailing: @Composable (() -> Unit)? = null,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        // 左侧一段 3dp 的强调竖线，让分区标题在深色背景上有位置感
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(18.dp)
+                .background(WeftColors.Accent, RoundedCornerShape(2.dp)),
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(title, style = WeftType.Headline.copy(fontSize = 22.sp), color = WeftColors.TextPrimary)
+        if (count != null) {
+            Spacer(Modifier.width(10.dp))
+            MetaChip(text = "$count")
+        }
+        if (trailing != null) {
+            Spacer(Modifier.weight(1f))
+            trailing()
         }
     }
 }

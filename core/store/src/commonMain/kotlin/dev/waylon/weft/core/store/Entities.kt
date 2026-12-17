@@ -50,6 +50,8 @@ data class AppSettings(
     val showDemoSource: Boolean = true,
     /** 第三方源的登录态（如 bili 的 SESSDATA cookie）。按 providerId 存，Provider 自己不认识存储。 */
     val providerSessions: Map<String, String> = emptyMap(),
+    /** 最近搜索词，最新在前，最多 [RECENT_SEARCH_LIMIT] 个。电视端打字贵，这个列表是主入口。 */
+    val recentSearches: List<String> = emptyList(),
 ) {
     /**
      * 启用判定只有这一处：装完即可播（内置演示源默认开），
@@ -63,6 +65,8 @@ data class AppSettings(
         get() = providerEnabled.filterValues { it }.keys + DEFAULT_ENABLED_PROVIDERS.filter { isProviderEnabled(it) }
 
     companion object {
+        const val RECENT_SEARCH_LIMIT = 8
+
         val DEFAULT_ENABLED_PROVIDERS: Set<String> = setOf("demo", "bili")
     }
 }

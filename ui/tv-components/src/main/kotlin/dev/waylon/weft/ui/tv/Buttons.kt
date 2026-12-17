@@ -82,3 +82,56 @@ fun MetaChip(text: String, modifier: Modifier = Modifier) {
         Text(text = text, style = WeftType.Mono, color = WeftColors.TextSecondary)
     }
 }
+
+/**
+ * 关键词胶囊：搜索页的热搜词、最近搜索都用它。
+ *
+ * 独立于 [WeftButton] 的原因：胶囊是「一堆同级候选」，需要更小的体积、
+ * 更轻的底色，而且必须允许横向滚动时保持视觉连续；WeftButton 是「唯一的下一步」，
+ * 语义完全不同，混用一个组件迟早要加一堆 condition。
+ */
+@Composable
+fun KeywordChip(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    focusRequester: FocusRequester? = null,
+) {
+    val shape = RoundedCornerShape(24.dp)
+    FocusableSurface(
+        onClick = onClick,
+        modifier = modifier.height(48.dp),
+        shape = shape,
+        focusScale = 1.06f,
+        glow = false,
+        focusRequester = focusRequester,
+        focusBorderColor = WeftColors.Accent,
+    ) {
+        Row(
+            modifier = Modifier
+                .background(WeftColors.SurfaceHigh, shape)
+                .border(1.dp, WeftColors.OutlineSoft.copy(alpha = 0.22f), shape)
+                .padding(horizontal = 22.dp)
+                .height(48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            icon?.let {
+                Icon(
+                    imageVector = it,
+                    contentDescription = null,
+                    tint = WeftColors.TextSecondary,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+            Text(
+                text = text,
+                style = WeftType.Label.copy(fontSize = 16.sp),
+                color = WeftColors.TextPrimary,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}

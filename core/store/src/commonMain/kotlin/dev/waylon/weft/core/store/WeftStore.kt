@@ -81,6 +81,28 @@ class WeftStore(
         write(FILE_HISTORY, next)
     }
 
+    /**
+     * 记一条搜索词：去重（忽略大小写）后置顶，超出上限的旧词丢弃。
+     * 空串与纯空白不记账，避免用户按了空格就污染列表。
+     */
+    suspend fun pushRecentSearch(query: String) = updateSettings { settings ->
+        val keyword = query.trim()
+        if (keyword.isEmpty()) {
+            settings
+        } else {
+            val rest = settings.recentSearches.filterNot { it.equals(keyword, ignoreCase = true) }
+            settings.copy(
+                recentSearches = (listOf(keyword) + rest).take(AppSettings.RECENT_SEARCH_LIMIT),
+            )
+        }
+    }
+
+    suspend fun removeRecentSearch(query: String) = updateSettings { settings ->
+        settings.copy(recentSearches = settings.recentSearches.filterNot { it == query })
+    }
+
+    suspend fun clearRecentSearches() = updateSettings { it.copy(recentSearches = emptyList()) }
+
     suspend fun clearHistory() = mutate {
         _history.value = emptyList()
         write(FILE_HISTORY, emptyList<HistoryEntry>())

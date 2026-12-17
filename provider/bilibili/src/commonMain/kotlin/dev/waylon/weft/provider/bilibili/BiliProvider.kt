@@ -11,6 +11,7 @@ import dev.waylon.weft.core.model.PlaybackSpec
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.network.WeftHttp
+import dev.waylon.weft.core.provider.SearchDiscovery
 import dev.waylon.weft.core.provider.VideoProvider
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -25,7 +26,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class BiliProvider(
     private val http: WeftHttp = WeftHttp(),
-) : VideoProvider {
+) : VideoProvider, SearchDiscovery {
 
     private val api = BiliApi(http)
 
@@ -42,6 +43,9 @@ class BiliProvider(
 
     /** 分区级缓存：命中的分区直接返回，只补抓缺失的分区，供上层渐进式刷新。 */
     private val sectionCache = LinkedHashMap<String, Pair<Long, FeedSection>>()
+
+    /** 热搜缓存：热词半小时内几乎不变，没必要每次进搜索页都签一次名。 */
+    private var hotCache: Pair<Long, List<String>>? = null
 
     private val start = kotlin.time.TimeSource.Monotonic.markNow()
 
@@ -114,6 +118,19 @@ class BiliProvider(
             items = videos.map(::toItem),
             nextPage = if (videos.isNotEmpty()) page + 1 else null,
         )
+    }
+
+    override suspend fun hotKeywords(limit: Int): List<String> {
+        if (limit <= 0) return emptyList()
+        val now = clock()
+        hotCache?.takeIf { now - it.first < HOT_TTL_MS }?.let { return it.second.take(limit) }
+        val fetched = runCatching { api.hotKeywords() }.getOrElse { emptyList() }
+        if (fetched.isEmpty()) {
+            // 拿不到就沿用旧缓存，别让搜索页的热搜区忽然消失
+            return hotCache?.second?.take(limit) ?: emptyList()
+        }
+        hotCache = now to fetched
+        return fetched.take(limit)
     }
 
     override suspend fun detail(id: MediaId): MediaDetail {
@@ -206,6 +223,7 @@ class BiliProvider(
         /** 首页结果在内存里留 3 分钟：TV 上反复进出首页不该重复冷启动握手。 */
         private const val HOME_TTL_MS = 180_000L
         private const val SECTION_TIMEOUT_MS = 9_000L
+        private const val HOT_TTL_MS = 30 * 60 * 1000L
     private const val HOME_BUDGET_MS = 16_000L
     }
 }

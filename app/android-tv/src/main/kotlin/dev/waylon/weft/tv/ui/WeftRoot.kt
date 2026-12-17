@@ -125,7 +125,7 @@ fun WeftRoot(initial: Destination = Destination.Home) {
 
                 Destination.Search -> {
                     val vm: SearchViewModel = viewModel(
-                        factory = viewModelFactory { initializer { SearchViewModel(hub = koinGet()) } },
+                        factory = viewModelFactory { initializer { SearchViewModel(hub = koinGet(), store = koinGet()) } },
                     )
                     SearchScreen(vm = vm, onOpen = { openDetail(it) })
                 }

@@ -140,6 +140,26 @@ internal class BiliApi(private val http: WeftHttp) {
         return parseVideoList(body, "data.result")
     }
 
+    /**
+     * 搜索热词（网页搜索框下面那排「大家都在搜」）。
+     *
+     * 这个接口在 `/wbi/` 下面，必须签名；签名失败时直接返回空，
+     * 由上层决定是否显示热搜区——热搜拿不到不是错误，只是少一个入口。
+     */
+    suspend fun hotKeywords(): List<String> {
+        val query = runCatching {
+            Wbi.sign(
+                params = mapOf("limit" to "20"),
+                mixinKey = key(),
+                timestampSec = nowSec(),
+            )
+        }.getOrNull() ?: return emptyList()
+        val body = runCatching {
+            http.getText("$API/x/web-interface/wbi/search/square?$query", headers())
+        }.getOrNull() ?: return emptyList()
+        return parseBiliHotKeywords(body)
+    }
+
     suspend fun pages(bvid: String): List<BiliPage> {
         val body = http.getText("$API/x/player/pagelist?bvid=$bvid", headers())
         val root = root(body)
