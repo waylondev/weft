@@ -12,6 +12,7 @@ import dev.waylon.weft.core.model.DanmakuComment
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.SubtitleDocument
 import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.model.PlaybackCandidate
 import dev.waylon.weft.core.model.PlaybackSpec
 import dev.waylon.weft.core.model.QualityPolicy
 import dev.waylon.weft.core.model.ProviderError
@@ -38,16 +39,20 @@ class BiliProvider(
 
     private val api = BiliApi(http)
 
-    private val sections: List<Triple<String, String, suspend () -> List<BiliVideo>>> = listOf(
-        Triple("popular", "哔哩哔哩 · 热门", suspend { api.popular(ps = 16) }),
-        Triple("rank_all", "全站排行", suspend { api.ranking(rid = 0, ps = 16) }),
-        Triple("rank_anime", "动画排行", suspend { api.ranking(rid = 1, ps = 16) }),
-        Triple("rank_game", "游戏排行", suspend { api.ranking(rid = 4, ps = 16) }),
-        Triple("rank_knowledge", "知识排行", suspend { api.ranking(rid = 36, ps = 16) }),
+    private val sections: List<Triple<String, String, suspend () -> List<MediaItem>>> = listOf(
+        Triple("live", "哔哩哔哩 · 正在直播", { api.liveRooms(limit = 12).map(::toLiveItem) }),
+        Triple("popular", "哔哩哔哩 · 热门", { api.popular(ps = 16).map(::toItem) }),
+        Triple("rank_all", "全站排行", { api.ranking(rid = 0, ps = 16).map(::toItem) }),
+        Triple("rank_anime", "动画排行", { api.ranking(rid = 1, ps = 16).map(::toItem) }),
+        Triple("rank_game", "游戏排行", { api.ranking(rid = 4, ps = 16).map(::toItem) }),
+        Triple("rank_knowledge", "知识排行", { api.ranking(rid = 36, ps = 16).map(::toItem) }),
     )
 
     /** 列表页已经拿到的元信息，详情页直接复用，省一次必然 412 的 view 请求。 */
     private val meta = LinkedHashMap<String, BiliVideo>()
+
+    /** 直播间元信息同样来自列表页：取流接口不给标题，二次请求又要吃 -352。 */
+    private val liveCache = LinkedHashMap<Long, BiliLiveRoom>()
 
     /** 分区级缓存：命中的分区直接返回，只补抓缺失的分区，供上层渐进式刷新。 */
     private val sectionCache = LinkedHashMap<String, Pair<Long, FeedSection>>()
@@ -77,7 +82,14 @@ class BiliProvider(
     override val displayName: String = "哔哩哔哩"
 
     override val capabilities: Set<Capability> =
-        setOf(Capability.FEED, Capability.SEARCH, Capability.DANMAKU, Capability.SUBTITLE, Capability.COMMENT)
+        setOf(
+            Capability.FEED,
+            Capability.SEARCH,
+            Capability.LIVE,
+            Capability.DANMAKU,
+            Capability.SUBTITLE,
+            Capability.COMMENT,
+        )
 
     override suspend fun home(): List<FeedSection> {
         val now = clock()
@@ -109,7 +121,7 @@ class BiliProvider(
                             emptyList()
                         }
                         log.v { "$key -> ${videos.size}" }
-                        if (videos.isEmpty()) null else FeedSection(key, title, videos.map(::toItem))
+                        if (videos.isEmpty()) null else FeedSection(key, title, videos)
                     }
                 }.awaitAll().filterNotNull()
             }
@@ -194,6 +206,9 @@ class BiliProvider(
     }
 
     override suspend fun detail(id: MediaId): MediaDetail {
+        if (id.value.startsWith(LIVE_PREFIX)) {
+            return liveDetail(id.value.removePrefix(LIVE_PREFIX).toLongOrNull())
+        }
         val bvid = bvidOf(id.value)
         val pages = runCatching { api.pages(bvid) }.getOrElse { emptyList() }
         val info = meta[bvid]
@@ -226,6 +241,7 @@ class BiliProvider(
     }
 
     override suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec {
+        if (id.value.startsWith(LIVE_PREFIX)) return resolveLive(id.value.removePrefix(LIVE_PREFIX).toLongOrNull())
         val bvid = bvidOf(id.value)
         val cid = cidOf(id.value) ?: api.pages(bvid).firstOrNull()?.cid
             ?: throw ProviderError.NotFound("拿不到该视频的分集信息")
@@ -235,6 +251,71 @@ class BiliProvider(
             durationMs = stream.durationMs.takeIf { it > 0 },
             title = meta[bvid]?.title,
         )
+    }
+
+    /** 直播详情。房间信息来自列表缓存，缓存未命中时只显示房间号，不额外打接口。 */
+    private fun liveDetail(roomId: Long?): MediaDetail {
+        if (roomId == null || roomId <= 0) throw ProviderError.NotFound("直播间地址无效")
+        val room = liveCache[roomId]
+        val summary = listOfNotNull(
+            room?.anchor?.takeIf { it.isNotBlank() }?.let { "主播 · $it" },
+            room?.area?.takeIf { it.isNotBlank() }?.let { "分区 · $it" },
+            room?.let { "在线 · ${compactCount(it.online)}" },
+        ).joinToString("    ")
+        return MediaDetail(
+            id = MediaId(this.id, "$LIVE_PREFIX$roomId"),
+            title = room?.title ?: "直播间 $roomId",
+            summary = summary.takeIf { it.isNotBlank() },
+            posterUrl = room?.cover,
+            backdropUrl = room?.cover,
+            genres = listOfNotNull(room?.area?.takeIf { it.isNotBlank() }),
+            author = room?.anchor?.takeIf { it.isNotBlank() },
+            episodes = listOf(Episode(id = "$LIVE_PREFIX$roomId", title = "直播中", index = 1)),
+            isLive = true,
+            providerLabel = displayName,
+        )
+    }
+
+    private suspend fun resolveLive(roomId: Long?): PlaybackSpec {
+        if (roomId == null || roomId <= 0) throw ProviderError.NotFound("直播间地址无效")
+        return when (val result = api.liveStream(roomId)) {
+            is BiliLiveResult.OnAir -> PlaybackSpec(
+                candidates = listOf(
+                    PlaybackCandidate(
+                        url = result.stream.url,
+                        container = result.stream.container,
+                        videoCodec = "avc1",
+                        headers = BiliApi.STREAM_HEADERS,
+                    ),
+                ),
+                isLive = true,
+                title = liveCache[roomId]?.title,
+            )
+            BiliLiveResult.Offline -> throw ProviderError.NotFound("主播当前未开播")
+        }
+    }
+
+    private fun toLiveItem(room: BiliLiveRoom): MediaItem {
+        liveCache[room.roomId] = room
+        if (liveCache.size > 120) liveCache.remove(liveCache.keys.first())
+        return MediaItem(
+            id = MediaId(this.id, "$LIVE_PREFIX${room.roomId}"),
+            title = room.title,
+            subtitle = listOfNotNull(
+                room.anchor.takeIf { it.isNotBlank() },
+                "在线 ${compactCount(room.online)}",
+            ).joinToString(" · "),
+            posterUrl = room.cover.takeIf { it.isNotBlank() },
+            backdropUrl = room.cover.takeIf { it.isNotBlank() },
+            badge = "直播",
+            live = true,
+        )
+    }
+
+    private fun compactCount(value: Long): String = when {
+        value >= 100_000_000 -> "${(value / 10_000_000) / 10.0} 亿"
+        value >= 10_000 -> "${(value / 1_000) / 10.0} 万"
+        else -> value.toString()
     }
 
     /** 6 分钟以内一条 XML 就够，省掉分段请求。 */
@@ -279,6 +360,9 @@ class BiliProvider(
 
     companion object {
         const val ID = "bili"
+
+        /** 直播的 MediaId 约定：`live:{roomId}`。与视频的 `BVxxxx|cid` 形态互不冲突。 */
+        const val LIVE_PREFIX = "live:"
 
         /** 首页结果在内存里留 3 分钟：TV 上反复进出首页不该重复冷启动握手。 */
         private const val HOME_TTL_MS = 180_000L

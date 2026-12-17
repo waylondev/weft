@@ -154,7 +154,11 @@ fun DetailScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             val resume = state.resumeMs
                             WeftButton(
-                                text = if (resume > 5_000) "继续播放" else "播放",
+                                text = when {
+                                    detail.isLive -> "进入直播"
+                                    resume > 5_000 -> "继续播放"
+                                    else -> "播放"
+                                },
                                 icon = Icons.Rounded.PlayArrow,
                                 onClick = { onPlay(detail.episodes.firstOrNull()) },
                                 focusRequester = playFocus,
@@ -186,7 +190,7 @@ fun DetailScreen(
                             )
                         }
 
-                        if (detail.episodes.isNotEmpty()) {
+                        if (detail.episodes.isNotEmpty() && !detail.isLive) {
                             Spacer(Modifier.height(28.dp))
                             Text(
                                 text = if (detail.episodes.size == 1) "播放信息" else "选集 · ${detail.episodes.size}",

@@ -242,6 +242,39 @@ internal class BiliApi(private val http: WeftHttp) {
     }
 
     /**
+     * 直播首页分区。
+     *
+     * 只走 `index/getList`：它是免 cookie 可用的少数直播端点之一，返回的就是已经在直播的房间。
+     * `second/getList`（同名但更细）与 `getInfoByRoom` 对家用 IP 极其敏感，动辄 -352，
+     * 因此房间标题/主播名/封面全部取自这里并按 roomId 缓存，进详情页不再二次请求。
+     */
+    suspend fun liveRooms(limit: Int = 12): List<BiliLiveRoom> {
+        val body = http.getText(
+            "$LIVE_API/xlive/web-interface/v1/index/getList?platform=web",
+            liveHeaders(),
+            timeoutMs = 10_000,
+        )
+        return BiliLiveParser.parseRooms(body).take(limit)
+    }
+
+    /**
+     * 直播取流。未开播返回 [BiliLiveResult.Offline]，而不是抛错。
+     */
+    suspend fun liveStream(roomId: Long): BiliLiveResult {
+        val body = http.getText(
+            "$LIVE_API/xlive/web-room/v2/index/getRoomPlayInfo?room_id=$roomId" +
+                "&protocol=0,1&format=0,1,2&codec=0,1&qn=10000&platform=web&ptype=8",
+            liveHeaders(),
+            timeoutMs = 10_000,
+        )
+        val stream = BiliLiveParser.parseStream(body) ?: return BiliLiveResult.Offline
+        return BiliLiveResult.OnAir(stream)
+    }
+
+    private suspend fun liveHeaders(): Map<String, String> =
+        headers() + mapOf("Referer" to "https://live.bilibili.com/")
+
+    /**
      * 字幕轨列表。AI 字幕要登录才有内容，未登录时 B 站返回空数组——这是正常结果，不是错误。
      * `subtitle_url` 是 `//` 开头的协议相对地址，必须补 https。
      */
@@ -504,6 +537,7 @@ internal class BiliApi(private val http: WeftHttp) {
         private const val TAG = "BiliApi"
         private const val API = "https://api.bilibili.com"
         private const val PASSPORT = "https://passport.bilibili.com"
+        private const val LIVE_API = "https://api.live.bilibili.com"
         private const val KEY_TTL_MS = 6 * 60 * 60 * 1000L
 
         /** 弹幕分段：每段 6 分钟，最多拉 20 段（两小时）。 */

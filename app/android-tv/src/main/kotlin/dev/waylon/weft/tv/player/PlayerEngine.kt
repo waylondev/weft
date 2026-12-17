@@ -16,6 +16,8 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.common.MimeTypes
+import dev.waylon.weft.core.model.Container
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.core.net.toUri
 import dev.waylon.weft.core.model.PlaybackCandidate
@@ -46,6 +48,7 @@ internal fun PlayerEngine(
     loading: Boolean,
     subtitles: List<SubtitleTrack>,
     startPositionMs: Long,
+    isLive: Boolean = false,
     title: String,
     restartKey: Any,
     endedState: () -> Boolean,
@@ -157,7 +160,18 @@ internal fun PlayerEngine(
                     trackSelectionParameters = trackSelectionParameters.buildUpon()
                         .setForceHighestSupportedBitrate(true)
                         .build()
-                    val builder = MediaItem.Builder().setUri(candidate.url)
+                    // 显式声明容器类型：直播地址常带 query 参数，靠后缀推断一旦失手，
+                    // Media3 会拿 ProgressiveExtractor 去啃 m3u8，报的错和真实原因毫无关系
+                    val builder = MediaItem.Builder()
+                        .setUri(candidate.url)
+                        .apply {
+                            when (candidate.container) {
+                                Container.HLS -> setMimeType(MimeTypes.APPLICATION_M3U8)
+                                Container.DASH -> setMimeType(MimeTypes.APPLICATION_MPD)
+                                // 渐进式交给后缀推断：别的源可能是 flv / webm，硬写 mp4 反而会错
+                                Container.PROGRESSIVE -> Unit
+                            }
+                        }
                     if (subtitles.isNotEmpty()) {
                         builder.setSubtitleConfigurations(
                             subtitles.map { track ->
@@ -171,10 +185,12 @@ internal fun PlayerEngine(
                     }
                     // 分片源（B 站 durl 多段）按顺序串成一条播放队列；单段时就是一个普通 item
                     val pieces = candidate.segments
+                    // 直播永远从"现在"开始：任何残留进度都没有意义
+                    val startMs = if (isLive) 0L else startPositionMs
                     if (pieces.size > 1) {
-                        setMediaItems(pieces.map { MediaItem.fromUri(it) }, 0, startPositionMs)
+                        setMediaItems(pieces.map { MediaItem.fromUri(it) }, 0, startMs)
                     } else {
-                        setMediaItem(builder.build(), startPositionMs)
+                        setMediaItem(builder.build(), startMs)
                     }
                     prepare()
                     playWhenReady = true
@@ -191,7 +207,7 @@ internal fun PlayerEngine(
                         override fun onPlaybackStateChanged(playbackState: Int) {
                             // 首页/我的 传来的续播点可能落在片尾（历史旧数据）：
                             // 一开就结束比从头播更糟，这里兜一次底
-                            if (playbackState == Player.STATE_READY &&
+                            if (!isLive && playbackState == Player.STATE_READY &&
                                 duration > 0 &&
                                 currentPosition >= duration - 5_000 &&
                                 !endedState()

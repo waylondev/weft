@@ -356,6 +356,7 @@ fun PlayerScreen(
         loading = state.loading,
         subtitles = state.subtitles,
         startPositionMs = state.startPositionMs,
+        isLive = state.isLive,
         title = request.title,
         restartKey = Triple(state.index, state.attempt, state.loading),
         endedState = { ended },
@@ -632,19 +633,25 @@ fun PlayerScreen(
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     Text(
-                        text = "播放结束",
+                        // 直播没有"播完"这回事：到这里只有一种可能——主播下播了
+                        text = if (state.isLive) "直播已结束" else "播放结束",
                         color = WeftColors.TextPrimary,
                         fontSize = 26.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         WeftButton(
-                            text = "重新播放",
+                            text = if (state.isLive) "重新连接" else "重新播放",
                             icon = Icons.Rounded.Refresh,
                             onClick = {
                                 ended = false
-                                seekTo(0)
-                                player?.play()
+                                if (state.isLive) {
+                                    // 直播的地址是一次性的，必须重新 resolve，不能复用旧 url
+                                    vm.load()
+                                } else {
+                                    seekTo(0)
+                                    player?.play()
+                                }
                             },
                             tone = ButtonTone.Primary,
                         )

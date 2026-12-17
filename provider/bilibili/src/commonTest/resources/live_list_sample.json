@@ -1,0 +1,92 @@
+{
+ "code": 0,
+ "message": "OK",
+ "data": {
+  "room_list": [
+   {
+    "module_info": {
+     "id": 3,
+     "title": "推荐直播",
+     "link": "https://live.bilibili.com/all"
+    },
+    "list": [
+     {
+      "roomid": 1839304404,
+      "title": "【可挂】单人 Heap of Food",
+      "uname": "ReverseDreamer",
+      "cover": "https://i0.hdslb.com/bfs/live/new_room_cover/159a86cadeaed8c5913c28d4ea930ee852660726.jpg",
+      "face": "https://i2.hdslb.com/bfs/face/4b54ed6f485d3467be20dd302c6dc3f436135c2b.jpg",
+      "online": 218,
+      "area_v2_name": "饥荒",
+      "area_v2_parent_name": "单机游戏",
+      "link": "/1839304404?hotRank=0"
+     },
+     {
+      "roomid": 1942243260,
+      "title": "冥想疗愈 能量净化 缓解焦虑",
+      "uname": "舒涵心灵疗愈",
+      "cover": "https://i0.hdslb.com/bfs/live/new_room_cover/d9be44b1bf3a9038fe38baac95129536c1986702.jpg",
+      "face": "https://i1.hdslb.com/bfs/face/1c5a9ae19b3a0e280242f6633011cad84cacdc88.jpg",
+      "online": 1250,
+      "area_v2_name": "唱见电台",
+      "area_v2_parent_name": "电台",
+      "link": "/1942243260?hotRank=0"
+     },
+     {
+      "roomid": 27519423,
+      "title": "学习工作背景音乐 24/7 自习室",
+      "uname": "LofiGirl",
+      "cover": "https://i0.hdslb.com/bfs/live/new_room_cover/adc22a29ae5f67046c305ba2bf484028b88481d2.jpg",
+      "face": "https://i0.hdslb.com/bfs/face/b46621124576e36d66b530bdf4cc111d00daeba3.jpg",
+      "online": 4898,
+      "area_v2_name": "生活杂谈",
+      "area_v2_parent_name": "生活",
+      "link": "/27519423?hotRank=0"
+     }
+    ]
+   },
+   {
+    "module_info": {
+     "id": 99,
+     "title": "聊天室",
+     "link": "https://live.bilibili.com/p/eden/area-tags?parentAreaId=14&areaId=0"
+    },
+    "list": [
+     {
+      "roomid": 1905052149,
+      "title": "极限拉扯！三男一女修罗场？",
+      "uname": "Serendip_不期而遇",
+      "cover": "https://i0.hdslb.com/bfs/live/user_cover/e01ce4a423f64a33ac658ae386f511fd10ad07c5.jpg",
+      "face": "https://i1.hdslb.com/bfs/face/8bbb9219bd26709d733e0b175248bee4675a7743.jpg",
+      "online": 82312,
+      "area_v2_name": "交友",
+      "area_v2_parent_name": "聊天室",
+      "link": "/1905052149?hotRank=0"
+     },
+     {
+      "roomid": 1756757681,
+      "title": "哥哥来厅里试试嘛",
+      "uname": "海芋恋-点点喜乐无忧",
+      "cover": "https://i0.hdslb.com/bfs/live/cover_edit/dc6a60d8c790794f7b9983a65ac4b160a98f97d9.jpg",
+      "face": "https://i2.hdslb.com/bfs/face/f09498b5069d0fc7102c60919b9357bcdf2ed38a.jpg",
+      "online": 56360,
+      "area_v2_name": "点唱",
+      "area_v2_parent_name": "聊天室",
+      "link": "/1756757681?hotRank=0"
+     },
+     {
+      "roomid": 27632810,
+      "title": "【互动点唱】全麦颜值歌手",
+      "uname": "约定-朝暮光年-風風冠",
+      "cover": "https://i0.hdslb.com/bfs/live/user_cover/de55e4ac423e292eb64bdd88c97f0be9b96a0118.jpg",
+      "face": "https://i1.hdslb.com/bfs/face/d7573828e496690ae78499488172c68a3a655973.jpg",
+      "online": 474419,
+      "area_v2_name": "点唱",
+      "area_v2_parent_name": "聊天室",
+      "link": "/27632810?hotRank=0"
+     }
+    ]
+   }
+  ]
+ }
+}
