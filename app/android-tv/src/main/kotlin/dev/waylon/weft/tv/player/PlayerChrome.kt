@@ -1,0 +1,591 @@
+// media3 的 UnstableApi 在 Kotlin 里要声明 androidx.annotation.OptIn（lint 只认这个），
+// kotlin.OptIn 不被识别——这也是这个文件之前一直飘着 30 多个 lint error 的原因。
+@file:androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+package dev.waylon.weft.tv.player
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Comment
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import dev.waylon.weft.core.playback.PlaybackFailure
+import dev.waylon.weft.tv.di.PlayerRequest
+import dev.waylon.weft.tv.diag.Diag
+import dev.waylon.weft.tv.di.koinGet
+import dev.waylon.weft.ui.tokens.WeftColors
+import dev.waylon.weft.ui.tokens.WeftDimen
+import dev.waylon.weft.ui.tokens.WeftType
+import dev.waylon.weft.ui.tv.ButtonTone
+import dev.waylon.weft.ui.tv.ErrorPane
+import dev.waylon.weft.ui.tv.WeftButton
+import dev.waylon.weft.ui.tv.FocusableSurface
+import dev.waylon.weft.ui.tv.GlassPanel
+import dev.waylon.weft.ui.tv.LoadingPane
+import kotlinx.coroutines.delay
+import okhttp3.OkHttpClient
+
+internal val SPEED_OPTIONS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
+internal val ASPECT_LABELS = listOf("适应", "拉伸", "裁切")
+internal val ASPECT_MODES = listOf(
+    AspectRatioFrameLayout.RESIZE_MODE_FIT,
+    AspectRatioFrameLayout.RESIZE_MODE_FILL,
+    AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+)
+
+internal enum class Panel { Quality, Speed, Subtitle, Aspect, Danmaku }
+
+/** 控制条上的一个动作。选中态由应用自己维护的索引驱动，不依赖系统焦点。 */
+internal class OsdAction(
+    val icon: ImageVector,
+    val label: String,
+    val primary: Boolean = false,
+    val onClick: () -> Unit,
+)
+
+internal val DANMAKU_FONT_OPTIONS = listOf("小" to 0.8f, "标准" to 1f, "大" to 1.3f)
+internal val DANMAKU_OPACITY_OPTIONS = listOf("100%" to 1f, "70%" to 0.7f, "40%" to 0.4f)
+internal val DANMAKU_AREA_OPTIONS = listOf("半屏" to 0.35f, "标准" to 0.62f, "全屏" to 1f)
+
+internal class PanelEntry(
+    val label: String,
+    val selected: Boolean,
+    val onPick: () -> Unit,
+)
+
+
+@Composable
+internal fun TopBar(
+    title: String,
+    qualityLabel: String,
+    isLive: Boolean,
+    onExit: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.55f),
+                    1f to Color.Transparent,
+                ),
+            )
+            .padding(start = 40.dp, end = 48.dp, top = 26.dp, bottom = 34.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        FocusableSurface(
+            onClick = onExit,
+            modifier = Modifier.size(48.dp),
+            shape = RoundedCornerShape(50),
+            focusScale = 1.08f,
+            glow = false,
+            focusBorderColor = Color.White,
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowBack,
+                    contentDescription = "返回",
+                    tint = WeftColors.TextPrimary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+
+        // 标题承载在一枚玻璃胶囊里，画面再亮也不会糊字
+        GlassPanel(shape = RoundedCornerShape(50), tint = Color(0x99080A0E)) {
+            Row(
+                modifier = Modifier.padding(horizontal = 22.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = WeftType.Title.copy(fontSize = 20.sp),
+                    color = WeftColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 720.dp),
+                )
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(16.dp)
+                        .background(Color.White.copy(alpha = 0.16f)),
+                )
+                Text(
+                    text = qualityLabel,
+                    style = WeftType.Mono.copy(fontSize = 12.sp, letterSpacing = 0.8.sp),
+                    color = WeftColors.Accent,
+                )
+                if (isLive) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(5.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(WeftColors.Danger),
+                        )
+                        Text(
+                            text = "LIVE",
+                            style = WeftType.Mono.copy(fontSize = 11.sp, letterSpacing = 1.2.sp),
+                            color = WeftColors.Danger,
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.weight(1f))
+        Text(
+            text = "MENU 控制条 · ← → 快退 / 快进",
+            style = WeftType.Mono.copy(fontSize = 11.sp, letterSpacing = 0.6.sp),
+            color = Color.White.copy(alpha = 0.55f),
+        )
+    }
+}
+
+@Composable
+internal fun BottomBar(
+    actions: List<OsdAction>,
+    selectedIndex: Int,
+    positionMs: Long,
+    durationMs: Long,
+    bufferedMs: Long,
+    live: Boolean,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.26f to Color.Black.copy(alpha = 0.45f),
+                    0.62f to Color.Black.copy(alpha = 0.82f),
+                    1f to Color.Black.copy(alpha = 0.97f),
+                ),
+            )
+            .padding(start = 48.dp, end = 48.dp, top = 40.dp, bottom = 38.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = formatTime(positionMs),
+                style = WeftType.Mono.copy(fontSize = 14.sp),
+                color = Color.White.copy(alpha = 0.92f),
+                maxLines = 1,
+                softWrap = false,
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 18.dp),
+            ) {
+                ProgressBar(
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    bufferedMs = bufferedMs,
+                    live = live,
+                )
+            }
+            Text(
+                text = if (live) "直播" else formatTime(durationMs),
+                style = WeftType.Mono.copy(fontSize = 14.sp),
+                color = if (live) WeftColors.Danger else Color.White.copy(alpha = 0.72f),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        Spacer(Modifier.height(18.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            actions.forEachIndexed { index, action ->
+                ControlButton(
+                    icon = action.icon,
+                    label = action.label,
+                    primary = action.primary,
+                    selected = index == selectedIndex,
+                    onClick = action.onClick,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PanelOverlay(
+    panel: Panel,
+    entries: List<PanelEntry>,
+    selectedIndex: Int,
+) {
+    val visibleState = remember { MutableTransitionState(false).apply { targetState = true } }
+
+    AnimatedVisibility(
+        visibleState = visibleState,
+        enter = slideInHorizontally(initialOffsetX = { it / 2 }) + fadeIn(),
+        exit = slideOutHorizontally(targetOffsetX = { it / 2 }) + fadeOut(),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.35f)),
+        ) {
+            GlassPanel(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 48.dp, bottom = 132.dp)
+                    .width(380.dp),
+                tint = Color(0xE60A0D12),
+            ) {
+                Column(Modifier.padding(24.dp)) {
+                    Text(
+                        text = when (panel) {
+                            Panel.Quality -> "QUALITY"
+                            Panel.Speed -> "SPEED"
+                            Panel.Subtitle -> "SUBTITLE"
+                            Panel.Aspect -> "ASPECT"
+                            Panel.Danmaku -> "DANMAKU"
+                        },
+                        style = WeftType.Mono.copy(fontSize = 10.sp, letterSpacing = 2.2.sp),
+                        color = WeftColors.Accent,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = when (panel) {
+                            Panel.Quality -> "清晰度"
+                            Panel.Speed -> "播放倍速"
+                            Panel.Subtitle -> "字幕"
+                            Panel.Aspect -> "画面比例"
+                            Panel.Danmaku -> "弹幕样式"
+                        },
+                        style = WeftType.Headline.copy(fontSize = 26.sp),
+                        color = WeftColors.TextPrimary,
+                    )
+                    Spacer(Modifier.height(18.dp))
+
+                    entries.forEachIndexed { index, entry ->
+                        val picked = index == selectedIndex
+                        FocusableSurface(
+                            onClick = entry.onPick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .padding(bottom = 6.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            focusScale = 1.02f,
+                            glow = false,
+                            focusBorderColor = Color.White,
+                            forceFocused = picked,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        if (picked) Color.White.copy(alpha = 0.06f) else Color.Transparent,
+                                    )
+                                    .padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .width(2.dp)
+                                        .height(if (picked) 22.dp else 8.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(
+                                            if (picked) WeftColors.Accent else Color.White.copy(alpha = 0.12f),
+                                        ),
+                                )
+                                Text(
+                                    text = entry.label,
+                                    style = WeftType.Label.copy(fontSize = 16.sp),
+                                    color = if (entry.selected) WeftColors.Accent else WeftColors.TextPrimary,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (entry.selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = WeftColors.Accent,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "确认键选择 · 返回键关闭",
+                        style = WeftType.Mono.copy(fontSize = 11.sp),
+                        color = WeftColors.TextDisabled,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ProgressBar(positionMs: Long, durationMs: Long, bufferedMs: Long, live: Boolean) {
+    val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    val bufferedFraction = if (durationMs > 0) (bufferedMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    val animatedFraction by animateFloatAsState(
+        targetValue = fraction,
+        animationSpec = tween(280),
+        label = "progress",
+    )
+    val trackColor = Color.White.copy(alpha = 0.26f)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(18.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(RoundedCornerShape(50))
+                .background(trackColor),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(bufferedFraction)
+                .height(4.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Color.White.copy(alpha = 0.40f)),
+        )
+        if (animatedFraction > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(animatedFraction)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        if (live) {
+                            Brush.horizontalGradient(listOf(WeftColors.Danger, WeftColors.Danger))
+                        } else {
+                            Brush.horizontalGradient(listOf(WeftColors.AccentDeep, WeftColors.Accent))
+                        },
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(animatedFraction)
+                    .height(18.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Box(
+                    Modifier
+                        .size(15.dp)
+                        .drawBehind {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    listOf(WeftColors.Accent.copy(alpha = 0.55f), Color.Transparent),
+                                ),
+                                radius = size.minDimension,
+                            )
+                        }
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ControlButton(
+    icon: ImageVector,
+    label: String,
+    primary: Boolean = false,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(50)
+    val bg = if (primary) WeftColors.Accent else Color.White.copy(alpha = 0.10f)
+    val fg = if (primary) WeftColors.Void else WeftColors.TextPrimary
+
+    FocusableSurface(
+        onClick = onClick,
+        modifier = Modifier.height(50.dp),
+        shape = shape,
+        focusScale = 1.05f,
+        glow = false,
+        focusBorderColor = if (primary) Color.White else WeftColors.Accent,
+        forceFocused = selected,
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(shape)
+                .background(bg)
+                .padding(horizontal = 18.dp)
+                .height(50.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = fg,
+                modifier = Modifier.size(19.dp),
+            )
+            Text(
+                text = label,
+                style = WeftType.Label.copy(fontSize = 15.sp, letterSpacing = 0.2.sp),
+                color = fg,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+internal fun formatTime(ms: Long): String {
+    if (ms <= 0) return "00:00"
+    val totalSeconds = ms / 1000
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+    return if (hours > 0) {
+        "%d:%02d:%02d".format(hours, minutes, seconds)
+    } else {
+        "%02d:%02d".format(minutes, seconds)
+    }
+}
+
+internal fun formatSpeed(speed: Float): String =
+    if (speed == speed.toInt().toFloat()) "${speed.toInt()}x" else "${speed}x"
+
+internal fun PlaybackException.toPlaybackFailure(): PlaybackFailure = when (errorCode) {
+    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+    -> PlaybackFailure.CODEC_UNSUPPORTED
+
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+    PlaybackException.ERROR_CODE_TIMEOUT,
+    -> PlaybackFailure.NETWORK
+
+    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+    -> PlaybackFailure.HTTP_CLIENT_ERROR
+
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+    -> PlaybackFailure.SOURCE_UNSUPPORTED
+
+    PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED,
+    PlaybackException.ERROR_CODE_DRM_PROVISIONING_FAILED,
+    PlaybackException.ERROR_CODE_DRM_SYSTEM_ERROR,
+    PlaybackException.ERROR_CODE_DRM_UNSPECIFIED,
+    -> PlaybackFailure.DRM
+
+    else -> PlaybackFailure.UNKNOWN
+}

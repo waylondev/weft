@@ -12,8 +12,8 @@ android {
         applicationId = "dev.waylon.weft.tv"
         minSdk = 26
         targetSdk = 37
-        versionCode = 26
-        versionName = "0.11.1"
+        versionCode = 27
+        versionName = "0.12.0"
     }
 
     // 签名口令可用 -PweftStorePassword=... 覆盖；keystore 不入库（会泄漏更新签名），
@@ -82,6 +82,9 @@ dependencies {
     // 二维码编码：纯 Java 无 Android 依赖，只为把登录 URL 画成码
     implementation("com.google.zxing:core:3.5.3")
     implementation(project(":ui:tv-components"))
+
+    testImplementation(libs.kotlin.test)
+    testImplementation(libs.junit)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

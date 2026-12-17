@@ -10,6 +10,7 @@ import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.model.SubtitleTrack
 import dev.waylon.weft.core.playback.PlaybackFailure
 import dev.waylon.weft.core.playback.PlaybackPlanner
+import dev.waylon.weft.core.playback.PlaybackSession
 import dev.waylon.weft.core.playback.Recovery
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.store.HistoryEntry
@@ -63,6 +64,9 @@ class PlayerViewModel(
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
+    /** 纯状态机：失败了换谁、试几次、播完了怎么办，全在这里决定，UI 只负责画。 */
+    private var session = PlaybackSession()
+
     /** 播放中的真实位置，切候选时用它续播，避免每次降级都从头开始。 */
     private var livePositionMs: Long = request.positionMs
     private var savedPositionMs: Long = -1
@@ -85,7 +89,8 @@ class PlayerViewModel(
                 .onSuccess { spec ->
                     loadDanmaku(target)
                     loadSubtitles(target)
-                    val plan = PlaybackPlanner.plan(spec, PlaybackPrefs())
+                    val plan = PlaybackPlanner.plan(spec, PlaybackPrefs(maxQuality = settings.maxQuality))
+                    session = PlaybackSession().ready(plan)
                     _state.update {
                         it.copy(
                             loading = false,
@@ -140,40 +145,29 @@ class PlayerViewModel(
     }
 
     fun onFailure(failure: PlaybackFailure) {
-        when (PlaybackPlanner.classify(failure)) {
-            Recovery.RETRY_SAME -> {
-                if (_state.value.attempt < 1) {
-                    _state.update { it.copy(attempt = it.attempt + 1, startPositionMs = livePositionMs) }
-                } else {
-                    nextCandidate()
-                }
-            }
-
-            Recovery.NEXT_CANDIDATE -> nextCandidate()
-
-            Recovery.FATAL -> _state.update {
-                it.copy(error = "该内容受 DRM 保护，当前设备无法播放。")
-            }
+        session = session.onFailure(failure)
+        _state.update {
+            it.copy(
+                index = session.index,
+                attempt = session.attempt,
+                startPositionMs = livePositionMs,
+                error = when {
+                    session.phase != PlaybackSession.Phase.Failed -> null
+                    session.failure == PlaybackFailure.DRM -> "该内容受 DRM 保护，当前设备无法播放。"
+                    else -> "所有播放地址都失败了。可能是网络问题，或这个源已经失效。"
+                },
+            )
         }
     }
 
     fun selectCandidate(index: Int) {
-        val size = _state.value.candidates.size
-        if (index !in 0 until size) return
-        _state.update { it.copy(index = index, attempt = 0, startPositionMs = livePositionMs) }
-    }
-
-    private fun nextCandidate() {
-        val current = _state.value
-        if (current.index + 1 < current.candidates.size) {
-            _state.update { it.copy(index = it.index + 1, attempt = 0, startPositionMs = livePositionMs) }
-        } else {
-            _state.update {
-                it.copy(error = "所有播放地址都失败了。可能是网络问题，或这个源已经失效。")
-            }
+        session = session.select(index)
+        _state.update {
+            it.copy(index = session.index, attempt = session.attempt, startPositionMs = livePositionMs, error = null)
         }
     }
 
+    /** 播完该不该自动切下一集：设置允许且有下一集。 */
     /**
      * 播完之后写历史。
      *
@@ -196,7 +190,6 @@ class PlayerViewModel(
         viewModelScope.launch { store.recordProgress(entry) }
     }
 
-    /** 播完该不该自动切下一集：设置允许且有下一集。 */
     fun nextRequest(): dev.waylon.weft.tv.di.PlayerRequest? =
         if (_state.value.autoplayNext) request.next() else null
 

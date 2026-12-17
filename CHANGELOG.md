@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.12.0 — 把播放页拆开，把判定变成可测的
+
+上一轮自评里我承认了两件事：`PlayerScreen` 一个文件 1394 行，app 层测试覆盖率是 0。这一版就是拆这两块，没有加任何新功能。
+
+### 重构
+- **`PlayerScreen` 拆成三层**：
+  - `PlayerScreen.kt`（编排：生命周期、播放器装配、状态联动）
+  - `PlayerChrome.kt`（`internal` 的界面层：顶栏、控制条、面板、进度条、按钮、时间格式化、`PlaybackException → PlaybackFailure` 映射）
+  - `DanmakuLayer.kt` / `SubtitleLayer.kt` / `StreamingClient.kt`（各管一件事）
+- **播放会话抽成纯状态机 `PlaybackSession`**（`core:playback-api`）：
+  - `ready / select / onFailure / onEnded` 全部返回新状态，不碰 UI 也不碰 Android；
+  - `ViewModel` 退化成"把会话的输出贴到 StateFlow 上"，`nextCandidate()` 那套手写分支被删掉。
+- **弹幕排版抽成 `DanmakuLayout`**：车道贪心分配、时间窗、固定弹幕车道全是纯计算，渲染层只剩"根据结果画字"。
+- **时间换算抽成 `PlayerMath`**：触屏拖动、快进快退、越界钳制共用一个实现，三处手写的 `coerceIn` 收敛成一处。
+
+### 修复（重构时暴露出来的）
+- 弹幕离屏后仍占着车道：走到左边缘外的弹幕（`elapsed >= 9s`）现在直接不参与排布，否则它会挡住后面该出现的弹幕。这个问题在纯函数里一眼能看见，在 Canvas 里看不出来。
+
+### 测试
+- 新增 **24 个测试**，全量 **95 个通过**：
+  - `PlaybackSessionTest` 8 个：网络错误同一候选只重试一次再换、解码错误直接换候选、DRM 不烧候选、全部耗尽才算失败、播完的自动/结束判定；
+  - `PlayerMathTest` 4 个：边界钳制、时长未知、横扫全屏 = 2 分钟、宽度为 0 不炸；
+  - `DanmakuLayoutTest` 6 个：时间窗、同刻分车道、单车道宁可丢弃不叠字、车道在 9 秒后复用、固定弹幕不占滚动车道、离屏弹幕不占位；
+  - `PlayerRequestTest` 5 个（**app 层第一个测试**）：连播推进、重置进度、最后一集、单集、当前集不在列表里时不瞎猜；
+  - 外加 1 个 `resumePosition` 的既有规则补测。
+- CI 增加 `:app:android-tv:testDebugUnitTest` 步骤，app 层从此也有门禁。
+
 ## 0.11.1 — 修一个"看完就看不了"的缺陷
 
 0.11.0 我在播放结束时用当前位置（= 时长）写了历史。这个写法看起来自然，后果很脏：下次从首页或详情页点进来，续播位置就是片尾，播放器一开就结束——**这条内容从此点不开了**。自查时发现的，属于自己埋的雷。

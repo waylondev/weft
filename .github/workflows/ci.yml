@@ -52,8 +52,13 @@ jobs:
           [ -x "$SDKMANAGER" ] || SDKMANAGER="$(command -v sdkmanager)"
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
 
-      - name: Unit tests
+      - name: Unit tests (core + providers)
         run: ./gradlew allTests --stacktrace --no-daemon
+
+      # app 层以前一个测试都没有：连播判定、续播位置这类逻辑只能靠装包看屏幕。
+      # 现在它有纯逻辑单测，和 core 一起作为门禁。
+      - name: Unit tests (app)
+        run: ./gradlew :app:android-tv:testDebugUnitTest --stacktrace --no-daemon
 
       # 静态检查进 CI：之前一直只跑测试和打包，29 个 lint error 在本地飘着没人管。
       # 现在 errors 归零并作为门禁，回归会立刻红。

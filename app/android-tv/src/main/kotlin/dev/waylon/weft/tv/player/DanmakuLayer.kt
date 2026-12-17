@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.waylon.weft.core.playback.DanmakuLayout
 import dev.waylon.weft.core.model.DanmakuComment
 
 /**
@@ -63,19 +64,11 @@ fun DanmakuLayer(
         // 行进高度跟着字号走，否则放大字号后会挤在一起
         val laneHeight = 40.dp.toPx() * fontScale
         val laneCount = ((size.height * areaRatio - topInset) / laneHeight).toInt().coerceIn(1, 12)
-        val laneFreeAt = LongArray(laneCount) { Long.MIN_VALUE }
         val width = size.width
-        val travelMs = TRAVEL_MS
 
-        var index = 0
-        // 滚动弹幕：从后往前找起点，避免每帧从第 0 条开始扫
-        while (index < comments.size && comments[index].progressMs < positionMs - travelMs) index++
-
-        while (index < comments.size) {
-            val comment = comments[index]
-            if (comment.progressMs > positionMs) break
-            index++
-
+        val placed = DanmakuLayout.place(comments, positionMs, laneCount)
+        for (item in placed) {
+            val comment = item.comment
             val style = TextStyle(
                 fontSize = (comment.fontSizeSp * fontScale).sp,
                 fontWeight = FontWeight.Medium,
@@ -88,33 +81,16 @@ fun DanmakuLayer(
             }
             val textWidth = layout.size.width.toFloat()
 
-            when (comment.mode) {
-                5 -> { // 顶部固定
-                    val x = (width - textWidth) / 2f
-                    drawText(layout, topLeft = Offset(x, topInset + 6.dp.toPx()))
-                }
+            when (item.lane) {
+                DanmakuLayout.FIXED_TOP_LANE ->
+                    drawText(layout, topLeft = Offset((width - textWidth) / 2f, topInset + 6.dp.toPx()))
 
-                4 -> { // 底部固定
-                    val x = (width - textWidth) / 2f
-                    drawText(layout, topLeft = Offset(x, size.height * areaRatio - laneHeight))
-                }
+                DanmakuLayout.FIXED_BOTTOM_LANE ->
+                    drawText(layout, topLeft = Offset((width - textWidth) / 2f, size.height * areaRatio - laneHeight))
 
-                else -> { // 1 滚动
-                    val elapsed = (positionMs - comment.progressMs).toFloat()
-                    val progress = (elapsed / travelMs).coerceIn(0f, 1f)
-                    val x = width - progress * (width + textWidth)
-                    // 车道：找一条已经空出来的
-                    var lane = -1
-                    for (slot in 0 until laneCount) {
-                        if (laneFreeAt[slot] <= comment.progressMs) {
-                            lane = slot
-                            break
-                        }
-                    }
-                    if (lane < 0) continue // 车道全满，这一条这一帧不画（下一帧若还满就一直跳过）
-                    laneFreeAt[lane] = comment.progressMs + travelMs.toLong()
-                    val y = topInset + lane * laneHeight
-                    drawText(layout, topLeft = Offset(x, y))
+                else -> {
+                    val x = width - item.progress * (width + textWidth)
+                    drawText(layout, topLeft = Offset(x, topInset + item.lane * laneHeight))
                 }
             }
         }
@@ -123,6 +99,3 @@ fun DanmakuLayer(
 
 /** B 站颜色是不带 alpha 的 24 位 RGB，这里取回它自己的 alpha（通常是 FF）。 */
 private fun Int.alphaByte(): Float = ((this ushr 24) and 0xFF) / 255f
-
-/** 一条弹幕从右边完全进入到左边完全离开所需的时间。 */
-private const val TRAVEL_MS = 9_000f
