@@ -118,7 +118,7 @@ fun HomeScreen(
             if (state.error != null) {
                 item {
                     Box(Modifier.padding(horizontal = WeftDimen.ScreenPadding)) {
-                        ErrorPane(message = state.error!!, onRetry = vm::refresh)
+                        state.error?.let { ErrorPane(message = it, onRetry = vm::refresh) }
                     }
                 }
             }

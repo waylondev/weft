@@ -20,6 +20,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.core.net.toUri
 import dev.waylon.weft.core.model.PlaybackCandidate
 import dev.waylon.weft.core.model.SubtitleTrack
+import dev.waylon.weft.core.network.WeftHttp
 import dev.waylon.weft.core.playback.PlaybackFailure
 import dev.waylon.weft.tv.diag.Diag
 import kotlinx.coroutines.delay
@@ -68,7 +69,7 @@ internal fun PlayerEngine(
         } else {
             val dataSource = OkHttpDataSource.Factory(StreamingClient.INSTANCE)
                 .setDefaultRequestProperties(candidate.headers)
-                .setUserAgent("Weft/0.2 (Android TV)")
+                .setUserAgent(WeftHttp.USER_AGENT)
             Diag.beginSession(title)
             var bufferingSince = 0L
             val analytics = object : AnalyticsListener {

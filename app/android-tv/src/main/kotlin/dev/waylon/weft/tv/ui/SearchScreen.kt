@@ -150,7 +150,7 @@ fun SearchScreen(
         when {
             state.loading -> LoadingPane(label = "正在搜索所有源…")
 
-            state.error != null -> ErrorPane(message = state.error!!, onRetry = vm::submitQuery)
+            state.error != null -> state.error?.let { ErrorPane(message = it, onRetry = vm::submitQuery) }
 
             state.results.isNotEmpty() -> {
                 Row(verticalAlignment = Alignment.CenterVertically) {

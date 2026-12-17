@@ -2,14 +2,6 @@ package dev.waylon.weft.core.network
 
 import co.touchlab.kermit.Logger
 import dev.waylon.weft.core.model.ProviderError
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.plugins.timeout
-import io.ktor.client.request.get
-import io.ktor.client.request.header
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
@@ -18,12 +10,14 @@ import kotlinx.serialization.json.Json
  * 唯一出网点。provider 不允许自己 new HttpClient。
  *
  * 设计取舍：
+ * - 出网动作交给 [HttpTransport]，这里只负责"解释响应"：状态码翻译、重试、解析失败归一。
+ *   这样状态码 → [ProviderError] 的映射不用真实网络就能测（见 `WeftHttpTest`）。
  * - 手动 decode，不用 ContentNegotiation 的自动 body<T>，因为要在解析前读到原始文本，
  *   上游变更时能打日志而不是抛一个无上下文的序列化异常。
  * - 重试只针对 5xx 与 IO 异常，且只重试一次，避免被限流放大。
  */
 class WeftHttp(
-    private val client: HttpClient = defaultClient(),
+    private val transport: HttpTransport = KtorTransport(),
     val json: Json = WeftJson.instance,
 ) {
 
@@ -37,30 +31,27 @@ class WeftHttp(
         var lastError: Throwable? = null
         while (attempt <= retries) {
             try {
-                val response = client.get(url) {
-                    timeout { requestTimeoutMillis = timeoutMs }
-                    header("User-Agent", USER_AGENT)
-                    headers.forEach { (k, v) -> header(k, v) }
-                }
-                when (val status = response.status) {
-                    in HttpStatusCode.OK..HttpStatusCode.NoContent -> return response.bodyAsText()
-                    HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden ->
-                        throw ProviderError.AuthRequired("HTTP ${status.value} $url")
-                    HttpStatusCode.NotFound -> throw ProviderError.NotFound("HTTP 404 $url")
-                    HttpStatusCode.TooManyRequests ->
-                        throw ProviderError.RateLimited(
-                            retryAfterMs = response.headers["Retry-After"]?.toLongOrNull()?.times(1000),
-                            message = "HTTP 429 $url",
-                        )
-                    else -> {
-                        if (status.value >= 500 && attempt < retries) {
-                            lastError = ProviderError.Network("HTTP ${status.value} $url")
+                val response = transport.execute(TransportRequest(url, headers, timeoutMs))
+                val status = response.status
+                when {
+                    status in 200..204 -> return response.body
+                    status == 401 || status == 403 ->
+                        throw ProviderError.AuthRequired("HTTP $status $url")
+                    status == 404 -> throw ProviderError.NotFound("HTTP 404 $url")
+                    status == 429 -> throw ProviderError.RateLimited(
+                        retryAfterMs = response.headers["Retry-After"]?.toLongOrNull()?.times(1000),
+                        message = "HTTP 429 $url",
+                    )
+                    status >= 500 -> {
+                        if (attempt < retries) {
+                            lastError = ProviderError.Network("HTTP $status $url")
                             attempt++
                             delay(300L * attempt)
-                            continue
+                        } else {
+                            throw ProviderError.Network("HTTP $status $url")
                         }
-                        throw ProviderError.UpstreamChanged("HTTP ${status.value} $url")
                     }
+                    else -> throw ProviderError.UpstreamChanged("HTTP $status $url")
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -92,20 +83,11 @@ class WeftHttp(
         }
     }
 
-    fun close() = client.close()
+    fun close() = transport.close()
 
     companion object {
-        const val USER_AGENT = "Weft/0.1 (Android TV)"
-
-        private fun defaultClient(): HttpClient = HttpClient(OkHttp) {
-            expectSuccess = false
-            followRedirects = true
-            install(HttpTimeout) {
-                requestTimeoutMillis = 10_000
-                connectTimeoutMillis = 6_000
-                socketTimeoutMillis = 10_000
-            }
-        }
+        /** 统一的 User-Agent。播放器与接口请求必须一致，否则 B 站这类站点会当作两个客户端。 */
+        const val USER_AGENT = "Weft/0.14 (Android TV)"
     }
 }
 

@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.14.1 — 给"唯一出网点"补上契约测试
+
+0.14.0 把播放器基础设施搬干净了，但 review 时发现更靠底层的一处欠账：`WeftHttp` 是全应用唯一出网点，
+状态码 → `ProviderError` 的翻译决定了用户看到什么提示、能不能重试、要不要引导登录，**却一个测试都没有**。
+
+### 重构
+- **`HttpTransport` 出网抽象**：把"怎么发请求"（ktor + OkHttp）和"怎么解释响应"（状态码翻译、重试、解析失败归一）拆开。
+  - `WeftHttp(transport = KtorTransport())` 是生产形态，`KtorTransport` 收口整个应用的 `HttpClient`。
+  - 测试不再需要 `ktor-client-mock`（该构件在这台机器的镜像上拉不下来），也不用真实网络。
+- **`User-Agent` 统一**：接口请求写 `Weft/0.1`、播放器写 `Weft/0.2`，等于对站点自称两个客户端。现在共用
+  `WeftHttp.USER_AGENT`（`Weft/0.14 (Android TV)`）。
+- `HomeScreen` / `SearchScreen` 的 `state.error!!` 改为 `error?.let { }`，不再在 UI 层做非空断言。
+
+### 测试
+- 新增 `WeftHttpTest`（11 个）：200 原文透传、请求头与超时透传、401/403→登录（且不重试）、404→未找到、
+  429→限流且 `Retry-After` 秒转毫秒、5xx 重试一次后归为网络错误、重试命中即恢复、其它状态码→上游变更、
+  传输层异常→网络错误、畸形 JSON→上游变更（不泄漏序列化异常）、正常 JSON 可解析。
+- 测试总数 103 → 114，全绿。
+
+### 验证
+- `allTests` + `:app:android-tv:testDebugUnitTest` + `lintDebug`（0 error）+ `assembleRelease` 全通过。
+
 ## 0.14.0 — 把播放器的"基础设施"从页面里拔出来
 
 依旧没有新功能。这一版清的是上一版留下的技术债：`PlayerScreen` 还是 929 行，其中约 200 行是和「控制条长什么样」毫无关系的

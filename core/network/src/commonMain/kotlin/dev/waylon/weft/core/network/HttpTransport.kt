@@ -1,0 +1,74 @@
+package dev.waylon.weft.core.network
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.statement.bodyAsText
+import kotlinx.coroutines.CancellationException
+
+/** 一次出网请求的最小描述。provider 只能经由 [HttpTransport] 出网。 */
+data class TransportRequest(
+    val url: String,
+    val headers: Map<String, String>,
+    val timeoutMs: Long,
+)
+
+/** 一次出网响应的最小描述：只要状态码、响应头和原文。 */
+data class TransportResponse(
+    val status: Int,
+    val body: String,
+    val headers: Map<String, String> = emptyMap(),
+)
+
+/**
+ * 出网传输层。
+ *
+ * 把"怎么发请求"和"怎么解释响应"拆开，是为了让状态码 → [dev.waylon.weft.core.model.ProviderError]
+ * 的翻译能被测试覆盖：这层翻译错了，用户看到的就是一句没有信息量的「加载失败」，
+ * 而它本身不需要真实网络也能验证。
+ */
+interface HttpTransport {
+    suspend fun execute(request: TransportRequest): TransportResponse
+
+    fun close() {}
+}
+
+/** 生产环境实现：ktor + OkHttp。整个应用共用一份 [HttpClient]。 */
+class KtorTransport(
+    private val client: HttpClient = defaultClient(),
+) : HttpTransport {
+
+    override suspend fun execute(request: TransportRequest): TransportResponse {
+        val response = client.get(request.url) {
+            timeout { requestTimeoutMillis = request.timeoutMs }
+            header("User-Agent", WeftHttp.USER_AGENT)
+            request.headers.forEach { (key, value) -> header(key, value) }
+        }
+        val headers = response.headers.entries().associate { it.key to it.value.joinToString(",") }
+        return TransportResponse(
+            status = response.status.value,
+            body = response.bodyAsText(),
+            headers = headers,
+        )
+    }
+
+    override fun close() = client.close()
+
+    companion object {
+        private fun defaultClient(): HttpClient = HttpClient(OkHttp) {
+            expectSuccess = false
+            followRedirects = true
+            install(HttpTimeout) {
+                requestTimeoutMillis = 10_000
+                connectTimeoutMillis = 6_000
+                socketTimeoutMillis = 10_000
+            }
+        }
+    }
+}
+
+/** 供调用方判断"这次失败是不是重试就能好"时复用，避免各处自己捕获 CancellationException 时的疏漏。 */
+internal fun Throwable.isCancellation(): Boolean = this is CancellationException
