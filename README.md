@@ -1,9 +1,14 @@
 # Weft
 
-> loom 织经线，weft 织纬线。
-> 把多个视频源织进同一块屏幕：**薄壳 + 可插拔 Provider**，业务逻辑全部在纯 Kotlin 层。
+**把多个视频源织进一块屏幕。** Android TV 上的多源播放器：一个薄壳 + 可插拔 Provider，业务逻辑全在纯 Kotlin 层——**换一个源只加一个模块，不动 UI 一行代码**。
 
-Android TV 优先的多源视频客户端。当前版本只做 TV（手机端复用同一批 core/provider 模块）。
+[![ci](https://github.com/waylondev/weft/actions/workflows/ci.yml/badge.svg)](https://github.com/waylondev/weft/actions/workflows/ci.yml)
+[![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+![minSdk](https://img.shields.io/badge/minSdk-26-green.svg)
+![compileSdk](https://img.shields.io/badge/compileSdk-37-green.svg)
+
+当前版本只做 TV（手机端将来复用同一批 core/provider 模块，不共享 Compose UI）。
+名字的由来放在文末「关于名字」，与代码无关。
 
 ## 现在能做什么
 
@@ -35,7 +40,27 @@ adb connect <电视IP>:5555
 adb install -r app/android-tv/build/outputs/apk/release/android-tv-release.apk
 ```
 
-release 使用仓库内 `keystore/weft-release.jks`（口令 `weftweft`，仅用于自用分发；正式上架请换自己的签名）。
+签名：**仓库里不放 keystore**（私钥入库等于把升级签名的控制权公开）。本地自己生成一份即可：
+
+```bash
+keytool -genkeypair -v -keystore keystore/weft-release.jks -alias weft \
+  -keyalg RSA -keysize 2048 -validity 10000 \
+  -storepass weftweft -keypass weftweft -dname "CN=weft"
+```
+
+`keystore/*.jks` 已在 `.gitignore` 中。口令可用 `-PweftStorePassword=... -PweftKeyAlias=... -PweftKeyPassword=...` 覆盖。
+没有 keystore 时 release 自动退回 debug 签名，保证任何人 clone 下来都能构建，但这包不能覆盖升级已发布的版本。
+
+### 构建环境
+
+需要 JDK 21 + Android SDK Platform 37。若你的机器走 TLS 中间人代理，请把信任库写进
+**你自己**的 `~/.gradle/gradle.properties`，不要写进仓库的 `gradle.properties`：
+
+```properties
+systemProp.javax.net.ssl.trustStore=/path/to/truststore.jks
+systemProp.javax.net.ssl.trustStorePassword=changeit
+```
+
 
 ## 模块
 
@@ -51,6 +76,7 @@ core/playback-api     候选编排与失败恢复策略（纯函数）
 provider/demo         内置演示源
 provider/archive      Internet Archive
 provider/playlist     M3U 播单
+provider/bilibili     哔哩哔哩（分区、搜索、多 P、扫码登录）
 ```
 
 依赖铁律：
@@ -59,16 +85,28 @@ provider/playlist     M3U 播单
 3. `feature/ui` 层不直接访问网络与存储
 4. 新增一个源 = 新增一个 provider 模块 + 在 `di/AppModule.kt` 注册一行
 
-## 测试
+## 测试与 CI
 
 ```bash
-./gradlew test                     # 全部 JVM 单测
-./gradlew :app:android-tv:lintRelease
+./gradlew allTests                                    # 所有 KMP 模块的 JVM 单测
+./gradlew :app:android-tv:assembleDebug               # 出包
+./gradlew :app:android-tv:lintRelease                 # Android Lint
 ```
 
-单测覆盖：聚合超时隔离、候选排序与降级分类、M3U 解析（引号内逗号/EXTGRP）、archive.org JSON 映射、存储往返。
+单测覆盖：聚合超时隔离、候选排序与降级分类、M3U 解析（引号内逗号/EXTGRP）、archive.org JSON 映射、WBI 签名、存储往返。
+
+CI（`.github/workflows/ci.yml`）在每次 push / PR 上跑：JDK 21 + SDK 37 → `allTests` → debug 与 release 双包 → 上传 APK 与测试报告。
+同一 ref 的旧运行会被自动取消。徽章见页首。
 
 ## 文档
 
 - `docs/provider-contract.md` — Provider 契约（接新源只看这份）
+- `docs/bilibili-api-reference.md` — 哔哩哔哩接口速查：指纹、WBI、40 条路径、取流参数
 - `docs/adr/` — 关键取舍记录
+
+## 关于名字
+
+**weft 是织布机上横穿的那根纬线**：它自己不产生内容，只是把一根根线连成一块布——对应「多个源织进一块屏幕」。
+
+它与作者另一个项目 [loom](https://github.com/waylondev/loom) 只是同源的命名隐喻，**技术上毫无关系**：
+loom 是 Go 写的协议 CLI，weft 是 Kotlin 写的 Android TV 应用，两者不共享代码、不共享依赖、不互相引用。
