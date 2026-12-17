@@ -34,8 +34,9 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # runner 镜像自带 Android SDK 与 sdkmanager，但通常只装到平台 36。
-      # 本项目 compileSdk = 37，这里按需补齐。
+      # runner 镜像自带 Android SDK 与 sdkmanager，但只装到较低平台。
+      # 本项目 compileSdk = 37，需要在 stable → beta → dev → canary 逐级找包
+      # （37 在某些时间点只出现在 preview 通道）。
       # 不要用 android-actions/setup-android@v3：它内部执行的 `sdkmanager tools`
       # 在 cmdline-tools 16.0 上已失效，曾导致本仓 CI 连续失败。
       - name: Android SDK 37
@@ -48,7 +49,20 @@ jobs:
           [ -x "$SDKMANAGER" ] || SDKMANAGER="$(command -v sdkmanager)"
           echo "using sdkmanager: $SDKMANAGER"
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" --install "platform-tools" "platforms;android-37" "build-tools;37.0.0"
+
+          ok=0
+          for ch in 0 1 2 3; do
+            echo "--- channel=$ch"
+            if "$SDKMANAGER" --channel="$ch" --install "platform-tools" "platforms;android-37" "build-tools;37.0.0" > /tmp/sdk.log 2>&1; then
+              ok=1; break
+            fi
+            tail -3 /tmp/sdk.log || true
+          done
+          if [ "$ok" != 1 ]; then
+            echo "::error::platforms;android-37 在所有通道都装不上"
+            cat /tmp/sdk.log
+            exit 1
+          fi
           echo "--- installed ---"
           "$SDKMANAGER" --list_installed
 
