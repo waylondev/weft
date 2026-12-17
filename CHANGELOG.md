@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.15.0 — "我选了 480p"这件事，现在每个源都算数
+
+技术债路上撞到的一个真实功能缺陷，不是重构：清晰度上限只有 B 站实现过，Arch / PeerTube 直接把上游候选原样丢给播放器。
+用户在设置里选了 480p，换到这两个源依旧先拉最高档，弱网电视上表现成「起播慢」，而用户以为自己已经设过了。
+
+### 修复
+- **`QualityPolicy`（core:model）统一清晰度筛选**：AUTO 不设限、按高度降序；有上限时只留 `1..上限`；
+  高度未知的候选不参与判断；**筛空则退回全量**，宁可多一次尝试也不能让片子点不开。
+- B 站、Internet Archive、PeerTube 的 `resolve` 全部改走 `QualityPolicy.apply(candidates, quality)`。
+- `PlaybackPlanner` 的 `min(用户偏好, 设备能力)` 也改为复用 `QualityPolicy.applyCeiling`：
+  过去 provider 不筛、编排层筛，两套判断同一件事，一处改了另一处就跟不上。
+- 修掉 `Playback.kt` 里一段 KDoc 被写坏的乱码（`<|begin_of_sentence|>` 之类），它不影响编译，但会出现在 IDE 提示里。
+
+### 测试
+- 新增 `QualityPolicyTest`（6 个）：AUTO 排序、超限剔除、正好等于上限、筛空回退、高度未知的处理、空列表。
+- 测试总数 114 → 120，全绿。
+
+### 验证
+- `allTests` + `:app:android-tv:testDebugUnitTest` + `lintDebug` 0 error + `assembleRelease` 通过，签名包 2.9MB。
+
+
 ## 0.14.1 — 给"唯一出网点"补上契约测试
 
 0.14.0 把播放器基础设施搬干净了，但 review 时发现更靠底层的一处欠账：`WeftHttp` 是全应用唯一出网点，

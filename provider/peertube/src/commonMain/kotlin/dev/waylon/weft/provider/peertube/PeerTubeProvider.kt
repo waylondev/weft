@@ -7,6 +7,7 @@ import dev.waylon.weft.core.model.MediaDetail
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.PlaybackSpec
+import dev.waylon.weft.core.model.QualityPolicy
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.network.WeftHttp
@@ -82,7 +83,7 @@ class PeerTubeProvider(
             ?: throw ProviderError.Unsupported("PeerTube 视频 id 格式应为 host|uuid：${id.value}")
         val detail = api.detail(videoHost, uuid)
         return PlaybackSpec(
-            candidates = detail.candidates,
+            candidates = QualityPolicy.apply(detail.candidates, quality),
             durationMs = detail.durationSec?.times(1000L),
             isLive = detail.isLive,
             title = detail.name,

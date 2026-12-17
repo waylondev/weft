@@ -7,6 +7,7 @@ import dev.waylon.weft.core.model.MediaDetail
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.PlaybackSpec
+import dev.waylon.weft.core.model.QualityPolicy
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.network.WeftHttp
@@ -84,7 +85,7 @@ class ArchiveProvider(
     override suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec {
         val candidates = api.files(id.value)
         if (candidates.isEmpty()) throw ProviderError.NotFound("该条目没有可播放的 MP4 文件")
-        return PlaybackSpec(candidates = candidates, title = id.value)
+        return PlaybackSpec(candidates = QualityPolicy.apply(candidates, quality), title = id.value)
     }
 
     private fun toItem(doc: ArchiveDoc) = MediaItem(

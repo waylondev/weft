@@ -16,8 +16,8 @@ data class PlaybackCandidate(
     val bandwidth: Int? = null,
     val headers: Map<String, String> = emptyMap(),
     /**
-     * 同一条候选被切成多段顺序播放的情形（B 站 durl 分片、部分直播<｜｜begin▁of▁sentence｜｜>先说）。
-     * 非空时播放器按顺序<｜｜begin▁of▁sentence｜｜>5播放，[url] 仍指向第一段，便于 UI 与日志展示。
+     * 同一条候选被切成多段顺序播放的情形（B 站 durl 分片、部分直播回放）。
+     * 非空时播放器按顺序连续播放，[url] 仍指向第一段，便于 UI 与日志展示。
      */
     val segments: List<String> = emptyList(),
 )

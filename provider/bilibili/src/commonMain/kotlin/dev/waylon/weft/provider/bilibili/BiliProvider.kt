@@ -11,6 +11,7 @@ import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.SubtitleDocument
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.PlaybackSpec
+import dev.waylon.weft.core.model.QualityPolicy
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.network.WeftHttp
@@ -193,11 +194,8 @@ class BiliProvider(
         val cid = cidOf(id.value) ?: api.pages(bvid).firstOrNull()?.cid
             ?: throw ProviderError.NotFound("拿不到该视频的分集信息")
         val stream = api.stream(bvid, cid)
-        val all = stream.candidates.sortedByDescending { it.height ?: 0 }
-        val ceiling = quality.maxHeight
-        val usable = all.filter { (it.height ?: 0) <= ceiling }.ifEmpty { all }
         return PlaybackSpec(
-            candidates = usable,
+            candidates = QualityPolicy.apply(stream.candidates, quality),
             durationMs = stream.durationMs.takeIf { it > 0 },
             title = meta[bvid]?.title,
         )

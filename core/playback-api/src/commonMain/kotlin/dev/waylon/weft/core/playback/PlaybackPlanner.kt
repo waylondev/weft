@@ -4,6 +4,7 @@ import dev.waylon.weft.core.model.Container
 import dev.waylon.weft.core.model.PlaybackCandidate
 import dev.waylon.weft.core.model.PlaybackPrefs
 import dev.waylon.weft.core.model.PlaybackSpec
+import dev.waylon.weft.core.model.QualityPolicy
 
 /** 播放失败的粗分类，只保留能改变恢复策略的维度。 */
 enum class PlaybackFailure {
@@ -45,9 +46,8 @@ object PlaybackPlanner {
             .filter { prefs.allowAv1 || it.videoCodec?.contains("av01", ignoreCase = true) != true }
             .distinctBy { it.url }
 
-        val withinCeiling = usable.filter { (it.height ?: 0) <= ceiling }
-        // 过滤后不能为空：宁可让用户看到一次失败，也不要因为偏好设置而无片可放。
-        val pool = withinCeiling.ifEmpty { usable }
+        // 高度筛选与 provider 侧共用 QualityPolicy：一边筛一边不筛会让"设置里选 480p"时灵时不灵
+        val pool = QualityPolicy.applyCeiling(usable, ceiling)
         return pool.sortedWith(
             compareByDescending<PlaybackCandidate> { it.height ?: 0 }
                 .thenByDescending { if (prefs.preferHls && it.container == Container.HLS) 1 else 0 }
