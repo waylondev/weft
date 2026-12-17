@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
@@ -177,6 +178,18 @@ fun SearchScreen(
                 ) {
                     gridItems(state.results, key = { it.id.toString() }) { item ->
                         PosterCard(item = item, onClick = { onOpen(item) })
+                    }
+                    if (state.hasMore || state.loadingMore) {
+                        // 跨一整行放按钮：各源条数不同步，下一页只能手动触发，不猜
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+                                if (state.loadingMore) {
+                                    Text("正在加载更多…", style = WeftType.Body, color = WeftColors.TextSecondary)
+                                } else {
+                                    WeftButton(text = "加载更多", onClick = vm::loadMore)
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.1 — 搜索分页与取消语义
+
+代码审计发现三个「能力已经在契约里、但链路被截断」的问题，逐个补上。
+
+### 修复
+- **搜索结果只有第一页**：三个源都在算 `nextPage`，但 `ProviderHub.search()` 只回传 `items`，UI 也没有翻页入口。新增 `ProviderHub.SearchPage` 与 `searchPaged()`（`hasMore` 取各源的「或」，任一方未到底就算有），搜索页底部加「加载更多」。
+- **取消被当成失败**：`runCatching` 会连 `CancellationException` 一起吞掉——换关键词、清空输入、切页都会取消上一次请求，结果却可能被写成「搜索失败」。`ProviderHub.searchPaged/hotKeywords` 与 `SearchViewModel.submit/loadMore` 改为显式 `catch (CancellationException) → rethrow`。
+- **PeerTube 超时白给**：sepiasearch 与详情用了 12s，而 hub 的搜索超时是 10s，等于永远先被 hub 掐断。统一压到 8s，留出解析余量。
+- **B 站日志**：`println` 换成 kermit（与 `WeftHttp` 同一个 logger），避免正式包里只有裸 stdout。
+
+### 单测
+- 新增 2 个：`searchPaged.hasMore` 取「或」的聚合语义、取消必须继续上抛而不是被吞。全量 54 个通过。
+
 ## 0.8.0 — 第五个源：PeerTube
 
 多源设计要能自证：新增一个源应该只是「一个模块 + 一行注册」。这版用 PeerTube 走了一遍这条路——业务层与 UI 一行未改。

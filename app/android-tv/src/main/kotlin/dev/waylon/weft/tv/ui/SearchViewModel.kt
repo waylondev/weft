@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.store.WeftStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +36,10 @@ class SearchViewModel(
         val hot: List<String> = emptyList(),
         val hotLoading: Boolean = false,
         val recent: List<String> = emptyList(),
+        /** 还有下一页：由各源 nextPage 聚合而来，任一源没到底就算有。 */
+        val hasMore: Boolean = false,
+        val loadingMore: Boolean = false,
+        val page: Int = 1,
     ) {
         /** 结果来自几个源——用来告诉用户「跨源」不是文案，是真的合并过。 */
         val sourceCount: Int get() = results.map { it.id.providerId }.distinct().size
@@ -67,7 +72,9 @@ class SearchViewModel(
         _state.update { it.copy(query = query) }
         job?.cancel()
         if (query.isBlank()) {
-            _state.update { it.copy(loading = false, results = emptyList(), searched = false, error = null) }
+            _state.update {
+                it.copy(loading = false, results = emptyList(), searched = false, error = null, hasMore = false, page = 1)
+            }
             return
         }
         job = viewModelScope.launch {
@@ -114,20 +121,58 @@ class SearchViewModel(
         }
     }
 
+    /** 加载下一页。分页只在结果已经有内容时出现，所以失败不回退成空页。 */
+    fun loadMore() {
+        val snapshot = _state.value
+        if (snapshot.loadingMore || snapshot.loading || !snapshot.hasMore) return
+        if (snapshot.query.isBlank()) return
+        viewModelScope.launch {
+            _state.update { it.copy(loadingMore = true) }
+            try {
+                val next = hub.searchPaged(snapshot.query, snapshot.page + 1)
+                _state.update { current ->
+                    current.copy(
+                        loadingMore = false,
+                        results = (current.results + next.items).distinctBy { it.id.toString() },
+                        hasMore = next.hasMore,
+                        page = current.page + 1,
+                    )
+                }
+            } catch (cancel: CancellationException) {
+                // 用户切走了，安静收场；取消不是错误
+                _state.update { it.copy(loadingMore = false) }
+                throw cancel
+            } catch (error: Throwable) {
+                _state.update { it.copy(loadingMore = false) }
+            }
+        }
+    }
+
     private suspend fun submit(query: String) {
         _state.update { it.copy(loading = true, searched = true, error = null) }
-        runCatching { hub.search(query) }
-            .onSuccess { results ->
-                _state.update { it.copy(loading = false, results = results, error = null) }
-                // 只有真搜出东西才记进最近搜索：打错字留下的垃圾词不该反复出现
-                if (results.isNotEmpty()) {
-                    store.pushRecentSearch(query)
-                    _state.update { it.copy(recent = store.settings.value.recentSearches) }
-                }
+        try {
+            val page = hub.searchPaged(query, page = 1)
+            _state.update {
+                it.copy(
+                    loading = false,
+                    results = page.items,
+                    hasMore = page.hasMore,
+                    page = 1,
+                    error = null,
+                )
             }
-            .onFailure { error ->
-                // 搜索失败不能变成「没有结果」，否则用户会以为真的没有这部片
-                _state.update { it.copy(loading = false, results = emptyList(), error = error.toUserMessage()) }
+            // 只有真搜出东西才记进最近搜索：打错字留下的垃圾词不该反复出现
+            if (page.items.isNotEmpty()) {
+                store.pushRecentSearch(query)
+                _state.update { it.copy(recent = store.settings.value.recentSearches) }
             }
+        } catch (cancel: CancellationException) {
+            // 防抖 / 换词 / 清空都会取消上一次请求，这不是失败，不能显示成错误
+            _state.update { it.copy(loading = false) }
+            throw cancel
+        } catch (error: Throwable) {
+            // 搜索失败不能变成「没有结果」，否则用户会以为真的没有这部片
+            _state.update { it.copy(loading = false, results = emptyList(), error = error.toUserMessage()) }
+        }
     }
 }

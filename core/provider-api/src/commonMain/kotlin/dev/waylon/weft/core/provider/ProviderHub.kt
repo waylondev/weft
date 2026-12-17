@@ -1,5 +1,6 @@
 package dev.waylon.weft.core.provider
 
+import dev.waylon.weft.core.model.Capability
 import dev.waylon.weft.core.model.FeedSection
 import dev.waylon.weft.core.model.MediaDetail
 import dev.waylon.weft.core.model.MediaId
@@ -7,6 +8,7 @@ import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.PlaybackSpec
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -54,22 +56,46 @@ class ProviderHub(
         jobs.awaitAll().flatten().filter { it.items.isNotEmpty() }
     }
 
-    suspend fun search(query: String, page: Int = 1): List<MediaItem> {
+    /**
+     * 跨源搜索的一页。
+     *
+     * [hasMore] 为「任一源还有下一页」：源之间条数不同步，取或而不是取与，
+     * 否则只要有一个源先到底，整体就提前断掉。
+     */
+    data class SearchPage(val items: List<MediaItem>, val hasMore: Boolean)
+
+    suspend fun search(query: String, page: Int = 1): List<MediaItem> = searchPaged(query, page).items
+
+    suspend fun searchPaged(query: String, page: Int = 1): SearchPage {
         val keyword = query.trim()
-        if (keyword.isEmpty()) return emptyList()
-        val targets = active().filter { dev.waylon.weft.core.model.Capability.SEARCH in it.capabilities }
-        return coroutineScope {
+        if (keyword.isEmpty()) return SearchPage(emptyList(), hasMore = false)
+        val targets = active().filter { Capability.SEARCH in it.capabilities }
+        if (targets.isEmpty()) return SearchPage(emptyList(), hasMore = false)
+        val pages = coroutineScope {
             targets
                 .map { provider ->
                     async {
-                        runCatching { withTimeout(searchTimeoutMs) { provider.search(keyword, page).items } }
-                            .getOrElse { emptyList() }
+                        try {
+                            withTimeout(searchTimeoutMs) { provider.search(keyword, page) }
+                        } catch (cancel: CancellationException) {
+                            // 取消必须继续往上抛：吞掉它会让调用方的取消失效，
+                            // 页面切走之后还在后台拼结果
+                            throw cancel
+                        } catch (error: Throwable) {
+                            null
+                        }
                     }
                 }
                 .awaitAll()
-                .flatten()
-                .distinctBy { it.id.toString() }
+                .filterNotNull()
         }
+        val items = pages
+            .flatMap { it.items }
+            .distinctBy { it.id.toString() }
+        return SearchPage(
+            items = items,
+            hasMore = pages.any { it.nextPage != null },
+        )
     }
 
     /**
@@ -86,8 +112,13 @@ class ProviderHub(
             targets
                 .map { provider ->
                     async {
-                        runCatching { withTimeout(searchTimeoutMs) { provider.hotKeywords(limit) } }
-                            .getOrElse { emptyList() }
+                        try {
+                            withTimeout(searchTimeoutMs) { provider.hotKeywords(limit) }
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (error: Throwable) {
+                            emptyList()
+                        }
                     }
                 }
                 .awaitAll()

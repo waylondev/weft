@@ -74,11 +74,11 @@ internal class PeerTubeApi(private val http: WeftHttp) {
             append(percentEncode(keyword))
             append("&count=$count&start=$start&nsfw=false&isLive=false")
         }
-        return parseVideos(http.getText(url, timeoutMs = 12_000), fallbackHost = null)
+        return parseVideos(http.getText(url, timeoutMs = 8_000), fallbackHost = null)
     }
 
     suspend fun detail(host: String, uuid: String): PtDetail {
-        val body = http.getText("https://$host/api/v1/videos/$uuid", timeoutMs = 12_000)
+        val body = http.getText("https://$host/api/v1/videos/$uuid", timeoutMs = 8_000)
         return parseDetail(body, host)
     }
 

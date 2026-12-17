@@ -1,5 +1,6 @@
 package dev.waylon.weft.provider.bilibili
 
+import co.touchlab.kermit.Logger
 import dev.waylon.weft.core.model.Capability
 import dev.waylon.weft.core.model.Episode
 import dev.waylon.weft.core.model.FeedPage
@@ -44,6 +45,8 @@ class BiliProvider(
     /** 分区级缓存：命中的分区直接返回，只补抓缺失的分区，供上层渐进式刷新。 */
     private val sectionCache = LinkedHashMap<String, Pair<Long, FeedSection>>()
 
+    private val log = Logger.withTag("WeftBili")
+
     /** 热搜缓存：热词半小时内几乎不变，没必要每次进搜索页都签一次名。 */
     private var hotCache: Pair<Long, List<String>>? = null
 
@@ -83,7 +86,7 @@ class BiliProvider(
         val deadline = clock() + HOME_BUDGET_MS
         for (wave in misses.chunked(2)) {
             if (clock() >= deadline) {
-                println("WeftBili: budget out, skip ${wave.map { it.first }}")
+                log.w { "budget out, skip ${wave.map { it.first }}" }
                 break
             }
             fetched += coroutineScope {
@@ -91,13 +94,13 @@ class BiliProvider(
                     async {
                         val videos = withTimeoutOrNull(SECTION_TIMEOUT_MS) {
                             runCatching { loader() }
-                                .onFailure { println("WeftBili: $key failed: ${it::class.simpleName} ${it.message}") }
+                                .onFailure { log.w { "$key failed: ${it::class.simpleName} ${it.message}" } }
                                 .getOrElse { emptyList() }
                         } ?: run {
-                            println("WeftBili: $key timeout")
+                            log.w { "$key timeout" }
                             emptyList()
                         }
-                        println("WeftBili: $key -> ${videos.size}")
+                        log.v { "$key -> ${videos.size}" }
                         if (videos.isEmpty()) null else FeedSection(key, title, videos.map(::toItem))
                     }
                 }.awaitAll().filterNotNull()

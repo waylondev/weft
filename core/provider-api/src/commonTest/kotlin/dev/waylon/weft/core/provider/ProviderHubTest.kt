@@ -14,6 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 private class FakeProvider(
@@ -21,6 +22,7 @@ private class FakeProvider(
     private val sectionTitle: String = "行",
     private val delayMs: Long = 0,
     private val fail: Boolean = false,
+    private val hasNextPage: Boolean = false,
     override val capabilities: Set<Capability> = setOf(Capability.FEED, Capability.SEARCH),
 ) : VideoProvider {
 
@@ -39,7 +41,7 @@ private class FakeProvider(
     }
 
     override suspend fun search(query: String, page: Int): FeedPage =
-        FeedPage(listOf(item("s-$query")))
+        FeedPage(listOf(item("s-$query")), nextPage = if (hasNextPage) page + 1 else null)
 
     override suspend fun detail(id: MediaId): MediaDetail =
         MediaDetail(id = id, title = id.value)
@@ -166,4 +168,44 @@ class ProviderHubTest {
         val hub = ProviderHub(listOf(FakeProvider("a")), enabledIds = { setOf("a") })
         assertEquals(emptyList(), hub.hotKeywords())
     }
+
+    @Test
+    fun searchPaged_hasMoreIsOrAcrossSources() = runTest {
+        // 一个源到底了、另一个还有下一页：整体仍算「有更多」，
+        // 取「与」会让先到底的那个源把整页提前截断
+        val hub = ProviderHub(
+            listOf(FakeProvider("a"), FakeProvider("b", hasNextPage = true)),
+            enabledIds = { setOf("a", "b") },
+        )
+
+        val page = hub.searchPaged("x")
+        assertEquals(2, page.items.size)
+        assertTrue(page.hasMore)
+
+        val done = ProviderHub(listOf(FakeProvider("a")), enabledIds = { setOf("a") }).searchPaged("x")
+        assertEquals(false, done.hasMore)
+    }
+
+    @Test
+    fun search_rethrowsCancellationInsteadOfSwallowingIt() = runTest {
+        // 取消被 runCatching 吃掉会让页面切走后仍在后台拼结果
+        val hub = ProviderHub(listOf(CancellingProvider("a")), enabledIds = { setOf("a") })
+        assertFailsWith<kotlinx.coroutines.CancellationException> { hub.search("x") }
+    }
+}
+
+private class CancellingProvider(override val id: String) : VideoProvider {
+    override val displayName: String = id
+
+    override val capabilities: Set<Capability> = setOf(Capability.SEARCH)
+
+    override suspend fun home(): List<FeedSection> = emptyList()
+
+    override suspend fun search(query: String, page: Int): FeedPage =
+        throw kotlinx.coroutines.CancellationException("page left")
+
+    override suspend fun detail(id: MediaId): MediaDetail = MediaDetail(id = id, title = id.value)
+
+    override suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec =
+        PlaybackSpec(listOf(PlaybackCandidate("https://x/y.m3u8", Container.HLS)))
 }

@@ -11,6 +11,7 @@ kotlin {
         commonMain.dependencies {
             api(project(":core:provider-api"))
             implementation(project(":core:network"))
+            implementation(libs.kermit)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
