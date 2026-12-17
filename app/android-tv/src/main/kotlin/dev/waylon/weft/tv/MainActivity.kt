@@ -1,5 +1,6 @@
 package dev.waylon.weft.tv
 
+import android.annotation.SuppressLint
 import android.os.Bundle
 import android.view.Choreographer
 import android.view.KeyEvent
@@ -13,6 +14,9 @@ import dev.waylon.weft.ui.tokens.WeftTheme
 
 class MainActivity : ComponentActivity() {
 
+    // dispatchKeyEvent 是 Activity 的公开 API；lint 的 RestrictedApi 只按 groupId 前缀判断，
+    // 这里属于误报，且电视端必须在这一层拦遥控器按键（Compose 焦点树会漏掉未聚焦时的键）。
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val consumed = TvKeyBus.handler?.invoke(event.keyCode, event.action) ?: false
         return consumed || super.dispatchKeyEvent(event)

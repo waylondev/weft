@@ -38,6 +38,9 @@ fun DanmakuLayer(
     comments: List<DanmakuComment>,
     positionProvider: () -> Long,
     modifier: Modifier = Modifier,
+    fontScale: Float = 1f,
+    opacity: Float = 1f,
+    areaRatio: Float = 0.62f,
 ) {
     if (comments.isEmpty()) return
     // 播放页的进度状态是 500ms 刷一次的，拿来画弹幕会一顿一顿。
@@ -56,10 +59,10 @@ fun DanmakuLayer(
     val cache = remember { HashMap<String, androidx.compose.ui.text.TextLayoutResult>(256) }
 
     Canvas(modifier) {
-        val laneHeight = 40.dp.toPx()
         val topInset = 8.dp.toPx()
-        val scrollableHeight = size.height * 0.62f
-        val laneCount = ((scrollableHeight - topInset) / laneHeight).toInt().coerceIn(1, 12)
+        // 行进高度跟着字号走，否则放大字号后会挤在一起
+        val laneHeight = 40.dp.toPx() * fontScale
+        val laneCount = ((size.height * areaRatio - topInset) / laneHeight).toInt().coerceIn(1, 12)
         val laneFreeAt = LongArray(laneCount) { Long.MIN_VALUE }
         val width = size.width
         val travelMs = TRAVEL_MS
@@ -74,12 +77,13 @@ fun DanmakuLayer(
             index++
 
             val style = TextStyle(
-                fontSize = comment.fontSizeSp.sp,
+                fontSize = (comment.fontSizeSp * fontScale).sp,
                 fontWeight = FontWeight.Medium,
-                color = Color(comment.colorArgb),
+                color = Color(comment.colorArgb).copy(alpha = comment.colorArgb.alphaByte() * opacity),
                 shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), offset = Offset(1.5f, 1.5f), blurRadius = 2f),
             )
-            val layout = cache.getOrPut("${comment.colorArgb}|${comment.fontSizeSp}|${comment.text}") {
+            val cacheKey = "${comment.colorArgb}|${comment.fontSizeSp}|$fontScale|$opacity|${comment.text}"
+            val layout = cache.getOrPut(cacheKey) {
                 measurer.measure(AnnotatedString(comment.text), style)
             }
             val textWidth = layout.size.width.toFloat()
@@ -92,7 +96,7 @@ fun DanmakuLayer(
 
                 4 -> { // 底部固定
                     val x = (width - textWidth) / 2f
-                    drawText(layout, topLeft = Offset(x, size.height * 0.58f))
+                    drawText(layout, topLeft = Offset(x, size.height * areaRatio - laneHeight))
                 }
 
                 else -> { // 1 滚动
@@ -116,6 +120,9 @@ fun DanmakuLayer(
         }
     }
 }
+
+/** B 站颜色是不带 alpha 的 24 位 RGB，这里取回它自己的 alpha（通常是 FF）。 */
+private fun Int.alphaByte(): Float = ((this ushr 24) and 0xFF) / 255f
 
 /** 一条弹幕从右边完全进入到左边完全离开所需的时间。 */
 private const val TRAVEL_MS = 9_000f

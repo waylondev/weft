@@ -1,3 +1,7 @@
+// media3 的 UnstableApi 在 Kotlin 里要声明 androidx.annotation.OptIn（lint 只认这个），
+// kotlin.OptIn 不被识别——这也是这个文件之前一直飘着 30 多个 lint error 的原因。
+@file:androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+
 package dev.waylon.weft.tv.player
 
 import androidx.activity.compose.BackHandler
@@ -41,6 +45,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -74,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -85,6 +91,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -113,7 +120,7 @@ private val ASPECT_MODES = listOf(
     AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
 )
 
-private enum class Panel { Quality, Speed, Subtitle, Aspect }
+private enum class Panel { Quality, Speed, Subtitle, Aspect, Danmaku }
 
 /** 控制条上的一个动作。选中态由应用自己维护的索引驱动，不依赖系统焦点。 */
 private class OsdAction(
@@ -122,6 +129,10 @@ private class OsdAction(
     val primary: Boolean = false,
     val onClick: () -> Unit,
 )
+
+private val DANMAKU_FONT_OPTIONS = listOf("小" to 0.8f, "标准" to 1f, "大" to 1.3f)
+private val DANMAKU_OPACITY_OPTIONS = listOf("100%" to 1f, "70%" to 0.7f, "40%" to 0.4f)
+private val DANMAKU_AREA_OPTIONS = listOf("半屏" to 0.35f, "标准" to 0.62f, "全屏" to 1f)
 
 private class PanelEntry(
     val label: String,
@@ -276,6 +287,9 @@ fun PlayerScreen(request: PlayerRequest, onExit: () -> Unit) {
                     label = "弹幕 ${if (state.danmakuEnabled) "开" else "关"}",
                 ) { vm.setDanmakuEnabled(!state.danmakuEnabled) },
             )
+            if (state.danmakuEnabled) {
+                add(OsdAction(Icons.Rounded.Tune, "弹幕样式") { openPanel(Panel.Danmaku) })
+            }
         }
         add(OsdAction(Icons.Rounded.ArrowBack, "退出") { saveAndExit() })
     }
@@ -314,6 +328,27 @@ fun PlayerScreen(request: PlayerRequest, onExit: () -> Unit) {
             }
         }
 
+        Panel.Danmaku -> buildList {
+            DANMAKU_FONT_OPTIONS.forEach { (label, value) ->
+                add(PanelEntry("字号 $label", kotlin.math.abs(state.danmakuFontScale - value) < 0.01f) {
+                    vm.setDanmakuFontScale(value)
+                    panel = null
+                })
+            }
+            DANMAKU_OPACITY_OPTIONS.forEach { (label, value) ->
+                add(PanelEntry("不透明度 $label", kotlin.math.abs(state.danmakuOpacity - value) < 0.01f) {
+                    vm.setDanmakuOpacity(value)
+                    panel = null
+                })
+            }
+            DANMAKU_AREA_OPTIONS.forEach { (label, value) ->
+                add(PanelEntry("显示区域 $label", kotlin.math.abs(state.danmakuAreaRatio - value) < 0.01f) {
+                    vm.setDanmakuAreaRatio(value)
+                    panel = null
+                })
+            }
+        }
+
         Panel.Aspect -> ASPECT_LABELS.mapIndexed { index, label ->
             PanelEntry(label, index == aspectIndex) {
                 aspectIndex = index
@@ -332,7 +367,7 @@ fun PlayerScreen(request: PlayerRequest, onExit: () -> Unit) {
         if (candidate == null || state.loading) {
             onDispose { }
         } else {
-            val dataSource = OkHttpDataSource.Factory(OkHttpClient.Builder().build())
+            val dataSource = OkHttpDataSource.Factory(StreamingClient.INSTANCE)
                 .setDefaultRequestProperties(candidate.headers)
                 .setUserAgent("Weft/0.2 (Android TV)")
             Diag.beginSession(request.title)
@@ -392,10 +427,32 @@ fun PlayerScreen(request: PlayerRequest, onExit: () -> Unit) {
                     if (bitrateEstimate > 0) Diag.noteBitrate((bitrateEstimate / 1000).toInt())
                 }
             }
+            // 电视盒子多半是百兆口 + 抖动大的 Wi-Fi：缓冲给"够起播"而不是"够稳"，
+            // 起播慢是用户第一眼就能感知的失败，卡顿排在第二。
+            val loadControl = DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    12_000, // 最少缓冲
+                    45_000, // 最多缓冲
+                    800,    // 起播所需
+                    1_600,  // 卡顿后重新起播所需
+                )
+                .build()
             val exo = ExoPlayer.Builder(context)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
+                .setLoadControl(loadControl)
                 .build()
                 .apply {
+                    setAudioAttributes(
+                        androidx.media3.common.AudioAttributes.Builder()
+                            .setUsage(C.USAGE_MEDIA)
+                            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                            .build(),
+                        true,
+                    )
+                    // 插拔耳机/蓝牙断开时暂停，而不是突然外放
+                    setHandleAudioBecomingNoisy(true)
+                    setSeekBackIncrementMs(10_000)
+                    setSeekForwardIncrementMs(10_000)
                     // 电视端默认按最高可用档起播：慢机器上 ABR 往往先挑 184p，观感崩坏
                     trackSelectionParameters = trackSelectionParameters.buildUpon()
                         .setForceHighestSupportedBitrate(true)
@@ -404,7 +461,7 @@ fun PlayerScreen(request: PlayerRequest, onExit: () -> Unit) {
                     if (state.subtitles.isNotEmpty()) {
                         builder.setSubtitleConfigurations(
                             state.subtitles.map { track ->
-                                MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(track.url))
+                                MediaItem.SubtitleConfiguration.Builder(track.url.toUri())
                                     .setMimeType(track.mimeType)
                                     .setLanguage(track.language)
                                     .setLabel(track.label)
@@ -634,6 +691,9 @@ fun PlayerScreen(request: PlayerRequest, onExit: () -> Unit) {
             DanmakuLayer(
                 comments = state.danmaku,
                 positionProvider = { player?.currentPosition ?: 0L },
+                fontScale = state.danmakuFontScale,
+                opacity = state.danmakuOpacity,
+                areaRatio = state.danmakuAreaRatio,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 24.dp, vertical = 12.dp),
@@ -961,6 +1021,7 @@ private fun PanelOverlay(
                             Panel.Speed -> "SPEED"
                             Panel.Subtitle -> "SUBTITLE"
                             Panel.Aspect -> "ASPECT"
+                            Panel.Danmaku -> "DANMAKU"
                         },
                         style = WeftType.Mono.copy(fontSize = 10.sp, letterSpacing = 2.2.sp),
                         color = WeftColors.Accent,
@@ -972,6 +1033,7 @@ private fun PanelOverlay(
                             Panel.Speed -> "播放倍速"
                             Panel.Subtitle -> "字幕"
                             Panel.Aspect -> "画面比例"
+                            Panel.Danmaku -> "弹幕样式"
                         },
                         style = WeftType.Headline.copy(fontSize = 26.sp),
                         color = WeftColors.TextPrimary,

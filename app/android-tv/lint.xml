@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!--
+      IconLauncherShape 是给手机桌面写的规则（图标不应铺满整个方形，系统会裁圆角）。
+      电视 Launcher 只取图标本身、不做形状裁剪，铺满反而更清晰；且我们要兼容侧载后的
+      手机使用，形状由系统 mask 决定，所以这条规则对本项目不成立。
+    -->
+    <issue id="IconLauncherShape" severity="ignore" />
+</lint>

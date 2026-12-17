@@ -44,7 +44,7 @@ object DeviceProbe {
             val display: Display? = runCatching {
                 (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay
             }.getOrNull()
-            val rate = display?.refreshRate?.let { String.format("%.0f", it) } ?: "?"
+            val rate = display?.refreshRate?.let { String.format(java.util.Locale.US, "%.0f", it) } ?: "?"
             val hdr = display?.hdrCapabilities?.supportedHdrTypes
                 ?.joinToString("/") { hdrName(it) }
                 ?.takeIf { it.isNotBlank() } ?: "SDR"
@@ -111,5 +111,5 @@ object DeviceProbe {
         else -> "HDR$type"
     }
 
-    private fun gb(bytes: Long): String = String.format("%.1fG", bytes / 1024.0 / 1024.0 / 1024.0)
+    private fun gb(bytes: Long): String = String.format(java.util.Locale.US, "%.1fG", bytes / 1024.0 / 1024.0 / 1024.0)
 }

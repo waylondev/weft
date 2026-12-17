@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.10.0 — 播放器工程化 & 静态门禁
+
+这一版没有新功能，全在修"用久了才会疼"的地方，以及把质量门禁真正立起来。
+
+### 新增
+- 弹幕样式面板（`弹幕样式`）：字号（小/标准/大）、不透明度（100/70/40%）、显示区域（半屏/标准/全屏），三项都落盘。
+  - 字号会同时放大行距（`laneHeight` 跟字号走），否则放大后必然叠字；
+  - 不透明度只压 alpha，不改变原色相，白色弹幕压到 40% 后仍是白而不是灰。
+
+### 优化
+- **流媒体 HTTP 客户端改为全应用单例**（`StreamingClient`）。此前每集都 `OkHttpClient.Builder().build()`，等于每次换集丢掉连接池、线程池和 TLS 会话，连续追剧的"下一集多等一秒"就是这么来的。
+- **缓冲策略按电视场景重调**（`DefaultLoadControl`）：起播所需 800ms、卡顿恢复 1600ms、下限 12s、上限 45s。取舍写清楚了：起播慢是用户第一眼就能感知的失败，卡顿排第二。
+- 音频属性设为 `USAGE_MEDIA / CONTENT_TYPE_MOVIE`，并打开 `setHandleAudioBecomingNoisy`——蓝牙耳机断开时暂停，而不是突然从电视外放。
+- 快进/快退步长显式设为 10s，与 OSD 文案一致（不再依赖 Media3 默认值）。
+
+### 修复（静态检查）
+- **Lint 从 36 errors 清零，并接入 CI 作为门禁。**
+  - 30 处 `UnsafeOptInUsageError`：Kotlin 里对 media3 `UnstableApi` 必须用 `androidx.annotation.OptIn(markerClass = [...])`，`kotlin.OptIn` 不被 lint 识别——这就是这批错误长期存在、看起来"已注记"却一直报的原因。
+  - `RestrictedApi` 2 处：`ComponentActivity.dispatchKeyEvent` 是公开 API，lint 只按 groupId 前缀判断，属误报，已就地注释说明后抑制。
+  - `DefaultLocale` 2 处：`String.format` 显式指定 `Locale.US`（这些是给诊断面板看的数字，不该跟随系统语言变小数点）。
+  - `ModifierParameter` 2 处：`modifier` 移到第一个可选参数位置。
+  - `UseKtx`、`ObsoleteSdkInt`、`MonochromeLauncherIcon`、`UnusedResources` 逐条修掉：图标目录 `mipmap-anydpi-v26` → `mipmap-anydpi`（minSdk 已是 26）、主题图标补 `<monochrome>`、删掉未被引用的 `weft_accent`。
+  - `IconLauncherShape` 用 `lint.xml` 显式关闭并写明理由：该规则针对手机桌面（系统会裁圆角），电视 Launcher 不裁剪，铺满反而更清晰。
+
+### 单测
+- 全量 64 个通过。
+
 ## 0.9.1 — B 站弹幕
 
 B 站的内容有一半在弹幕里。这版把弹幕真正接到播放器上，而不是「解析得出来但看不见」。

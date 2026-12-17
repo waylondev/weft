@@ -45,6 +45,9 @@ class PlayerViewModel(
         val danmaku: List<DanmakuComment> = emptyList(),
         /** 开关的持久化值，进页面时从设置里读。 */
         val danmakuEnabled: Boolean = true,
+        val danmakuFontScale: Float = 1f,
+        val danmakuOpacity: Float = 1f,
+        val danmakuAreaRatio: Float = 0.62f,
         val error: String? = null,
     ) {
         val candidate: PlaybackCandidate? get() = candidates.getOrNull(index)
@@ -97,8 +100,16 @@ class PlayerViewModel(
     private fun loadDanmaku(target: MediaId) {
         viewModelScope.launch {
             store.load()
-            val enabled = store.settings.value.danmakuEnabled
-            _state.update { it.copy(danmakuEnabled = enabled) }
+            val settings = store.settings.value
+            val enabled = settings.danmakuEnabled
+            _state.update {
+                it.copy(
+                    danmakuEnabled = enabled,
+                    danmakuFontScale = settings.danmakuFontScale,
+                    danmakuOpacity = settings.danmakuOpacity,
+                    danmakuAreaRatio = settings.danmakuAreaRatio,
+                )
+            }
             if (!enabled) return@launch
             val comments = hub.danmaku(target)
             _state.update { it.copy(danmaku = comments) }
@@ -144,6 +155,21 @@ class PlayerViewModel(
     fun setDanmakuEnabled(enabled: Boolean) {
         _state.update { it.copy(danmakuEnabled = enabled) }
         viewModelScope.launch { store.setDanmakuEnabled(enabled) }
+    }
+
+    fun setDanmakuFontScale(scale: Float) {
+        _state.update { it.copy(danmakuFontScale = scale) }
+        viewModelScope.launch { store.setDanmakuFontScale(scale) }
+    }
+
+    fun setDanmakuOpacity(opacity: Float) {
+        _state.update { it.copy(danmakuOpacity = opacity) }
+        viewModelScope.launch { store.setDanmakuOpacity(opacity) }
+    }
+
+    fun setDanmakuAreaRatio(ratio: Float) {
+        _state.update { it.copy(danmakuAreaRatio = ratio) }
+        viewModelScope.launch { store.setDanmakuAreaRatio(ratio) }
     }
 
     fun updatePosition(positionMs: Long) {

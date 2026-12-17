@@ -55,6 +55,11 @@ jobs:
       - name: Unit tests
         run: ./gradlew allTests --stacktrace --no-daemon
 
+      # 静态检查进 CI：之前一直只跑测试和打包，29 个 lint error 在本地飘着没人管。
+      # 现在 errors 归零并作为门禁，回归会立刻红。
+      - name: Android Lint
+        run: ./gradlew :app:android-tv:lintDebug --stacktrace --no-daemon
+
       - name: Assemble debug + release
         run: ./gradlew :app:android-tv:assembleDebug :app:android-tv:assembleRelease --stacktrace --no-daemon
 

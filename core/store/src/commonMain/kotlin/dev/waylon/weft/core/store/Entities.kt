@@ -52,6 +52,12 @@ data class AppSettings(
     val providerSessions: Map<String, String> = emptyMap(),
     /** 弹幕开关。默认开：B 站内容没弹幕就像少了半条命，但用户随时能关。 */
     val danmakuEnabled: Boolean = true,
+    /** 弹幕字号倍率（0.8 / 1.0 / 1.3）。沙发距离比桌面远，默认给足。 */
+    val danmakuFontScale: Float = 1f,
+    /** 弹幕不透明度（0.4 / 0.7 / 1.0）。亮场景下满不透明会糊住画面。 */
+    val danmakuOpacity: Float = 1f,
+    /** 弹幕占据的画面高度比例（0.35 半屏 / 0.62 默认 / 1.0 全屏）。 */
+    val danmakuAreaRatio: Float = 0.62f,
     /** 最近搜索词，最新在前，最多 [RECENT_SEARCH_LIMIT] 个。电视端打字贵，这个列表是主入口。 */
     val recentSearches: List<String> = emptyList(),
 ) {

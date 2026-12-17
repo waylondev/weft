@@ -105,6 +105,12 @@ class WeftStore(
 
     suspend fun setDanmakuEnabled(enabled: Boolean) = updateSettings { it.copy(danmakuEnabled = enabled) }
 
+    suspend fun setDanmakuFontScale(scale: Float) = updateSettings { it.copy(danmakuFontScale = scale) }
+
+    suspend fun setDanmakuOpacity(opacity: Float) = updateSettings { it.copy(danmakuOpacity = opacity) }
+
+    suspend fun setDanmakuAreaRatio(ratio: Float) = updateSettings { it.copy(danmakuAreaRatio = ratio) }
+
     suspend fun clearHistory() = mutate {
         _history.value = emptyList()
         write(FILE_HISTORY, emptyList<HistoryEntry>())

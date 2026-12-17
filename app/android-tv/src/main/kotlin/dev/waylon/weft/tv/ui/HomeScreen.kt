@@ -164,8 +164,8 @@ fun HomeScreen(
 @Composable
 fun SectionHeader(
     title: String,
-    count: Int? = null,
     modifier: Modifier = Modifier,
+    count: Int? = null,
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
