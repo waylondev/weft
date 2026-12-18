@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.provider.SearchSort
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
@@ -59,6 +60,13 @@ import dev.waylon.weft.ui.tv.LoadingPane
 import dev.waylon.weft.ui.tv.MetaChip
 import dev.waylon.weft.ui.tv.PosterCard
 import dev.waylon.weft.ui.tv.WeftButton
+
+/** 时长档位与 B 站服务端一致（10 / 30 / 60 分钟），保证筛选真的能落到请求上。 */
+private val DURATION_CHOICES = listOf(
+    600 to "10 分钟内",
+    1_800 to "30 分钟内",
+    3_600 to "60 分钟内",
+)
 
 /**
  * 搜索页。
@@ -231,6 +239,49 @@ fun SearchScreen(
                         }
                     }
                 }
+                // 服务端筛选：时长与排序。B 站支持，别的源不认这些参数（会照常返回结果）。
+                Spacer(Modifier.height(10.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        KeywordChip(
+                            text = "不限时长",
+                            onClick = { vm.setDuration(null) },
+                            forceFocused = state.filter.maxDurationSec == null,
+                        )
+                    }
+                    items(DURATION_CHOICES, key = { "dur-${it.first}" }) { (sec, label) ->
+                        KeywordChip(
+                            text = label,
+                            onClick = { vm.setDuration(sec) },
+                            forceFocused = state.filter.maxDurationSec == sec,
+                        )
+                    }
+                    item {
+                        Text(
+                            text = "  |  ",
+                            style = WeftType.Body,
+                            color = WeftColors.TextDisabled,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                    items(SearchSort.entries.toList(), key = { "sort-${it.name}" }) { sort ->
+                        KeywordChip(
+                            text = sort.label,
+                            onClick = { vm.setSort(sort) },
+                            forceFocused = state.filter.sort == sort,
+                        )
+                    }
+                }
+                if (state.filter.maxDurationSec != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "本页 ${state.results.size} 条里有 ${state.withinDuration} 条满足「${state.durationLabel}」" +
+                            "（上游只有 10/30/60 分钟档位，超出档位的我们会标出来但不隐藏）",
+                        style = WeftType.Body,
+                        color = WeftColors.TextDisabled,
+                    )
+                }
+
                 Spacer(Modifier.height(14.dp))
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(WeftDimen.PosterWidth + 12.dp),

@@ -76,7 +76,14 @@ class ProviderHub(
 
     suspend fun search(query: String, page: Int = 1): List<MediaItem> = searchPaged(query, page).items
 
-    suspend fun searchPaged(query: String, page: Int = 1): SearchPage {
+    /**
+     * 带约束的跨源搜索。
+     *
+     * 约束只交给**声明支持**的源（[FilterableSearch]）；不支持的源照常参与，只是不认这些条件。
+     * 这是刻意的：多源聚合里"某个源不认筛选"不该导致它整个消失——
+     * 用户要的是结果，不是一致性。返回结果里谁能筛，看 `FilterableSearch` 实现即可。
+     */
+    suspend fun searchPaged(query: String, page: Int = 1, filter: SearchFilter = SearchFilter.Default): SearchPage {
         val keyword = query.trim()
         if (keyword.isEmpty()) return SearchPage(emptyList(), hasMore = false)
         val targets = active().filter { Capability.SEARCH in it.capabilities }
@@ -86,7 +93,15 @@ class ProviderHub(
                 .map { provider ->
                     async {
                         try {
-                            withTimeout(searchTimeoutMs) { provider.search(keyword, page) }
+                            withTimeout(searchTimeoutMs) {
+                                if (filter.isDefault) {
+                                    provider.search(keyword, page)
+                                } else if (provider is FilterableSearch) {
+                                    provider.search(keyword, page, filter)
+                                } else {
+                                    provider.search(keyword, page)
+                                }
+                            }
                         } catch (cancel: CancellationException) {
                             // 取消必须继续往上抛：吞掉它会让调用方的取消失效，
                             // 页面切走之后还在后台拼结果

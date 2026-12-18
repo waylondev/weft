@@ -5,6 +5,7 @@ import dev.waylon.weft.core.model.DanmakuComment
 import dev.waylon.weft.core.model.PlaybackCandidate
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.network.WeftHttp
+import dev.waylon.weft.core.provider.SearchFilter
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -141,7 +142,8 @@ internal class BiliApi(private val http: WeftHttp) {
         return parseVideoList(body, "data.list").take(ps)
     }
 
-    suspend fun search(keyword: String, page: Int): List<BiliVideo> {
+    suspend fun search(keyword: String, page: Int, filter: SearchFilter = SearchFilter.Default): List<BiliVideo> {
+        val extra = BiliSearchParams.extraParams(filter)
         val query = runCatching {
             val key = key()
             Wbi.sign(
@@ -149,13 +151,14 @@ internal class BiliApi(private val http: WeftHttp) {
                     "search_type" to "video",
                     "keyword" to keyword,
                     "page" to page.toString(),
-                ),
+                ) + extra,
                 mixinKey = key,
                 timestampSec = nowSec(),
             )
         }.getOrElse {
             // 拿不到密钥时退回老接口，失败也不影响其它分区
-            "search_type=video&keyword=${Wbi.encode(keyword)}&page=$page"
+            val tail = extra.entries.joinToString("") { "&${it.key}=${Wbi.encode(it.value)}" }
+            "search_type=video&keyword=${Wbi.encode(keyword)}&page=$page$tail"
         }
         val body = http.getText("$API/x/web-interface/wbi/search/type?$query", headers())
         return parseVideoList(body, "data.result")

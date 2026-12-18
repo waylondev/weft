@@ -56,6 +56,35 @@ private class FakeProvider(
 }
 
 
+/** 只实现 [FilterableSearch] 的源：用来固定"约束只发给认它的源"这一条语义。 */
+private class FilterableFakeProvider(
+    override val id: String,
+) : VideoProvider, FilterableSearch {
+
+    override val displayName: String = id
+    var lastFilter: SearchFilter? = null
+    var plainCalls: Int = 0
+
+    override val capabilities: Set<Capability> = setOf(Capability.FEED, Capability.SEARCH)
+
+    override suspend fun home(): List<FeedSection> = emptyList()
+
+    override suspend fun search(query: String, page: Int): FeedPage {
+        plainCalls++
+        return FeedPage(listOf(MediaItem(MediaId(id, "plain"), title = "plain")))
+    }
+
+    override suspend fun search(query: String, page: Int, filter: SearchFilter): FeedPage {
+        lastFilter = filter
+        return FeedPage(listOf(MediaItem(MediaId(id, "filtered"), title = "filtered")))
+    }
+
+    override suspend fun detail(id: MediaId): MediaDetail = MediaDetail(id = id, title = id.value)
+
+    override suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec =
+        PlaybackSpec(listOf(PlaybackCandidate("https://x/y.m3u8", Container.HLS)))
+}
+
 private class HotProvider(
     override val id: String,
     private val words: List<String>,
@@ -83,6 +112,29 @@ private class HotProvider(
 }
 
 class ProviderHubTest {
+
+    @Test
+    fun `filter only reaches providers that declare support`() = runTest {
+        val filterable = FilterableFakeProvider("f")
+        val plain = FakeProvider("p")
+        val hub = ProviderHub(listOf(filterable, plain), enabledIds = { setOf("f", "p") })
+        val page = hub.searchPaged("动画", page = 1, filter = SearchFilter(maxDurationSec = 600))
+        // 认约束的源拿到 filter，不认的源照常出结果——谁都不能因此消失
+        assertEquals(SearchFilter(maxDurationSec = 600), filterable.lastFilter)
+        assertEquals(0, filterable.plainCalls)
+        assertEquals(2, page.items.size)
+        assertTrue(page.items.any { it.id.value == "filtered" })
+    }
+
+    @Test
+    fun `default filter keeps the plain search path`() = runTest {
+        val filterable = FilterableFakeProvider("f")
+        val hub = ProviderHub(listOf(filterable), enabledIds = { setOf("f") })
+        hub.searchPaged("动画", page = 1)
+        assertEquals(1, filterable.plainCalls)
+        assertEquals(null, filterable.lastFilter, "没有约束时不该走带参重载")
+    }
+
 
     @Test
     fun home_prefixesKeysAndKeepsProviderOrder() = runTest {

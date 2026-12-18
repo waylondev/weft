@@ -19,6 +19,8 @@ import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.network.WeftHttp
 import dev.waylon.weft.core.provider.DanmakuProvider
+import dev.waylon.weft.core.provider.FilterableSearch
+import dev.waylon.weft.core.provider.SearchFilter
 import dev.waylon.weft.core.provider.RelatedProvider
 import dev.waylon.weft.core.provider.SearchDiscovery
 import dev.waylon.weft.core.provider.SubtitleProvider
@@ -36,7 +38,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class BiliProvider(
     private val http: WeftHttp = WeftHttp(),
-) : VideoProvider, SearchDiscovery, DanmakuProvider, SubtitleProvider, RelatedProvider {
+) : VideoProvider, SearchDiscovery, FilterableSearch, DanmakuProvider, SubtitleProvider, RelatedProvider {
 
     private val api = BiliApi(http)
 
@@ -138,6 +140,20 @@ class BiliProvider(
         val keyword = query.trim()
         if (keyword.isEmpty()) return FeedPage(emptyList())
         val videos = runCatching { api.search(keyword, page) }.getOrElse { emptyList() }
+        return FeedPage(
+            items = videos.map(::toItem),
+            nextPage = if (videos.isNotEmpty()) page + 1 else null,
+        )
+    }
+
+    /**
+     * 带约束的搜索。时长交给服务端的四档粗筛，排序交给 `order`——
+     * 这两件事原本只能本地做，等于白扔了平台的能力。
+     */
+    override suspend fun search(query: String, page: Int, filter: SearchFilter): FeedPage {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return FeedPage(emptyList())
+        val videos = runCatching { api.search(keyword, page, filter) }.getOrElse { emptyList() }
         return FeedPage(
             items = videos.map(::toItem),
             nextPage = if (videos.isNotEmpty()) page + 1 else null,

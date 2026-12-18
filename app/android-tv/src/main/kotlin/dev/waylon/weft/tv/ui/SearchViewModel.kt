@@ -8,6 +8,8 @@ import dev.waylon.weft.core.ai.SearchIntent
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.provider.SearchFacets
+import dev.waylon.weft.core.provider.SearchFilter
+import dev.waylon.weft.core.provider.SearchSort
 import dev.waylon.weft.core.store.WeftStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -61,6 +63,10 @@ class SearchViewModel(
         val aiAvailable: Boolean = false,
         /** 本次查询实际送去检索的词（AI 改写后可能与输入框不同）。 */
         val effectiveQuery: String = "",
+        /** 服务端约束：时长档位与排序。改它等于换一次查询，所以会重新搜。 */
+        val filter: SearchFilter = SearchFilter.Default,
+        /** 结果里有多少条真的落在时长上限内（服务端只有粗档位，本地再精确数一遍）。 */
+        val withinDuration: Int = 0,
     ) {
         /** 归一到界面上真正要画的那批。AI 的时长约束在这里落地。 */
         val visible: List<MediaItem>
@@ -68,6 +74,12 @@ class SearchViewModel(
 
         /** 「20 分钟以内 · 动画」这类约束摘要，没有约束时为 null。 */
         val aiSummary: String? get() = IntentFilter.describe(aiIntent)
+
+        /** 时长上限的展示值（分钟），没有上限时为 null。 */
+        val durationLabel: String?
+            get() = filter.maxDurationSec?.let {
+                if (it % 60 == 0) "${it / 60} 分钟以内" else "${it / 60} 分 ${it % 60} 秒以内"
+            }
 
 
         /** 结果来自几个源——用来告诉用户「跨源」不是文案，是真的合并过。 */
@@ -158,6 +170,11 @@ class SearchViewModel(
             _state.update { it.copy(aiLoading = true, error = null, aiFallback = false) }
             val intent = runCatching { parser.parse(raw) }.getOrNull()?.takeIf { it.isUsable }
             val query = intent?.keywords ?: raw
+            // AI 抽出的时长上限同时交给服务端：粗筛在服务端起效，本地再精修一次
+            val filter = SearchFilter(
+                maxDurationSec = intent?.maxDurationSec ?: _state.value.filter.maxDurationSec,
+                sort = _state.value.filter.sort,
+            )
             _state.update {
                 it.copy(
                     aiLoading = false,
@@ -165,10 +182,11 @@ class SearchViewModel(
                     aiFallback = intent == null,
                     searched = true,
                     loading = true,
+                    filter = filter,
                 )
             }
             try {
-                val page = hub.searchPaged(query, page = 1)
+                val page = hub.searchPaged(query, page = 1, filter = filter)
                 _state.update {
                     it.copy(
                         loading = false,
@@ -178,6 +196,11 @@ class SearchViewModel(
                         error = null,
                         sourceFilter = null,
                         effectiveQuery = query,
+                        withinDuration = page.items.count { item ->
+                            val sec = (item.durationMs ?: 0) / 1000
+                            val limit = filter.maxDurationSec
+                            sec <= 0 || limit == null || sec <= limit
+                        },
                         facets = SearchFacets.countBySource(page.items, sourceOrder),
                     )
                 }
@@ -195,6 +218,34 @@ class SearchViewModel(
                 }
             }
         }
+    }
+
+    /**
+     * 改时长档位。有上限就等于筛过一遍，所以直接重搜——
+     * 不能只在本地过滤已有结果：一页只有二十条，本地筛完可能只剩三条，
+     * 而服务端能给出整整一页符合条件的。
+     */
+    fun setDuration(maxSec: Int?) {
+        val next = _state.value.filter.copy(maxDurationSec = maxSec)
+        if (next == _state.value.filter) return
+        _state.update { it.copy(filter = next) }
+        resubmit()
+    }
+
+    fun setSort(sort: SearchSort) {
+        val next = _state.value.filter.copy(sort = sort)
+        if (next == _state.value.filter) return
+        _state.update { it.copy(filter = next) }
+        resubmit()
+    }
+
+    /** 改筛选后的重搜：用当前实际检索词，没有就退回输入框内容。 */
+    private fun resubmit() {
+        val state = _state.value
+        val query = state.effectiveQuery.ifBlank { state.query.trim() }
+        if (query.isBlank()) return
+        job?.cancel()
+        job = viewModelScope.launch { submit(query) }
     }
 
     /** 结果为空时的一键退路：把 AI 的约束丢掉，按原句重搜一次。 */
@@ -241,7 +292,7 @@ class SearchViewModel(
         viewModelScope.launch {
             _state.update { it.copy(loadingMore = true) }
             try {
-                val next = hub.searchPaged(snapshot.query, snapshot.page + 1)
+                val next = hub.searchPaged(snapshot.query, snapshot.page + 1, filter = snapshot.filter)
                 _state.update { current ->
                     current.copy(
                         loadingMore = false,
@@ -266,8 +317,9 @@ class SearchViewModel(
 
     private suspend fun submit(query: String) {
         _state.update { it.copy(loading = true, searched = true, error = null) }
+        val filter = _state.value.filter
         try {
-            val page = hub.searchPaged(query, page = 1)
+            val page = hub.searchPaged(query, page = 1, filter = filter)
             _state.update {
                 it.copy(
                     loading = false,
