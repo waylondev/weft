@@ -397,95 +397,35 @@ fun PlayerScreen(
     // 遥控器统一入口：所有按键先过这里，不依赖任何 Compose 焦点节点
     DisposableEffect(Unit) {
         val handler: (Int, Int) -> Boolean = handler@{ keyCode, action ->
-            if (action != android.view.KeyEvent.ACTION_DOWN) {
-                false
-            } else {
-                val current = actionsRef.value
-                val entries = panelEntriesRef.value
-                when (keyCode) {
-                    android.view.KeyEvent.KEYCODE_MENU -> {
-                        panel = null
-                        controlsVisible = !controlsVisible
-                        lastInteraction = System.currentTimeMillis()
-                        true
-                    }
-
-                    android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                        togglePlay()
-                        true
-                    }
-
-                    android.view.KeyEvent.KEYCODE_BACK -> {
-                        when {
-                            panel != null -> {
-                                panel = null
-                                true
-                            }
-
-                            controlsVisible -> {
-                                controlsVisible = false
-                                true
-                            }
-
-                            else -> false
-                        }
-                    }
-
-                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT ->
-                        if (panel == null) {
-                            seekBy(10_000)
-                            true
-                        } else {
-                            true
-                        }
-
-                    android.view.KeyEvent.KEYCODE_DPAD_LEFT ->
-                        if (panel != null) {
-                            panel = null
-                            true
-                        } else {
-                            seekBy(-10_000)
-                            true
-                        }
-
-                    android.view.KeyEvent.KEYCODE_DPAD_DOWN ->
-                        if (panel != null) {
-                            panelIndex = (panelIndex + 1).coerceAtMost(entries.lastIndex.coerceAtLeast(0))
-                            true
-                        } else {
-                            controlIndex = (controlIndex + 1).coerceAtMost(current.lastIndex.coerceAtLeast(0))
-                            controlsVisible = true
-                            lastInteraction = System.currentTimeMillis()
-                            true
-                        }
-
-                    android.view.KeyEvent.KEYCODE_DPAD_UP ->
-                        if (panel != null) {
-                            panelIndex = (panelIndex - 1).coerceAtLeast(0)
-                            true
-                        } else {
-                            controlIndex = (controlIndex - 1).coerceAtLeast(0)
-                            controlsVisible = true
-                            lastInteraction = System.currentTimeMillis()
-                            true
-                        }
-
-                    android.view.KeyEvent.KEYCODE_DPAD_CENTER,
-                    android.view.KeyEvent.KEYCODE_ENTER ->
-                        if (!controlsVisible) {
-                            togglePlay()
-                            true
-                        } else if (panel != null) {
-                            entries.getOrNull(panelIndex)?.onPick()
-                            true
-                        } else {
-                            current.getOrNull(controlIndex)?.onClick()
-                            true
-                        }
-
-                    else -> false
-                }
+            val current = actionsRef.value
+            val entries = panelEntriesRef.value
+            // 判定全在 PlayerKeyRouter 里（纯函数、有单测）；这里只负责把结果落成状态与播放动作
+            val result = PlayerKeyRouter.route(
+                key = remoteKeyOf(keyCode),
+                state = PlayerKeyState(
+                    controlsVisible = controlsVisible,
+                    panelOpen = panel != null,
+                    panelIndex = panelIndex,
+                    panelCount = entries.size,
+                    controlIndex = controlIndex,
+                    controlCount = current.size,
+                ),
+                actionDown = action == android.view.KeyEvent.ACTION_DOWN,
+            )
+            if (!result.consumed) return@handler false
+            controlsVisible = result.state.controlsVisible
+            if (!result.state.panelOpen && panel != null) panel = null
+            panelIndex = result.state.panelIndex
+            controlIndex = result.state.controlIndex
+            if (result.interacted) lastInteraction = System.currentTimeMillis()
+            when (val command = result.command) {
+                PlayerCommand.TogglePlay -> togglePlay()
+                is PlayerCommand.Seek -> seekBy(command.deltaMs)
+                is PlayerCommand.PickPanelItem -> entries.getOrNull(command.index)?.onPick()
+                is PlayerCommand.ClickControl -> current.getOrNull(command.index)?.onClick()
+                null -> Unit
             }
+            true
         }
         TvKeyBus.handler = handler
         onDispose { if (TvKeyBus.handler === handler) TvKeyBus.handler = null }
@@ -781,4 +721,24 @@ fun PlayerScreen(
         }
 
     }
+}
+
+/** 系统键码到播放页语义键的映射。Android 常量只出现在这一处，路由本身不依赖它。 */
+private fun remoteKeyOf(keyCode: Int): RemoteKey = when (keyCode) {
+    android.view.KeyEvent.KEYCODE_MENU,
+    android.view.KeyEvent.KEYCODE_SETTINGS -> RemoteKey.Menu
+
+    android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+    android.view.KeyEvent.KEYCODE_MEDIA_PLAY,
+    android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> RemoteKey.PlayPause
+
+    android.view.KeyEvent.KEYCODE_BACK -> RemoteKey.Back
+    android.view.KeyEvent.KEYCODE_DPAD_LEFT -> RemoteKey.Left
+    android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> RemoteKey.Right
+    android.view.KeyEvent.KEYCODE_DPAD_UP -> RemoteKey.Up
+    android.view.KeyEvent.KEYCODE_DPAD_DOWN -> RemoteKey.Down
+    android.view.KeyEvent.KEYCODE_DPAD_CENTER,
+    android.view.KeyEvent.KEYCODE_ENTER,
+    android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> RemoteKey.Center
+    else -> RemoteKey.Other
 }

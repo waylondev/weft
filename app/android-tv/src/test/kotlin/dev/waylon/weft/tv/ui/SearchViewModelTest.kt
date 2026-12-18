@@ -250,6 +250,42 @@ class SearchViewModelTest {
     }
 
     @Test
+    fun `paging after an ai search keeps the rewritten query`() = runTest(dispatcher) {
+        val provider = RecordingProvider(perPage = 2, totalPages = 2)
+        val (vm, _) = viewModel(provider, FakeParser(SearchIntent(keywords = "喵星人")))
+        advanceUntilIdle()
+
+        vm.onQueryChange("想给四岁孩子看点短的猫咪动画")
+        vm.submitWithAi()
+        advanceUntilIdle()
+        assertEquals("喵星人", provider.calls.single().first)
+
+        vm.loadMore()
+        advanceUntilIdle()
+
+        // 第二页拿原话去请求的话，拼进来的是另一个结果集的第 2 页，用户会看到两批不相关的内容
+        assertEquals("喵星人", provider.calls.last().first, "翻页必须接着实际检索词")
+        assertEquals(4, vm.state.value.results.size, "两页各两条，拼成四条")
+    }
+
+    @Test
+    fun `changing the duration after an ai search also keeps the rewritten query`() = runTest(dispatcher) {
+        val provider = RecordingProvider()
+        val (vm, _) = viewModel(provider, FakeParser(SearchIntent(keywords = "纪录片", maxDurationSec = 1_200)))
+        advanceUntilIdle()
+
+        vm.onQueryChange("找点一集二十分钟以内的纪录片看看")
+        vm.submitWithAi()
+        advanceUntilIdle()
+
+        vm.setSort(dev.waylon.weft.core.provider.SearchSort.Latest)
+        advanceUntilIdle()
+
+        assertEquals("纪录片", provider.calls.last().first, "改排序也不能退回原话")
+        assertEquals(1_200, provider.calls.last().second.maxDurationSec, "AI 抽出来的时长不该被改排序清掉")
+    }
+
+    @Test
     fun `load more is a no-op when there is nothing more`() = runTest(dispatcher) {
         val provider = RecordingProvider(totalPages = 1)
         val (vm, _) = viewModel(provider)

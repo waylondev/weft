@@ -103,7 +103,7 @@ provider/peertube     PeerTube（联邦首页、跨实例搜索、HLS 取流）
 ./gradlew :app:android-tv:lintRelease                 # Android Lint
 ```
 
-单测 242 条，分两层：
+单测 256 条，分两层：
 
 - **能力层**（`core/*`、`provider/*`，纯 Kotlin）：聚合的"部分失败照常、全部失败报错"、
   候选排序与降级分类、M3U 解析、archive.org JSON 映射、WBI 签名、存储往返、
@@ -114,7 +114,9 @@ provider/peertube     PeerTube（联邦首页、跨实例搜索、HLS 取流）
   播完落 0、直播不写进度、精调清晰度真的传下去）、详情（相关推荐失败不拖垮主体）、
   扫码登录四态、评论去重、首页三种空态、源管理与播单。
 
-不需要设备就能证明的，一律在 CI 里证明；需要设备的只剩"画面与遥控器手感"。
+不需要设备就能证明的，一律在 CI 里证明。播放页的遥控器判定已经从 Compose
+抽成纯函数 `PlayerKeyRouter`，九键 × 各种界面状态的规则在测试里；需要设备的只剩
+"画面本身与解码性能"。
 
 CI（`.github/workflows/ci.yml`）在每次 push / PR 上跑：JDK 21 + SDK 37 → `allTests` → debug 与 release 双包 → 上传 APK 与测试报告。
 同一 ref 的旧运行会被自动取消。徽章见页首。

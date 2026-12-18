@@ -284,11 +284,14 @@ class SearchViewModel(
     fun loadMore() {
         val snapshot = _state.value
         if (snapshot.loadingMore || snapshot.loading || !snapshot.hasMore) return
-        if (snapshot.query.isBlank()) return
+        // 翻页必须接着**实际检索词**往下翻：AI 把「想看点短的猫咪」改写成「猫」之后，
+        // 第二页要是拿原话去请求，拼进来的就是另一个结果集的第 2 页。
+        val query = snapshot.effectiveQuery.ifBlank { snapshot.query.trim() }
+        if (query.isBlank()) return
         viewModelScope.launch {
             _state.update { it.copy(loadingMore = true) }
             try {
-                val next = hub.searchPaged(snapshot.query, snapshot.page + 1, filter = snapshot.filter)
+                val next = hub.searchPaged(query, snapshot.page + 1, filter = snapshot.filter)
                 _state.update { current ->
                     current.copy(
                         loadingMore = false,
