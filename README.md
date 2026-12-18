@@ -103,7 +103,7 @@ provider/peertube     PeerTube（联邦首页、跨实例搜索、HLS 取流）
 ./gradlew :app:android-tv:lintRelease                 # Android Lint
 ```
 
-单测 256 条，分两层：
+单测 277 条，分三层：
 
 - **能力层**（`core/*`、`provider/*`，纯 Kotlin）：聚合的"部分失败照常、全部失败报错"、
   候选排序与降级分类、M3U 解析、archive.org JSON 映射、WBI 签名、存储往返、
@@ -114,8 +114,13 @@ provider/peertube     PeerTube（联邦首页、跨实例搜索、HLS 取流）
   播完落 0、直播不写进度、精调清晰度真的传下去）、详情（相关推荐失败不拖垮主体）、
   扫码登录四态、评论去重、首页三种空态、源管理与播单。
 
-不需要设备就能证明的，一律在 CI 里证明。播放页的遥控器判定已经从 Compose
-抽成纯函数 `PlayerKeyRouter`，九键 × 各种界面状态的规则在测试里；需要设备的只剩
+- **播放页纯逻辑**（`app` 的 `player` 包，JVM 上跑）：遥控器九键状态机 `PlayerKeyRouter`、
+  控制条自动收起 `ControlsAutoHide`、控制条按钮表 `PlayerOsd`、字幕面板与选中态 `SubtitlePanel`。
+  这一层是从 Compose 里逐块搬出来的——它原本只能"装到盒子上一个个按过去"才能发现问题，
+  而电视机不会借给你用，于是没人测。搬出来的版本已经修掉了三处真问题（多轨字幕全打勾、
+  返回键两套规则、面板看不见的空档）。
+
+不需要设备就能证明的，一律在 CI 里证明。播放页的玩法判定现在全部是纯函数；需要设备的只剩
 "画面本身与解码性能"。
 
 CI（`.github/workflows/ci.yml`）在每次 push / PR 上跑：JDK 21 + SDK 37 → `allTests` → debug 与 release 双包 → 上传 APK 与测试报告。

@@ -144,6 +144,8 @@ fun PlayerScreen(
     var subtitleEnabled by remember { mutableStateOf(true) }
     // -1 = 自绘字幕关闭；>=0 = 选中第几份 SubtitleDocument
     var customSubtitleIndex by remember { mutableIntStateOf(-1) }
+    // 锁定的内置字幕轨语言。多语言轨的片子必须记住选了哪条，否则面板里会同时好几个勾
+    var embeddedSubtitleLanguage by remember { mutableStateOf<String?>(null) }
     var renderedHeight by remember { mutableIntStateOf(0) }
     var controlIndex by remember { mutableIntStateOf(0) }
     var panelIndex by remember { mutableIntStateOf(0) }
@@ -190,13 +192,23 @@ fun PlayerScreen(
         lastInteraction = System.currentTimeMillis()
     }
 
-    fun toggleSubtitle(enabled: Boolean) {
+    /**
+     * @param language 关掉字幕时忽略；开启时非空则让播放器优先选这个语言的文本轨。
+     *   Media3 里没有"直接指定第 N 条文本轨"的公开入口，语言偏好是唯一稳的做法
+     *   （同语言多轨会取第一条，可以接受）。
+     */
+    fun toggleSubtitle(enabled: Boolean, language: String? = null) {
         subtitleEnabled = enabled
+        if (!enabled) embeddedSubtitleLanguage = null
         player?.let { exo ->
-            exo.trackSelectionParameters = exo.trackSelectionParameters
+            var params = exo.trackSelectionParameters
                 .buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
-                .build()
+            if (enabled && !language.isNullOrBlank()) {
+                params = params.setPreferredTextLanguage(language)
+                embeddedSubtitleLanguage = language
+            }
+            exo.trackSelectionParameters = params.build()
         }
     }
 
@@ -242,33 +254,49 @@ fun PlayerScreen(
 
     // 控制条动作表：渲染和按键共用一份，避免两处行为漂移
     val qualityText = if (renderedHeight > 0) "${renderedHeight}p" else state.qualityLabel
+    val speedText = formatSpeed(speed)
+    val aspectText = ASPECT_LABELS[aspectIndex]
 
-    val actions = buildList {
-        add(OsdAction(if (playWhenReady) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-            if (playWhenReady) "暂停" else "播放", primary = true) { togglePlay() })
-        add(OsdAction(Icons.Rounded.FastRewind, "10 秒") { seekBy(-10_000) })
-        add(OsdAction(Icons.Rounded.FastForward, "10 秒") { seekBy(10_000) })
-        add(OsdAction(Icons.Rounded.HighQuality, "清晰度 $qualityText") { openPanel(Panel.Quality) })
-        add(OsdAction(Icons.Rounded.Speed, "倍速 ${formatSpeed(speed)}") { openPanel(Panel.Speed) })
-        if (state.subtitles.isNotEmpty() || state.subtitleDocuments.isNotEmpty()) {
-            val subtitleOn = customSubtitleIndex >= 0 || subtitleEnabled && state.subtitles.isNotEmpty()
-            add(OsdAction(Icons.Rounded.Subtitles, if (subtitleOn) "字幕 开" else "字幕 关") {
-                openPanel(Panel.Subtitle)
-            })
+    // 哪些按钮该出现、按什么顺序、写什么字，全在 PlayerOsd 里（纯函数，有测试）
+    val osdFlags = OsdFlags(
+        playing = playWhenReady,
+        hasSubtitles = state.subtitles.isNotEmpty() || state.subtitleDocuments.isNotEmpty(),
+        subtitleOn = customSubtitleIndex >= 0 || (subtitleEnabled && state.subtitles.isNotEmpty()),
+        hasDanmaku = state.danmaku.isNotEmpty(),
+        danmakuEnabled = state.danmakuEnabled,
+    )
+
+    val actions = PlayerOsd.slots(osdFlags).map { slot ->
+        val icon = when (slot) {
+            OsdSlot.PlayPause -> if (playWhenReady) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
+            OsdSlot.SeekBack -> Icons.Rounded.FastRewind
+            OsdSlot.SeekForward -> Icons.Rounded.FastForward
+            OsdSlot.Quality -> Icons.Rounded.HighQuality
+            OsdSlot.Speed -> Icons.Rounded.Speed
+            OsdSlot.Subtitle -> Icons.Rounded.Subtitles
+            OsdSlot.Aspect -> Icons.Rounded.AspectRatio
+            OsdSlot.DanmakuToggle -> Icons.Rounded.Comment
+            OsdSlot.DanmakuStyle -> Icons.Rounded.Tune
+            OsdSlot.Exit -> Icons.Rounded.ArrowBack
         }
-        add(OsdAction(Icons.Rounded.AspectRatio, "画面 ${ASPECT_LABELS[aspectIndex]}") { openPanel(Panel.Aspect) })
-        if (state.danmaku.isNotEmpty()) {
-            add(
-                OsdAction(
-                    icon = Icons.Rounded.Comment,
-                    label = "弹幕 ${if (state.danmakuEnabled) "开" else "关"}",
-                ) { vm.setDanmakuEnabled(!state.danmakuEnabled) },
-            )
-            if (state.danmakuEnabled) {
-                add(OsdAction(Icons.Rounded.Tune, "弹幕样式") { openPanel(Panel.Danmaku) })
+        OsdAction(
+            icon = icon,
+            label = PlayerOsd.label(slot, osdFlags, qualityText, speedText, aspectText),
+            primary = slot == OsdSlot.PlayPause,
+        ) {
+            when (slot) {
+                OsdSlot.PlayPause -> togglePlay()
+                OsdSlot.SeekBack -> seekBy(-10_000)
+                OsdSlot.SeekForward -> seekBy(10_000)
+                OsdSlot.Quality -> openPanel(Panel.Quality)
+                OsdSlot.Speed -> openPanel(Panel.Speed)
+                OsdSlot.Subtitle -> openPanel(Panel.Subtitle)
+                OsdSlot.Aspect -> openPanel(Panel.Aspect)
+                OsdSlot.DanmakuToggle -> vm.setDanmakuEnabled(!state.danmakuEnabled)
+                OsdSlot.DanmakuStyle -> openPanel(Panel.Danmaku)
+                OsdSlot.Exit -> saveAndExit()
             }
         }
-        add(OsdAction(Icons.Rounded.ArrowBack, "退出") { saveAndExit() })
     }
 
     val panelEntries = when (panel) {
@@ -291,27 +319,41 @@ fun PlayerScreen(
             }
         }
 
-        Panel.Subtitle -> buildList {
-            add(PanelEntry("关闭", !subtitleEnabled && customSubtitleIndex < 0) {
-                toggleSubtitle(false)
-                customSubtitleIndex = -1
-                panel = null
-            })
-            state.subtitleDocuments.forEachIndexed { index, document ->
-                val label = document.label.ifBlank { document.language }
-                add(PanelEntry("$label · ${document.cues.size} 句", customSubtitleIndex == index) {
-                    customSubtitleIndex = index
-                    // 自绘字幕和播放器内嵌字幕不能同时开，否则一段话会画两遍
-                    toggleSubtitle(false)
+        Panel.Subtitle -> {
+            val locked = SubtitlePanel.effectiveEmbeddedLanguage(
+                embedded = state.subtitles,
+                enabled = subtitleEnabled,
+                customIndex = customSubtitleIndex,
+                locked = embeddedSubtitleLanguage,
+            )
+            SubtitlePanel.entries(
+                documents = state.subtitleDocuments.map { document ->
+                    val label = document.label.ifBlank { document.language }
+                    SubtitleDocument("$label · ${document.cues.size} 句")
+                },
+                embedded = state.subtitles,
+                enabled = subtitleEnabled,
+                customIndex = customSubtitleIndex,
+                embeddedLanguage = locked,
+            ).map { entry ->
+                PanelEntry(entry.label, entry.selected) {
+                    when (entry.kind) {
+                        SubtitleKind.Off -> {
+                            toggleSubtitle(false)
+                            customSubtitleIndex = -1
+                        }
+                        SubtitleKind.Custom -> {
+                            customSubtitleIndex = entry.index
+                            // 自绘字幕和播放器内嵌字幕不能同时开，否则一段话会画两遍
+                            toggleSubtitle(false)
+                        }
+                        SubtitleKind.Embedded -> {
+                            customSubtitleIndex = -1
+                            toggleSubtitle(true, entry.language)
+                        }
+                    }
                     panel = null
-                })
-            }
-            state.subtitles.forEach { track ->
-                val label = track.label.ifBlank { track.language }.ifBlank { "默认字幕" }
-                add(PanelEntry(label, subtitleEnabled) {
-                    toggleSubtitle(true)
-                    panel = null
-                })
+                }
             }
         }
 
@@ -431,11 +473,20 @@ fun PlayerScreen(
         onDispose { if (TvKeyBus.handler === handler) TvKeyBus.handler = null }
     }
 
-    // 只在「正在播放 + 没有面板 + 5 秒无操作」时自动收起控制条
+    // 只在「正在播放 + 没有面板 + 5 秒无操作」时自动收起控制条；判定在 ControlsAutoHide 里（可测）
     LaunchedEffect(controlsVisible, playWhenReady, panel) {
-        if (controlsVisible && panel == null && playWhenReady) {
-            delay(5_000)
-            if (System.currentTimeMillis() - lastInteraction >= 4_500) controlsVisible = false
+        if (!controlsVisible || panel != null || !playWhenReady) return@LaunchedEffect
+        delay(ControlsAutoHide.IDLE_MS)
+        if (
+            ControlsAutoHide.shouldHide(
+                nowMs = System.currentTimeMillis(),
+                lastInteractionMs = lastInteraction,
+                controlsVisible = controlsVisible,
+                panelOpen = panel != null,
+                playing = playWhenReady,
+            )
+        ) {
+            controlsVisible = false
         }
     }
 
@@ -454,11 +505,17 @@ fun PlayerScreen(
         }
     }
 
+    // 返回键和遥控器走同一套判定，避免两处规则漂移（一处改了另一处忘了）
     BackHandler {
-        when {
-            panel != null -> panel = null
-            controlsVisible -> controlsVisible = false
-            else -> saveAndExit()
+        val result = PlayerKeyRouter.route(
+            key = RemoteKey.Back,
+            state = PlayerKeyState(controlsVisible = controlsVisible, panelOpen = panel != null),
+        )
+        if (!result.consumed) {
+            saveAndExit()
+        } else {
+            controlsVisible = result.state.controlsVisible
+            if (!result.state.panelOpen && panel != null) panel = null
         }
     }
 
