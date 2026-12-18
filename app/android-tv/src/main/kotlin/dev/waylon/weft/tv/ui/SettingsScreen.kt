@@ -36,6 +36,7 @@ fun SettingsScreen(
     vm: SettingsViewModel,
     onOpenAccount: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
+    onOpenAi: () -> Unit = {},
 ) {
     val settings by vm.settings.collectAsStateWithLifecycle()
 
@@ -81,6 +82,20 @@ fun SettingsScreen(
             description = "电视上没法打字：手机扫一扫把登录态带过来，解锁 1080P 请求",
             value = if (settings.providerSessions.containsKey("bili")) "已登录" else "未登录",
             onClick = onOpenAccount,
+        )
+
+        Spacer(Modifier.height(34.dp))
+        Text("AI 助手", style = WeftType.Title, color = WeftColors.TextPrimary)
+        Spacer(Modifier.height(12.dp))
+        SettingRow(
+            title = "自然语言检索",
+            description = "把「给四岁孩子看二十分钟以内的动画」翻成检索条件；不配置时功能完全不出现",
+            value = when {
+                settings.ai.usable -> "已开启"
+                settings.ai.configured -> "已配置 · 未开启"
+                else -> "未配置"
+            },
+            onClick = onOpenAi,
         )
 
         Spacer(Modifier.height(34.dp))

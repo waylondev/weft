@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.waylon.weft.core.model.Capability
 import dev.waylon.weft.core.model.MediaDetail
+import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.provider.ProviderHub
@@ -29,6 +30,8 @@ class DetailViewModel(
         val resumeMs: Long = 0,
         /** 该源是否声明了评论能力，决定详情页显不显示「评论」入口。 */
         val commentsSupported: Boolean = false,
+        /** 相关推荐。空表示该源不给或暂时取不到——不显示这一块，而不是显示"暂无"。 */
+        val related: List<MediaItem> = emptyList(),
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -56,6 +59,11 @@ class DetailViewModel(
                 }
                 .onFailure { error ->
                     _state.update { it.copy(loading = false, error = error.toUserMessage()) }
+                }
+            // 相关推荐独立加载：它是"锦上添花"，慢或失败都不能拖住详情页主体
+            runCatching { hub.related(mediaId) }
+                .onSuccess { items ->
+                    _state.update { it.copy(related = items.filterNot { it.id == mediaId }) }
                 }
         }
     }

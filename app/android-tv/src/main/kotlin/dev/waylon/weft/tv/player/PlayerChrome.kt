@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -104,6 +105,7 @@ import dev.waylon.weft.core.playback.PlayerMath
 import dev.waylon.weft.tv.di.PlayerRequest
 import dev.waylon.weft.tv.diag.Diag
 import dev.waylon.weft.tv.di.koinGet
+import dev.waylon.weft.core.playback.HotMoment
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
@@ -252,6 +254,8 @@ internal fun BottomBar(
     durationMs: Long,
     bufferedMs: Long,
     live: Boolean,
+    hotMoments: List<HotMoment> = emptyList(),
+    onJumpTo: (Long) -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -266,6 +270,51 @@ internal fun BottomBar(
             )
             .padding(start = 48.dp, end = 48.dp, top = 40.dp, bottom = 38.dp),
     ) {
+        // 高能时刻：进度条上方一行，按下去直接跳到那一刻。
+        // 长录播用遥控器拖进度条是折磨，这一行是"从哪开始看"的答案。
+        if (!live && hotMoments.isNotEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "高能 · 弹幕最密的三处",
+                    style = WeftType.Mono.copy(fontSize = 11.sp, letterSpacing = 1.2.sp),
+                    color = WeftColors.Accent,
+                )
+                hotMoments.forEach { moment ->
+                    FocusableSurface(
+                        onClick = { onJumpTo(moment.startMs) },
+                        modifier = Modifier.height(34.dp),
+                        shape = RoundedCornerShape(50),
+                        focusScale = 1.06f,
+                        glow = false,
+                        focusBorderColor = Color.White,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = formatTime(moment.startMs),
+                                style = WeftType.Mono.copy(fontSize = 12.sp),
+                                color = WeftColors.TextPrimary,
+                            )
+                            Text(
+                                text = "${moment.count}",
+                                style = WeftType.Mono.copy(fontSize = 11.sp),
+                                color = Color.White.copy(alpha = 0.55f),
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = formatTime(positionMs),

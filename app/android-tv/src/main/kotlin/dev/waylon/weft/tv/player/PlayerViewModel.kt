@@ -3,6 +3,8 @@ package dev.waylon.weft.tv.player
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.waylon.weft.core.model.DanmakuComment
+import dev.waylon.weft.core.playback.DanmakuHeat
+import dev.waylon.weft.core.playback.HotMoment
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.PlaybackCandidate
 import dev.waylon.weft.core.model.PlaybackPrefs
@@ -46,6 +48,10 @@ class PlayerViewModel(
         val subtitleDocuments: List<dev.waylon.weft.core.model.SubtitleDocument> = emptyList(),
         /** 弹幕；空表示这个源/这个视频没有。 */
         val danmaku: List<DanmakuComment> = emptyList(),
+        /** 由弹幕密度算出的"高能时刻"（端侧，纯本地）。空表示没有明显热点。 */
+        val hotMoments: List<HotMoment> = emptyList(),
+        /** resolve 给出的时长；弹幕热点分窗口时用它裁掉尾部。 */
+        val specDurationMs: Long = 0,
         /** 开关的持久化值，进页面时从设置里读。 */
         val danmakuEnabled: Boolean = true,
         val danmakuFontScale: Float = 1f,
@@ -87,8 +93,6 @@ class PlayerViewModel(
             val target = request.episodeId?.let { MediaId(request.mediaId.providerId, it) } ?: request.mediaId
             runCatching { hub.resolve(target, settings.maxQuality) }
                 .onSuccess { spec ->
-                    loadDanmaku(target)
-                    loadSubtitles(target)
                     val plan = PlaybackPlanner.plan(spec, PlaybackPrefs(maxQuality = settings.maxQuality))
                     session = PlaybackSession().ready(plan)
                     _state.update {
@@ -99,10 +103,14 @@ class PlayerViewModel(
                             attempt = 0,
                             subtitles = spec.subtitles,
                             isLive = spec.isLive,
+                            specDurationMs = spec.durationMs ?: 0,
                             startPositionMs = livePositionMs,
                             error = null,
                         )
                     }
+                    // 弹幕与字幕要在 spec 落地之后再拉：热点分窗要用到真实时长
+                    loadDanmaku(target)
+                    loadSubtitles(target)
                 }
                 .onFailure { error ->
                     _state.update { it.copy(loading = false, error = error.toUserMessage()) }
@@ -129,7 +137,9 @@ class PlayerViewModel(
             }
             if (!enabled) return@launch
             val comments = hub.danmaku(target)
-            _state.update { it.copy(danmaku = comments) }
+            // 高能时刻在弹幕到手的这一刻顺手算掉：没有额外请求，列表也只遍历一次
+            val hot = DanmakuHeat.peaks(comments, durationMs = _state.value.specDurationMs)
+            _state.update { it.copy(danmaku = comments, hotMoments = hot) }
         }
     }
 

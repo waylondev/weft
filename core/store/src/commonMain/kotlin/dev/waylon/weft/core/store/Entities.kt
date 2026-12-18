@@ -53,6 +53,24 @@ data class PlaylistConfig(
     val enabled: Boolean = true,
 )
 
+/**
+ * AI 助手的配置。默认全空且关闭——应用不内置任何密钥，也不替用户做选择。
+ *
+ * 三项内容都填了才算可用：少一项只会得到 401，界面上不如根本不出现入口。
+ */
+@Serializable
+data class AiSettings(
+    val enabled: Boolean = false,
+    val baseUrl: String = "",
+    val model: String = "",
+    val apiKey: String = "",
+) {
+    val configured: Boolean
+        get() = baseUrl.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank()
+
+    val usable: Boolean get() = enabled && configured
+}
+
 @Serializable
 data class AppSettings(
     val maxQuality: Quality = Quality.AUTO,
@@ -72,6 +90,8 @@ data class AppSettings(
     val danmakuAreaRatio: Float = 0.62f,
     /** 最近搜索词，最新在前，最多 [RECENT_SEARCH_LIMIT] 个。电视端打字贵，这个列表是主入口。 */
     val recentSearches: List<String> = emptyList(),
+    /** AI 入口。关闭时所有相关 UI 都不出现，搜索照旧按关键词工作。 */
+    val ai: AiSettings = AiSettings(),
 ) {
     /**
      * 启用判定只有这一处：装完即可播（内置演示源默认开），

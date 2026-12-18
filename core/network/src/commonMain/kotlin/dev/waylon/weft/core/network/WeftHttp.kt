@@ -39,6 +39,40 @@ class WeftHttp(
         retries: Int = 1,
     ): ByteArray = fetch(url, headers, timeoutMs, retries)
 
+    /**
+     * POST 一段 JSON 并读回文本（AI 助手的对话接口）。
+     *
+     * 不走 [fetch] 的重试：这类请求重试的代价是"重复计费 + 更长的等待"，
+     * 而调用方（AI 入口）本来就只给 1.5 秒，超时后必须立刻降级到关键词搜索。
+     */
+    suspend fun postJson(
+        url: String,
+        body: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Long = 8_000,
+    ): String {
+        val response = transport.execute(
+            TransportRequest(
+                url = url,
+                headers = headers + ("Content-Type" to "application/json"),
+                timeoutMs = timeoutMs,
+                method = "POST",
+                body = body.encodeToByteArray(),
+            ),
+        )
+        val status = response.status
+        if (status !in 200..204) {
+            val hint = when (status) {
+                401, 403 -> "密钥无效或无权限"
+                404 -> "接口地址不存在"
+                429 -> "请求过于频繁"
+                else -> "HTTP $status"
+            }
+            throw ProviderError.UpstreamChanged("$hint（$url）")
+        }
+        return response.bytes.decodeToString()
+    }
+
     private suspend fun fetch(
         url: String,
         headers: Map<String, String>,

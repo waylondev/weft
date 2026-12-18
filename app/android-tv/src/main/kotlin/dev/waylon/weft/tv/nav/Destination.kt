@@ -32,6 +32,11 @@ sealed interface Destination {
         override val railKey: String = "settings"
     }
 
+    /** AI 助手配置：挂在设置的子页，返回后回到设置。 */
+    data object Ai : Destination {
+        override val railKey: String = "settings"
+    }
+
     /** 真机自检：挂在设置的子页，返回后回到设置。 */
     data object Diagnostics : Destination {
         override val railKey: String = "settings"

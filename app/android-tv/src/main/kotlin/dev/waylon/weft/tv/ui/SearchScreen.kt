@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Whatshot
@@ -145,6 +146,48 @@ fun SearchScreen(
             }
         }
 
+        // AI 入口：只有配好了才出现。位置紧贴输入框——它是"另一种提交方式"，不是另一个页面。
+        if (state.aiAvailable) {
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                WeftButton(
+                    text = if (state.aiLoading) "正在理解…" else "AI 理解这句话",
+                    icon = Icons.Rounded.AutoAwesome,
+                    tone = ButtonTone.Ghost,
+                    onClick = vm::submitWithAi,
+                )
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    text = "把「给四岁孩子看二十分钟以内的动画」这类人话翻成检索",
+                    style = WeftType.Body,
+                    color = WeftColors.TextDisabled,
+                )
+            }
+        }
+
+        state.aiIntent?.let { intent ->
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MetaChip(text = "AI 理解为「${intent.keywords}」")
+                state.aiSummary?.let {
+                    Spacer(Modifier.width(10.dp))
+                    MetaChip(text = it)
+                }
+                intent.reason?.let {
+                    Spacer(Modifier.width(10.dp))
+                    Text(text = it, style = WeftType.Body, color = WeftColors.TextDisabled)
+                }
+            }
+        }
+        if (state.aiFallback) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "这次没理解好，已按你原话搜索",
+                style = WeftType.Body,
+                color = WeftColors.TextSecondary,
+            )
+        }
+
         Spacer(Modifier.height(24.dp))
 
         when {
@@ -163,7 +206,7 @@ fun SearchScreen(
                     MetaChip(text = "来自 ${state.sourceCount} 个源")
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        text = "关键词「${state.query.trim()}」",
+                        text = "关键词「${state.effectiveQuery.ifBlank { state.query.trim() }}」",
                         style = WeftType.Body,
                         color = WeftColors.TextDisabled,
                     )
@@ -214,10 +257,21 @@ fun SearchScreen(
                 }
             }
 
-            state.searched -> EmptyPane(
-                title = "没有找到「${state.query.trim()}」",
-                hint = "换个说法，或者去「源管理」多启用一个源——每次搜索都会问遍所有已启用的源。",
-            )
+            state.searched -> Column {
+                EmptyPane(
+                    title = "没有找到「${state.effectiveQuery.ifBlank { state.query.trim() }}」",
+                    hint = if (state.aiIntent != null) {
+                        "AI 改写过的词可能搜不到东西：可以按你原话再搜一次。"
+                    } else {
+                        "换个说法，或者去「源管理」多启用一个源——每次搜索都会问遍所有已启用的源。"
+                    },
+                )
+                if (state.aiIntent != null) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        WeftButton(text = "按我原话重搜", tone = ButtonTone.Ghost, onClick = vm::retryWithoutAi)
+                    }
+                }
+            }
 
             else -> DiscoveryPane(
                 recent = state.recent,

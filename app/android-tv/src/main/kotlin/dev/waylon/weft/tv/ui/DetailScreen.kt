@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import dev.waylon.weft.core.model.Episode
+import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
@@ -51,6 +52,9 @@ import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.LoadingPane
 import dev.waylon.weft.ui.tv.MetaChip
 import dev.waylon.weft.ui.tv.PosterArt
+import dev.waylon.weft.ui.tv.PosterCard
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
 import dev.waylon.weft.ui.tv.WeftButton
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -59,6 +63,7 @@ fun DetailScreen(
     vm: DetailViewModel,
     onPlay: (Episode?) -> Unit,
     onOpenComments: (String) -> Unit = {},
+    onOpenRelated: (MediaItem) -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val playFocus = remember { FocusRequester() }
@@ -206,6 +211,21 @@ fun DetailScreen(
                                     EpisodeChip(episode = episode, onClick = { onPlay(episode) })
                                 }
                             }
+                        }
+                    }
+                }
+
+                if (state.related.isNotEmpty()) {
+                    Spacer(Modifier.height(34.dp))
+                    Text(
+                        text = "接着看 · 相关推荐",
+                        style = WeftType.Title,
+                        color = WeftColors.TextPrimary,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap)) {
+                        items(state.related, key = { it.id.toString() }) { item ->
+                            PosterCard(item = item, onClick = { onOpenRelated(item) })
                         }
                     }
                 }

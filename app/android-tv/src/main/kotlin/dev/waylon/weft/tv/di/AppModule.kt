@@ -1,5 +1,8 @@
 package dev.waylon.weft.tv.di
 
+import dev.waylon.weft.ai.openai.AiConfig
+import dev.waylon.weft.ai.openai.OpenAiIntentParser
+import dev.waylon.weft.core.ai.IntentParser
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.network.WeftHttp
 import dev.waylon.weft.core.provider.ProviderHub
@@ -24,6 +27,23 @@ val appModule = module {
             root = androidContext().filesDir.resolve("weft-store").absolutePath.toPath(),
             nowMs = { System.currentTimeMillis() },
         )
+    }
+
+    /**
+     * AI 入口。配置全部来自本地设置，应用不内置密钥、不代理请求。
+     * 未配置时 [IntentParser.available] 为 false，界面直接不出现入口。
+     */
+    single<IntentParser> {
+        val store: WeftStore = get()
+        OpenAiIntentParser(get()) {
+            val ai = store.settings.value.ai
+            AiConfig(
+                baseUrl = ai.baseUrl,
+                model = ai.model,
+                apiKey = ai.apiKey,
+                enabled = ai.enabled,
+            )
+        }
     }
 
     single { DemoProvider() }

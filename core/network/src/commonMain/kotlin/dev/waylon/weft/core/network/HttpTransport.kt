@@ -4,16 +4,27 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.timeout
-import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.request
+import io.ktor.client.request.setBody
+import io.ktor.http.ContentType
+import io.ktor.http.HttpMethod
+import io.ktor.http.content.ByteArrayContent
 import io.ktor.client.statement.readRawBytes
 import kotlinx.coroutines.CancellationException
 
-/** 一次出网请求的最小描述。provider 只能经由 [HttpTransport] 出网。 */
+/**
+ * 一次出网请求的最小描述。provider 只能经由 [HttpTransport] 出网。
+ *
+ * [method] 与 [body] 只为极少数需要 POST 的能力存在（AI 助手的对话接口）。
+ * 视频源一律 GET：B 站/PeerTube/archive 的公开接口没有必须 POST 的。
+ */
 data class TransportRequest(
     val url: String,
     val headers: Map<String, String>,
     val timeoutMs: Long,
+    val method: String = "GET",
+    val body: ByteArray? = null,
 )
 
 /** 一次出网响应的最小描述：只要状态码、响应头和原始字节。 */
@@ -45,10 +56,14 @@ class KtorTransport(
 ) : HttpTransport {
 
     override suspend fun execute(request: TransportRequest): TransportResponse {
-        val response = client.get(request.url) {
+        val response = client.request(request.url) {
+            method = HttpMethod.parse(request.method)
             timeout { requestTimeoutMillis = request.timeoutMs }
             header("User-Agent", WeftHttp.USER_AGENT)
             request.headers.forEach { (key, value) -> header(key, value) }
+            request.body?.let { bytes ->
+                setBody(ByteArrayContent(bytes, ContentType.Application.Json))
+            }
         }
         val headers = response.headers.entries().associate { it.key to it.value.joinToString(",") }
         return TransportResponse(

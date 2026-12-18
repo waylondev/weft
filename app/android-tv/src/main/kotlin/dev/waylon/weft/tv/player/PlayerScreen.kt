@@ -705,6 +705,11 @@ fun PlayerScreen(
                     durationMs = durationMs,
                     bufferedMs = bufferedMs,
                     live = state.isLive,
+                    hotMoments = state.hotMoments,
+                    onJumpTo = { target ->
+                        seekTo(target)
+                        controlsVisible = true
+                    },
                 )
             }
         }

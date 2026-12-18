@@ -19,6 +19,7 @@ import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.network.WeftHttp
 import dev.waylon.weft.core.provider.DanmakuProvider
+import dev.waylon.weft.core.provider.RelatedProvider
 import dev.waylon.weft.core.provider.SearchDiscovery
 import dev.waylon.weft.core.provider.SubtitleProvider
 import dev.waylon.weft.core.provider.VideoProvider
@@ -35,7 +36,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class BiliProvider(
     private val http: WeftHttp = WeftHttp(),
-) : VideoProvider, SearchDiscovery, DanmakuProvider, SubtitleProvider {
+) : VideoProvider, SearchDiscovery, DanmakuProvider, SubtitleProvider, RelatedProvider {
 
     private val api = BiliApi(http)
 
@@ -203,6 +204,16 @@ class BiliProvider(
                 nextPage = raw.nextPage,
             )
         }
+    }
+
+    /** 相关推荐。直播不做（直播间的"相关"是另一个分区接口，收益不值这个复杂度）。 */
+    override suspend fun related(id: MediaId, limit: Int): List<MediaItem> {
+        if (id.value.startsWith(LIVE_PREFIX)) return emptyList()
+        val bvid = bvidOf(id.value)
+        if (bvid.isBlank()) return emptyList()
+        return runCatching { api.related(bvid, limit) }
+            .getOrElse { emptyList() }
+            .map(::toItem)
     }
 
     override suspend fun detail(id: MediaId): MediaDetail {

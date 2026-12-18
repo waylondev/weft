@@ -34,6 +34,7 @@ class ProviderHub(
     private val resolveTimeoutMs: Long = 8_000,
     private val danmakuTimeoutMs: Long = 8_000,
     private val subtitleTimeoutMs: Long = 10_000,
+    private val relatedTimeoutMs: Long = 7_000,
 ) {
 
     private val all: List<VideoProvider> = providers
@@ -178,6 +179,21 @@ class ProviderHub(
     suspend fun comments(id: MediaId, page: Int = 1): CommentPage {
         val provider = provider(id.providerId) ?: throw ProviderError.NotFound("未知源 ${id.providerId}")
         return withProviderTimeout(homeTimeoutMs) { provider.comments(id, page) }
+    }
+
+    /**
+     * 相关推荐。源不支持、失败、超时都返回空——这条链路不允许影响详情页主体。
+     * 有意不做跨源聚合：相关度只在同一源内部有意义（拿 B 站的相关推荐去混 PeerTube 没有道理）。
+     */
+    suspend fun related(id: MediaId, limit: Int = 12): List<MediaItem> {
+        val provider = provider(id.providerId) as? RelatedProvider ?: return emptyList()
+        return try {
+            withProviderTimeout(relatedTimeoutMs) { provider.related(id, limit) }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Throwable) {
+            emptyList()
+        }
     }
 
     suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec {

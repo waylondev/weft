@@ -133,7 +133,9 @@ fun WeftRoot(initial: Destination = Destination.Home) {
 
                 Destination.Search -> {
                     val vm: SearchViewModel = viewModel(
-                        factory = viewModelFactory { initializer { SearchViewModel(hub = koinGet(), store = koinGet()) } },
+                        factory = viewModelFactory { initializer {
+                            SearchViewModel(hub = koinGet(), store = koinGet(), ai = koinGet())
+                        } },
                     )
                     SearchScreen(vm = vm, onOpen = { openDetail(it) })
                 }
@@ -176,6 +178,7 @@ fun WeftRoot(initial: Destination = Destination.Home) {
                         vm = vm,
                         onOpenAccount = { push(Destination.Account) },
                         onOpenDiagnostics = { push(Destination.Diagnostics) },
+                        onOpenAi = { push(Destination.Ai) },
                     )
                 }
 
@@ -186,6 +189,15 @@ fun WeftRoot(initial: Destination = Destination.Home) {
                         },
                     )
                     AccountScreen(vm = vm, onBack = { back() })
+                }
+
+                Destination.Ai -> {
+                    val vm: AiViewModel = viewModel(
+                        factory = viewModelFactory {
+                            initializer { AiViewModel(store = koinGet(), parser = koinGet()) }
+                        },
+                    )
+                    AiScreen(vm = vm, onBack = { back() })
                 }
 
                 Destination.Diagnostics -> DiagnosticsScreen()
@@ -214,6 +226,10 @@ fun WeftRoot(initial: Destination = Destination.Home) {
                     DetailScreen(
                         vm = vm,
                         onOpenComments = { title -> push(Destination.Comments(mediaId, title)) },
+                        // 相关推荐是「往下看看」：直接替换栈顶，返回键仍然回到来源页，不会越点越深
+                        onOpenRelated = { item ->
+                            backStack[backStack.lastIndex] = Destination.Detail(item.id)
+                        },
                         onPlay = { episode ->
                             val detail = vm.state.value.detail
                             play(

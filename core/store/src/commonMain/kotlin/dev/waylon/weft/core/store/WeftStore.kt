@@ -128,6 +128,11 @@ class WeftStore(
         !exists
     }
 
+    /** AI 配置变更。单独一个入口，避免每个字段的 setter 长成一排。 */
+    suspend fun setAi(transform: (AiSettings) -> AiSettings) = updateSettings { settings ->
+        settings.copy(ai = transform(settings.ai))
+    }
+
     suspend fun updateSettings(transform: (AppSettings) -> AppSettings) = mutate {
         val next = transform(_settings.value)
         _settings.value = next

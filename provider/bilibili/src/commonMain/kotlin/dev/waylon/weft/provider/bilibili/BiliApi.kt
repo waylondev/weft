@@ -275,6 +275,41 @@ internal class BiliApi(private val http: WeftHttp) {
         headers() + mapOf("Referer" to "https://live.bilibili.com/")
 
     /**
+     * 相关推荐。
+     *
+     * 免登录可用（`code 0`，实测一次给 40 条），是电视端"一直看下去"最重要的一个入口——
+     * 云视听把相关推荐藏在侧边，按遥控器要找半天，这里直接铺在详情页下面。
+     * 注意响应是**数组**而不是 `data.list`，别用列表解析器套。
+     */
+    suspend fun related(bvid: String, limit: Int = 12): List<BiliVideo> {
+        val body = http.getText(
+            "$API/x/web-interface/archive/related?bvid=$bvid",
+            headers(),
+            timeoutMs = 10_000,
+        )
+        val root = root(body)
+        val code = root.int("code") ?: -1
+        // 相关推荐失败不值得报错：上层按"没有推荐"处理即可
+        if (code != 0) return emptyList()
+        val array = root["data"] as? JsonArray ?: return emptyList()
+        return array.mapNotNull { element ->
+            val node = element as? JsonObject ?: return@mapNotNull null
+            val itemBvid = node.string("bvid")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            BiliVideo(
+                bvid = itemBvid,
+                title = node.string("title").orEmpty(),
+                cover = node.string("pic").orEmpty().replace("http://", "https://"),
+                owner = (node["owner"] as? JsonObject)?.string("name").orEmpty(),
+                durationSec = node.int("duration") ?: 0,
+                views = (node["stat"] as? JsonObject)?.long("view"),
+                category = node.string("tname"),
+                pubYear = node.long("pubdate")?.let { epochToYear(it) },
+                cid = node.long("cid"),
+            )
+        }.filter { it.bvid != bvid }.take(limit)
+    }
+
+    /**
      * 字幕轨列表。AI 字幕要登录才有内容，未登录时 B 站返回空数组——这是正常结果，不是错误。
      * `subtitle_url` 是 `//` 开头的协议相对地址，必须补 https。
      */
