@@ -40,8 +40,10 @@ private class FakeProvider(
         )
     }
 
-    override suspend fun search(query: String, page: Int): FeedPage =
-        FeedPage(listOf(item("s-$query")), nextPage = if (hasNextPage) page + 1 else null)
+    override suspend fun search(query: String, page: Int): FeedPage {
+        if (fail) error("boom")
+        return FeedPage(listOf(item("s-$query")), nextPage = if (hasNextPage) page + 1 else null)
+    }
 
     override suspend fun detail(id: MediaId): MediaDetail =
         MediaDetail(id = id, title = id.value)
@@ -112,6 +114,27 @@ private class HotProvider(
 }
 
 class ProviderHubTest {
+
+    @Test
+    fun `all sources failing is an error not an empty result`() = runTest {
+        val hub = ProviderHub(
+            listOf(FakeProvider("a", fail = true), FakeProvider("b", fail = true)),
+            enabledIds = { setOf("a", "b") },
+        )
+        // 全部挂了却返回空列表，界面会说"没有结果"——用户会以为片库里真没有
+        assertFailsWith<IllegalStateException> { hub.searchPaged("动画") }
+    }
+
+    @Test
+    fun `one source failing does not take down the other`() = runTest {
+        val hub = ProviderHub(
+            listOf(FakeProvider("dead", fail = true), FakeProvider("alive")),
+            enabledIds = { setOf("dead", "alive") },
+        )
+        val page = hub.searchPaged("动画")
+        assertEquals(1, page.items.size)
+        assertTrue(page.items.single().id.value.startsWith("s-动画"))
+    }
 
     @Test
     fun `filter only reaches providers that declare support`() = runTest {

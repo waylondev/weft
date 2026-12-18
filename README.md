@@ -103,8 +103,18 @@ provider/peertube     PeerTube（联邦首页、跨实例搜索、HLS 取流）
 ./gradlew :app:android-tv:lintRelease                 # Android Lint
 ```
 
-单测覆盖：聚合超时隔离、候选排序与降级分类、M3U 解析（引号内逗号/EXTGRP）、archive.org JSON 映射、WBI 签名、存储往返、
-弹幕分段解析（真实 53KB 夹具）、bvid→aid 本地解码、直播选流与"未开播"语义、相关推荐（真实夹具）、弹幕热点分窗、AI 意图解析容错与降级。
+单测 242 条，分两层：
+
+- **能力层**（`core/*`、`provider/*`，纯 Kotlin）：聚合的"部分失败照常、全部失败报错"、
+  候选排序与降级分类、M3U 解析、archive.org JSON 映射、WBI 签名、存储往返、
+  弹幕分段解析（真实 53KB 夹具）、bvid→aid 解码、直播选流与"未开播"语义、
+  相关推荐与热门/搜索/分集/取流的真实夹具、弹幕热点分窗、AI 意图解析容错。
+- **界面层**（`app` 的 ViewModel，JVM 上跑，不需要设备）：搜索（AI 只改写输入、
+  一次点按一次请求、改档位必重搜、分页去重）、播放（续播不被降级冲掉、
+  播完落 0、直播不写进度、精调清晰度真的传下去）、详情（相关推荐失败不拖垮主体）、
+  扫码登录四态、评论去重、首页三种空态、源管理与播单。
+
+不需要设备就能证明的，一律在 CI 里证明；需要设备的只剩"画面与遥控器手感"。
 
 CI（`.github/workflows/ci.yml`）在每次 push / PR 上跑：JDK 21 + SDK 37 → `allTests` → debug 与 release 双包 → 上传 APK 与测试报告。
 同一 ref 的旧运行会被自动取消。徽章见页首。

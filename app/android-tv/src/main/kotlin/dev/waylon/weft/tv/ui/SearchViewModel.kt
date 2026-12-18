@@ -196,11 +196,7 @@ class SearchViewModel(
                         error = null,
                         sourceFilter = null,
                         effectiveQuery = query,
-                        withinDuration = page.items.count { item ->
-                            val sec = (item.durationMs ?: 0) / 1000
-                            val limit = filter.maxDurationSec
-                            sec <= 0 || limit == null || sec <= limit
-                        },
+                        withinDuration = countWithin(page.items, filter),
                         facets = SearchFacets.countBySource(page.items, sourceOrder),
                     )
                 }
@@ -315,6 +311,15 @@ class SearchViewModel(
         }
     }
 
+    /** 结果里有多少条落在时长上限内；时长未知的条目算满足（不知道就不冤枉它）。 */
+    private fun countWithin(items: List<MediaItem>, filter: SearchFilter): Int {
+        val limit = filter.maxDurationSec ?: return items.size
+        return items.count { item ->
+            val sec = (item.durationMs ?: 0) / 1000
+            sec <= 0 || sec <= limit
+        }
+    }
+
     private suspend fun submit(query: String) {
         _state.update { it.copy(loading = true, searched = true, error = null) }
         val filter = _state.value.filter
@@ -331,6 +336,9 @@ class SearchViewModel(
                     sourceFilter = null,
                     effectiveQuery = query,
                     facets = SearchFacets.countBySource(page.items, sourceOrder),
+                    // 改档位重搜也走这条路，所以这里必须一起算：
+                    // 只在 AI 那支更新的话，用户改完档位看到的还是上一轮的数字
+                    withinDuration = countWithin(page.items, filter),
                 )
             }
             // 只有真搜出东西才记进最近搜索：打错字留下的垃圾词不该反复出现

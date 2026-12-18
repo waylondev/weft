@@ -49,6 +49,7 @@ class DanmakuHeatTest {
         repeat(60) { all += dm(210) }
         repeat(50) { all += dm(225) }
         val peaks = DanmakuHeat.peaks(all, durationMs = 600_000)
+        assertTrue(peaks.isNotEmpty(), "挤在一起也要给出至少一个点")
         val times = peaks.map { it.startMs }
         assertEquals(times.distinct(), times)
         timeLoop@ for (i in times.indices) {
@@ -56,6 +57,15 @@ class DanmakuHeatTest {
                 assertTrue(kotlin.math.abs(times[i] - times[j]) >= DanmakuHeat.DEFAULT_WINDOW_MS)
             }
         }
+    }
+
+    @Test
+    fun `a single burst in a quiet video is still found`() {
+        // 全场只有第 4 分钟那一波：中位数会被它自己顶到峰值，阈值随之失效
+        val all = (0 until 40).map { dm(240 + it / 20) }
+        val peaks = DanmakuHeat.peaks(all, durationMs = 600_000)
+        assertTrue(peaks.isNotEmpty(), "只有一个爆点的视频也必须给得出高能时刻")
+        assertEquals(237_000, peaks.first().startMs, "落点会往前让 3 秒，按下去正好接上那一波")
     }
 
     @Test

@@ -88,31 +88,39 @@ class ProviderHub(
         if (keyword.isEmpty()) return SearchPage(emptyList(), hasMore = false)
         val targets = active().filter { Capability.SEARCH in it.capabilities }
         if (targets.isEmpty()) return SearchPage(emptyList(), hasMore = false)
-        val pages = coroutineScope {
+        val outcomes = coroutineScope {
             targets
                 .map { provider ->
                     async {
                         try {
-                            withTimeout(searchTimeoutMs) {
-                                if (filter.isDefault) {
-                                    provider.search(keyword, page)
-                                } else if (provider is FilterableSearch) {
-                                    provider.search(keyword, page, filter)
-                                } else {
-                                    provider.search(keyword, page)
-                                }
-                            }
+                            Result.success(
+                                withTimeout(searchTimeoutMs) {
+                                    if (filter.isDefault) {
+                                        provider.search(keyword, page)
+                                    } else if (provider is FilterableSearch) {
+                                        provider.search(keyword, page, filter)
+                                    } else {
+                                        provider.search(keyword, page)
+                                    }
+                                },
+                            )
                         } catch (cancel: CancellationException) {
                             // 取消必须继续往上抛：吞掉它会让调用方的取消失效，
                             // 页面切走之后还在后台拼结果
                             throw cancel
                         } catch (error: Throwable) {
-                            null
+                            Result.failure(error)
                         }
                     }
                 }
                 .awaitAll()
-                .filterNotNull()
+        }
+        val pages = outcomes.mapNotNull { it.getOrNull() }
+        // 部分源失败：照常返回活着的那些（多源聚合的意义就在这）。
+        // 但**全部**都失败时必须抛出去——否则界面会显示"没有结果"，
+        // 用户以为是片库里没有，实际是网络断了，这个谎不能撒。
+        if (pages.isEmpty()) {
+            outcomes.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { throw it }
         }
         val items = pages
             .flatMap { it.items }

@@ -1,0 +1,155 @@
+package dev.waylon.weft.provider.bilibili
+
+import dev.waylon.weft.core.model.ProviderError
+import dev.waylon.weft.core.network.HttpTransport
+import dev.waylon.weft.core.network.TransportRequest
+import dev.waylon.weft.core.network.TransportResponse
+import dev.waylon.weft.core.network.WeftHttp
+import dev.waylon.weft.core.provider.SearchFilter
+import dev.waylon.weft.core.provider.SearchSort
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+/**
+ * 列表、分集、取流三条主链路的解析。
+ *
+ * 夹具是 2026-12-18 从线上抓的真响应（热门 / 分集 / playurl），不是手写样例：
+ * 这里要固定的是"上游真的这么返回时，我们真的这么读"，包括
+ * `quality=64` 而非请求的 80 这种平台行为——视频全站的取流都靠这条链。
+ */
+class BiliCatalogTest {
+
+    private class FakeTransport(private val routes: List<Pair<String, String>>) : HttpTransport {
+        val calls = mutableListOf<TransportRequest>()
+
+        override suspend fun execute(request: TransportRequest): TransportResponse {
+            calls += request
+            val body = routes.firstOrNull { request.url.contains(it.first) }?.second
+                ?: return TransportResponse(404, ByteArray(0))
+            return TransportResponse(200, body.encodeToByteArray())
+        }
+    }
+
+    private fun resource(name: String): String =
+        requireNotNull(javaClass.classLoader.getResourceAsStream(name)) { "缺少夹具 $name" }
+            .use { it.readBytes().decodeToString() }
+
+    private val finger = "x/frontend/finger/spi" to """{"code":0,"data":{"b_3":"b3","b_4":"b4"}}"""
+
+    /** 未登录时 nav 也给 wbi_img（code -101），签名靠的就是这两个文件名。 */
+    private val nav = "x/web-interface/nav" to """
+        {"code":-101,"data":{"wbi_img":{
+          "img_url":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png",
+          "sub_url":"https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"}}}
+    """.trimIndent()
+
+    private fun api(vararg routes: Pair<String, String>) =
+        BiliApi(WeftHttp(FakeTransport(listOf(finger, nav) + routes.toList())))
+
+    @Test
+    fun `real popular payload parses into usable items`() = runTest {
+        val videos = api("x/web-interface/popular" to resource("popular_sample.json")).popular(ps = 3)
+
+        assertEquals(3, videos.size)
+        val first = videos.first()
+        assertEquals("BV1WEmXzoEGc", first.bvid)
+        assertEquals(190, first.durationSec, "时长是「190」这种纯秒数，不是 mm:ss")
+        assertTrue(first.title.isNotBlank())
+        assertTrue(first.owner.isNotBlank(), "UP 主名为空会让卡片副标题只剩播放量")
+        assertTrue(first.cover.startsWith("https://"), "封面必须升级 https，否则电视上被明文拦截")
+        assertTrue(first.cid != null && first.cid!! > 0, "cid 是取流的前提，缺了整条链就断")
+        assertTrue(first.views == null || first.views!! >= 0)
+        assertTrue(first.pubYear in 2009..2100, "pubdate 换算错了会显示成 1970")
+    }
+
+    @Test
+    fun `search result strips keyword highlight and parses mm ss duration`() = runTest {
+        val payload = """
+            {"code":0,"data":{"result":[
+              {"bvid":"BV1xx411c7mD","title":"<em class=\"keyword\">三体</em> 解说","pic":"http://i0.hdslb.com/a.jpg",
+               "duration":"12:34","pubdate":1700000000,"tname":"影视","owner":{"name":"某人"},"stat":{"view":12345},
+               "cid":111},
+              {"bvid":"","title":"没有 bvid 的脏数据"},
+              {"bvid":"BV1yy411c7mE","title":"长片","duration":"1:02:03","owner":{"name":"某人"}}
+            ]}}
+        """.trimIndent()
+        val videos = api("wbi/search/type" to payload).search("三体", 1)
+
+        assertEquals(2, videos.size, "没有 bvid 的条目必须被丢掉，否则点开就是死链")
+        assertEquals("三体 解说", videos.first().title, "高亮标签要剥掉，不能直接显示给用户")
+        assertEquals(754, videos.first().durationSec, "12:34 = 754 秒")
+        assertEquals(3_723, videos[1].durationSec, "1:02:03 必须按三段解析成 3723 秒")
+    }
+
+    @Test
+    fun `server filter params ride along with the search request`() = runTest {
+        val transport = FakeTransport(
+            listOf(finger, nav, "wbi/search/type" to """{"code":0,"data":{"result":[]}}"""),
+        )
+        val api = BiliApi(WeftHttp(transport))
+        api.search("动画", 1, SearchFilter(maxDurationSec = 600, sort = SearchSort.Views))
+
+        val url = transport.calls.last { it.url.contains("search/type") }.url
+        assertTrue(url.contains("duration=1"), "十分钟档必须进请求，实际 $url")
+        assertTrue(url.contains("order=click"), "按播放排序必须进请求，实际 $url")
+        assertTrue(url.contains("w_rid="), "缺签名会被风控当爬虫，实际 $url")
+    }
+
+    @Test
+    fun `real pagelist yields ordered episodes`() = runTest {
+        val pages = api("x/player/pagelist" to resource("pagelist_sample.json")).pages("BV1WEmXzoEGc")
+
+        assertEquals(1, pages.size)
+        val page = pages.single()
+        assertEquals(44_515_330_719, page.cid)
+        assertEquals(1, page.index, "index 从 1 开始，选集列表靠它排序")
+        assertEquals(190, page.durationSec)
+        assertTrue(page.title.isNotBlank())
+    }
+
+    @Test
+    fun `playurl keeps the platform cap and offers a real downgrade`() = runTest {
+        // 同一端点按 qn 返回不同清晰度：真实平台对 qn=80 只给 64，对 qn=32 给 16
+        val stream = api(
+            "qn=80" to resource("playurl_sample.json"),
+            "qn=32" to resource("playurl_low_sample.json"),
+        ).stream("BV1WEmXzoEGc", 44_515_330_719)
+
+        // 请求 qn=80，上游只给 64：不假装拿到了 1080P
+        assertEquals(720, stream.candidates.first().height, "上游只给 720P 时就只能标 720P")
+        assertEquals(189_930L, stream.durationMs, "timelength 是毫秒，不能当秒用")
+        assertTrue(stream.candidates.first().url.startsWith("http"), "取流地址必须是可直接播放的绝对地址")
+        assertTrue(
+            stream.candidates.size >= 2,
+            "只给一条候选就没有降级空间，720 打不开时用户只能看到黑屏",
+        )
+        val heights = stream.candidates.mapNotNull { it.height }
+        assertEquals(stream.candidates.size, heights.size, "每条候选都得标清晰度，否则降级顺序不可判断")
+        assertTrue(
+            heights.zipWithNext().all { (a, b) -> a > b },
+            "候选必须从高到低，播放器按顺序试",
+        )
+    }
+
+    @Test
+    fun `playurl failures are distinguished instead of lumped together`() = runTest {
+        fun failing(code: Int, message: String) = api(
+            "x/player/playurl" to """{"code":$code,"message":"$message","ttl":1}""",
+        )
+
+        assertFailsWith<ProviderError.RegionBlocked> { failing(-403, "抱歉").stream("BV1", 1) }
+        assertFailsWith<ProviderError.RegionBlocked> { failing(-10403, "地区限制").stream("BV1", 1) }
+        assertFailsWith<ProviderError.NotFound> { failing(-404, "啥都木有").stream("BV1", 1) }
+        assertFailsWith<ProviderError.UpstreamChanged> { failing(87008, "未知").stream("BV1", 1) }
+    }
+
+    @Test
+    fun `risk control on a list maps to rate limited not to empty`() = runTest {
+        assertFailsWith<ProviderError.RateLimited> {
+            api("x/web-interface/popular" to """{"code":-412,"message":"请求被拦截","ttl":1}""").popular()
+        }
+    }
+}

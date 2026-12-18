@@ -1,0 +1,192 @@
+package dev.waylon.weft.tv.ui
+
+import dev.waylon.weft.core.model.Capability
+import dev.waylon.weft.core.model.Container
+import dev.waylon.weft.core.model.FeedPage
+import dev.waylon.weft.core.model.FeedSection
+import dev.waylon.weft.core.model.MediaDetail
+import dev.waylon.weft.core.model.MediaId
+import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.model.PlaybackCandidate
+import dev.waylon.weft.core.model.PlaybackSpec
+import dev.waylon.weft.core.model.Quality
+import dev.waylon.weft.core.provider.ProviderHub
+import dev.waylon.weft.core.provider.VideoProvider
+import dev.waylon.weft.core.store.HistoryEntry
+import dev.waylon.weft.core.store.WeftStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import okio.Path.Companion.toPath
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import kotlin.random.Random
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * 首页与"我的"：聚合的容错边界 + 本地列表的增删。
+ *
+ * 首页最怕的是"一屏空白 + 一句看不出原因的话"：
+ * 没启用源、源全挂、有历史但没新内容，这三种要给出三种不同的落点。
+ */
+class HomeAndMineViewModelTest {
+
+    private val dispatcher = StandardTestDispatcher()
+
+    @Before
+    fun setUp() = Dispatchers.setMain(dispatcher)
+
+    @After
+    fun tearDown() = Dispatchers.resetMain()
+
+    private class FakeProvider(
+        override val id: String = "fake",
+        private val sections: List<FeedSection> = emptyList(),
+        private val fail: Boolean = false,
+    ) : VideoProvider {
+
+        override val displayName: String = "假源"
+        override val capabilities: Set<Capability> = setOf(Capability.FEED, Capability.SEARCH)
+
+        override suspend fun home(): List<FeedSection> {
+            if (fail) error("首页炸了")
+            return sections
+        }
+
+        override suspend fun search(query: String, page: Int): FeedPage = FeedPage(emptyList())
+        override suspend fun detail(id: MediaId): MediaDetail = MediaDetail(id = id, title = id.value)
+        override suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec =
+            PlaybackSpec(listOf(PlaybackCandidate("https://x/y.mp4", Container.PROGRESSIVE)))
+    }
+
+    private fun store() = WeftStore(
+        "/tmp/weft-home-test-${Random.nextLong()}".toPath(),
+        nowMs = { 7_000L },
+    )
+
+    private fun section(key: String, count: Int) = FeedSection(
+        key = key,
+        title = "分区 $key",
+        items = (1..count).map { MediaItem(MediaId("fake", "$key-$it"), "$key 第 $it 条") },
+    )
+
+    @Test
+    fun `home renders sections and counts active sources`() = runTest(dispatcher) {
+        val provider = FakeProvider(sections = listOf(section("hot", 3), section("rank", 2)))
+        val hub = ProviderHub(listOf(provider), enabledIds = { setOf("fake") })
+        val viewModel = HomeViewModel(hub, store())
+
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals(listOf("fake/hot", "fake/rank"), state.sections.map { it.key }, "跨源聚合后 key 带源前缀，滚动位置才不串")
+        assertEquals(1, state.activeSources)
+        assertNull(state.error)
+    }
+
+    @Test
+    fun `history alone keeps the home page out of the error state`() = runTest(dispatcher) {
+        val store = store()
+        store.load()
+        store.recordProgress(
+            HistoryEntry(providerId = "fake", mediaId = "BV1", title = "看过的片子", positionMs = 60_000, durationMs = 600_000),
+        )
+        // 源一个分区都给不出
+        val hub = ProviderHub(listOf(FakeProvider(fail = true)), enabledIds = { setOf("fake") })
+        val viewModel = HomeViewModel(hub, store)
+
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertTrue(state.sections.isEmpty())
+        assertEquals(listOf("看过的片子"), state.continueWatching.map { it.title })
+        assertNull(state.error, "有续播内容就不算空页面，不该报错")
+    }
+
+    @Test
+    fun `no enabled source says exactly what to do`() = runTest(dispatcher) {
+        val hub = ProviderHub(listOf(FakeProvider()), enabledIds = { emptySet() })
+        val viewModel = HomeViewModel(hub, store())
+
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        val message = viewModel.state.value.error
+        assertTrue(message != null && message.contains("源管理"), "空页面必须指路，实际：$message")
+    }
+
+    @Test
+    fun `sources all failing points at the network`() = runTest(dispatcher) {
+        val hub = ProviderHub(listOf(FakeProvider(fail = true)), enabledIds = { setOf("fake") })
+        val viewModel = HomeViewModel(hub, store())
+
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        val message = viewModel.state.value.error
+        assertTrue(message != null && message.contains("网络"), "全挂了要说网络，而不是让用户以为片库空了，实际：$message")
+    }
+
+    // --- 我的 ---------------------------------------------------------------
+
+    @Test
+    fun `mine reflects favorites and history and can clear them`() = runTest(dispatcher) {
+        val store = store()
+        val viewModel = MineViewModel(store)
+        val collector = launch { viewModel.state.collect {} }
+        advanceUntilIdle()
+
+        store.load()
+        store.recordProgress(
+            HistoryEntry(providerId = "fake", mediaId = "BV1", title = "看过的", positionMs = 1_000, durationMs = 9_000),
+        )
+        store.toggleFavorite(
+            dev.waylon.weft.core.store.FavoriteEntry(providerId = "fake", mediaId = "BV2", title = "收藏的"),
+        )
+        advanceUntilIdle()
+
+        assertEquals(listOf("看过的"), viewModel.state.value.history.map { it.title })
+        assertEquals(listOf("收藏的"), viewModel.state.value.favorites.map { it.title })
+
+        viewModel.clearHistory()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.history.isEmpty())
+        assertEquals(1, viewModel.state.value.favorites.size, "清历史不该动收藏")
+
+        viewModel.removeFavorite(viewModel.state.value.favorites.single())
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.favorites.isEmpty())
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `removing one history entry keeps the rest in order`() = runTest(dispatcher) {
+        val store = store()
+        val viewModel = MineViewModel(store)
+        val collector = launch { viewModel.state.collect {} }
+        advanceUntilIdle()
+
+        store.load()
+        // 更新时刻决定顺序：后看的在前
+        store.recordProgress(HistoryEntry(providerId = "fake", mediaId = "A", title = "A", positionMs = 1_000, durationMs = 9_000))
+        store.recordProgress(HistoryEntry(providerId = "fake", mediaId = "B", title = "B", positionMs = 1_000, durationMs = 9_000))
+        advanceUntilIdle()
+        assertEquals(listOf("B", "A"), viewModel.state.value.history.map { it.title })
+
+        viewModel.removeHistory(viewModel.state.value.history.first())
+        advanceUntilIdle()
+        assertEquals(listOf("A"), viewModel.state.value.history.map { it.title })
+
+        collector.cancel()
+    }
+}

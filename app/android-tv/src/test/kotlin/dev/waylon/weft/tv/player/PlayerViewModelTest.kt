@@ -1,0 +1,327 @@
+package dev.waylon.weft.tv.player
+
+import dev.waylon.weft.core.model.Capability
+import dev.waylon.weft.core.model.Container
+import dev.waylon.weft.core.model.DanmakuComment
+import dev.waylon.weft.core.model.FeedSection
+import dev.waylon.weft.core.model.MediaDetail
+import dev.waylon.weft.core.model.MediaId
+import dev.waylon.weft.core.model.PlaybackCandidate
+import dev.waylon.weft.core.model.PlaybackSpec
+import dev.waylon.weft.core.model.Quality
+import dev.waylon.weft.core.model.SubtitleCue
+import dev.waylon.weft.core.model.SubtitleDocument
+import dev.waylon.weft.core.playback.PlaybackFailure
+import dev.waylon.weft.core.provider.DanmakuProvider
+import dev.waylon.weft.core.provider.ProviderHub
+import dev.waylon.weft.core.provider.SubtitleProvider
+import dev.waylon.weft.core.provider.VideoProvider
+import dev.waylon.weft.core.store.WeftStore
+import dev.waylon.weft.tv.di.PlayerEpisode
+import dev.waylon.weft.tv.di.PlayerRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import okio.Path.Companion.toPath
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import kotlin.random.Random
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * 播放页状态机。
+ *
+ * 这里钉的是几条"错了用户就直接看不了"的规矩：
+ * 续播位置不能被降级冲掉、播完必须落 0 而不是片尾、直播不该写进度、
+ * 设置里的清晰度上限必须真的传下去。这些都不需要设备就能证明。
+ */
+class PlayerViewModelTest {
+
+    private val dispatcher = StandardTestDispatcher()
+
+    @Before
+    fun setUp() = Dispatchers.setMain(dispatcher)
+
+    @After
+    fun tearDown() = Dispatchers.resetMain()
+
+    private class FakeProvider(
+        private val heights: List<Int> = listOf(1080, 720, 480),
+        private val resolveFails: Boolean = false,
+        private val live: Boolean = false,
+        private val danmaku: List<DanmakuComment> = emptyList(),
+        private val subtitles: List<SubtitleDocument> = emptyList(),
+    ) : VideoProvider, DanmakuProvider, SubtitleProvider {
+
+        override val id: String = "fake"
+        override val displayName: String = "假源"
+        override val capabilities: Set<Capability> = setOf(Capability.FEED, Capability.DANMAKU, Capability.SUBTITLE)
+
+        var lastQuality: Quality? = null
+        var danmakuCalls: Int = 0
+
+        override suspend fun home(): List<FeedSection> = emptyList()
+
+        override suspend fun search(query: String, page: Int) = dev.waylon.weft.core.model.FeedPage(emptyList())
+        override suspend fun detail(id: MediaId): MediaDetail = MediaDetail(id = id, title = id.value)
+
+        override suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec {
+            lastQuality = quality
+            if (resolveFails) error("取流失败")
+            return PlaybackSpec(
+                candidates = heights.map {
+                    PlaybackCandidate("https://x/$it.mp4", Container.PROGRESSIVE, height = it)
+                },
+                durationMs = 600_000,
+                isLive = live,
+                subtitles = emptyList(),
+            )
+        }
+
+        override suspend fun danmaku(id: MediaId): List<DanmakuComment> {
+            danmakuCalls++
+            return danmaku
+        }
+
+        override suspend fun subtitles(id: MediaId): List<SubtitleDocument> = subtitles
+    }
+
+    private fun store() = WeftStore(
+        "/tmp/weft-player-test-${Random.nextLong()}".toPath(),
+        nowMs = { 1_000L },
+    )
+
+    private fun request(positionMs: Long = 0, episodes: List<PlayerEpisode> = emptyList(), episodeId: String? = null) =
+        PlayerRequest(
+            mediaId = MediaId("fake", "BV1"),
+            episodeId = episodeId,
+            title = "测试片",
+            positionMs = positionMs,
+            episodes = episodes,
+        )
+
+    private fun vm(
+        provider: FakeProvider = FakeProvider(),
+        request: PlayerRequest = request(),
+        store: WeftStore = store(),
+    ): Triple<PlayerViewModel, WeftStore, FakeProvider> {
+        val hub = ProviderHub(listOf(provider), enabledIds = { setOf(provider.id) })
+        return Triple(PlayerViewModel(hub, store, request), store, provider)
+    }
+
+    // --- 起播 ---------------------------------------------------------------
+
+    @Test
+    fun `candidates arrive high to low and the playhead is honored`() = runTest(dispatcher) {
+        val (viewModel, _, _) = vm(request = request(positionMs = 120_000))
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertFalse(state.loading)
+        assertEquals(listOf(1080, 720, 480), state.candidates.map { it.height }, "必须从高到低排，播放器按序试")
+        assertEquals(0, state.index, "默认从最高档起播")
+        assertEquals(120_000, state.startPositionMs, "从历史点进来要接着看，不是从头")
+        assertEquals("1080p", state.qualityLabel)
+    }
+
+    @Test
+    fun `the quality setting actually reaches the provider`() = runTest(dispatcher) {
+        val store = store()
+        val (viewModel, _, provider) = vm(store = store)
+        advanceUntilIdle()
+        // 用户改成 720p 之后再进页面
+        store.load()
+        store.updateSettings { it.copy(maxQuality = Quality.HD) }
+        viewModel.load()
+        advanceUntilIdle()
+
+        assertEquals(Quality.HD, provider.lastQuality, "设置里的清晰度上限以前是摆设，现在必须真的传下去")
+        assertEquals(listOf(720, 480), viewModel.state.value.candidates.map { it.height })
+    }
+
+    @Test
+    fun `resolve failure is reported instead of showing an empty player`() = runTest(dispatcher) {
+        val (viewModel, _, _) = vm(FakeProvider(resolveFails = true))
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertFalse(state.loading)
+        assertNotNull(state.error, "取流失败必须说出来，不能留一块黑屏")
+        assertTrue(state.candidates.isEmpty())
+    }
+
+    // --- 降级 ---------------------------------------------------------------
+
+    @Test
+    fun `falling back keeps the playhead where the user was`() = runTest(dispatcher) {
+        val (viewModel, _, _) = vm()
+        advanceUntilIdle()
+        viewModel.updatePosition(95_000)
+
+        // 网络错误先在同一条上自愈一次，再失败才换候选——这是刻意的，别改成一次就换
+        viewModel.onFailure(PlaybackFailure.NETWORK)
+        advanceUntilIdle()
+        assertEquals(0, viewModel.state.value.index, "同一条候选先重试一次")
+        assertEquals(1, viewModel.state.value.attempt)
+
+        viewModel.onFailure(PlaybackFailure.NETWORK)
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals(1, state.index, "重试也用完了才换下一条候选")
+        assertEquals(95_000, state.startPositionMs, "降级不能把进度冲回 0")
+        assertNull(state.error, "还有候选可试时不该报错")
+    }
+
+    @Test
+    fun `manual quality switch resets the attempt counter`() = runTest(dispatcher) {
+        val (viewModel, _, _) = vm()
+        advanceUntilIdle()
+        viewModel.onFailure(PlaybackFailure.DECODER_INIT)
+        advanceUntilIdle()
+
+        viewModel.selectCandidate(2)
+        advanceUntilIdle()
+
+        assertEquals(2, viewModel.state.value.index)
+        assertEquals(0, viewModel.state.value.attempt, "用户自己选的档位要重新试满次数")
+    }
+
+    @Test
+    fun `drm failure says so instead of blaming the network`() = runTest(dispatcher) {
+        val (viewModel, _, _) = vm(FakeProvider(heights = listOf(1080)))
+        advanceUntilIdle()
+
+        viewModel.onFailure(PlaybackFailure.DRM)
+        advanceUntilIdle()
+
+        val message = assertNotNull(viewModel.state.value.error)
+        assertTrue(message.contains("DRM"), "受保护内容要明说，实际：$message")
+    }
+
+    // --- 进度写入 ------------------------------------------------------------
+
+    @Test
+    fun `finishing writes position zero so next visit starts over`() = runTest(dispatcher) {
+        val (viewModel, store, _) = vm()
+        advanceUntilIdle()
+
+        viewModel.markFinished(durationMs = 600_000)
+        advanceUntilIdle()
+
+        val entry = store.history.value.single()
+        assertEquals(0, entry.positionMs, "写成片尾的话，下次点开就等于直接结束")
+        assertEquals(600_000, entry.durationMs)
+        assertEquals("测试片", entry.title)
+    }
+
+    @Test
+    fun `progress writes are throttled but not to the point of losing the position`() = runTest(dispatcher) {
+        val (viewModel, store, _) = vm()
+        advanceUntilIdle()
+
+        viewModel.saveProgress(positionMs = 10_000, durationMs = 600_000)
+        advanceUntilIdle()
+        assertEquals(10_000, store.history.value.single().positionMs)
+
+        // 三秒内的抖动不写盘
+        viewModel.saveProgress(positionMs = 11_500, durationMs = 600_000)
+        advanceUntilIdle()
+        assertEquals(10_000, store.history.value.single().positionMs)
+
+        viewModel.saveProgress(positionMs = 20_000, durationMs = 600_000)
+        advanceUntilIdle()
+        assertEquals(20_000, store.history.value.single().positionMs)
+    }
+
+    @Test
+    fun `live streams never write progress`() = runTest(dispatcher) {
+        val (viewModel, store, _) = vm(FakeProvider(live = true))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isLive)
+
+        viewModel.saveProgress(positionMs = 30_000, durationMs = 600_000)
+        viewModel.markFinished(durationMs = 600_000)
+        advanceUntilIdle()
+
+        assertTrue(store.history.value.isEmpty(), "直播没有「看到哪」这回事，写进历史只会污染首页")
+    }
+
+    // --- 连播 ---------------------------------------------------------------
+
+    @Test
+    fun `autoplay hands over the next episode only when enabled`() = runTest(dispatcher) {
+        val episodes = listOf(PlayerEpisode("e1", "第 1 话"), PlayerEpisode("e2", "第 2 话"))
+        val (viewModel, store, _) = vm(request = request(episodeId = "e1", episodes = episodes))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.hasNext, "有下一集时结束面板要给入口")
+
+        val next = assertNotNull(viewModel.nextRequest())
+        assertEquals("e2", next.episodeId)
+        assertEquals(0, next.positionMs, "下一集从头开始")
+
+        store.load()
+        store.updateSettings { it.copy(autoplayNext = false) }
+        viewModel.load()
+        advanceUntilIdle()
+        assertNull(viewModel.nextRequest(), "关掉自动连播就不该自己切")
+    }
+
+    // --- 弹幕与字幕 ----------------------------------------------------------
+
+    @Test
+    fun `danmaku fills hot moments once the real duration is known`() = runTest(dispatcher) {
+        // 600 秒的视频，弹幕在第 5 分钟堆了一大坨
+        val comments = (0 until 60).map {
+            DanmakuComment(progressMs = 300_000L + it * 100, text = "高能 $it")
+        } + (0 until 5).map { DanmakuComment(progressMs = 20_000L + it * 100, text = "开场 $it") }
+
+        val (viewModel, _, _) = vm(FakeProvider(danmaku = comments))
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals(comments.size, state.danmaku.size)
+        assertTrue(state.hotMoments.isNotEmpty(), "弹幕密度差这么明显，热点不该是空的")
+        assertTrue(
+            state.hotMoments.first().startMs in 290_000..300_000,
+            "热点应落在第 5 分钟那一窗（落点会往前让 3 秒），实际 ${state.hotMoments.first().startMs}",
+        )
+    }
+
+    @Test
+    fun `turning danmaku off means no request at all`() = runTest(dispatcher) {
+        val store = store()
+        store.load()
+        store.setDanmakuEnabled(false)
+
+        val (viewModel, _, provider) = vm(FakeProvider(danmaku = emptyList()), store = store)
+        advanceUntilIdle()
+
+        assertEquals(0, provider.danmakuCalls, "关掉了就别再为看不见的弹幕付流量")
+        assertFalse(viewModel.state.value.danmakuEnabled)
+    }
+
+    @Test
+    fun `subtitle documents land in state and resolve by time`() = runTest(dispatcher) {
+        val document = SubtitleDocument(
+            language = "zh",
+            label = "中文",
+            cues = listOf(SubtitleCue(1_000, 3_000, "第一句"), SubtitleCue(5_000, 7_000, "第二句")),
+        )
+        val (viewModel, _, _) = vm(FakeProvider(subtitles = listOf(document)))
+        advanceUntilIdle()
+
+        val docs = viewModel.state.value.subtitleDocuments
+        assertEquals(1, docs.size)
+        assertEquals("第一句", docs.single().cueAt(2_000)?.text)
+        assertNull(docs.single().cueAt(4_000), "字幕之间的空档不该显示上一条")
+    }
+}

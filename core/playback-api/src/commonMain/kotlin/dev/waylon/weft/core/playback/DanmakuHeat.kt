@@ -33,6 +33,9 @@ object DanmakuHeat {
     /** 开头的窗口通常弹幕最多（开场刷屏），不当作高能点：用户本来就从 0 开始看。 */
     private const val SKIP_HEAD_MS: Long = 60_000
 
+    /** 少于这么多窗口时，中位数不足以当基准，改用绝对下限。 */
+    private const val MIN_BUCKETS_FOR_MEDIAN = 4
+
     fun peaks(
         danmaku: List<DanmakuComment>,
         windowMs: Long = DEFAULT_WINDOW_MS,
@@ -53,7 +56,10 @@ object DanmakuHeat {
         // 结果第二个爆点反而被判成"平均水平"漏掉。中位数对稀疏与长视频都稳。
         val sortedCounts = buckets.values.sorted()
         val median = sortedCounts[sortedCounts.size / 2].toDouble()
-        val floor = maxOf(3.0, median * 2.0)
+        // 桶太少时中位数没有意义：全场只有一个爆点的话，它自己就是中位数，
+        // floor 于是变成"峰值的两倍"，结论永远是"没有高能"。
+        // 这时退回绝对下限（30 秒内 3 条），短片和单爆点视频才判得出来。
+        val floor = if (sortedCounts.size < MIN_BUCKETS_FOR_MEDIAN) 3.0 else maxOf(3.0, median * 2.0)
         val candidates = buckets.entries
             .filter { it.value >= floor }
             .sortedByDescending { it.value }
