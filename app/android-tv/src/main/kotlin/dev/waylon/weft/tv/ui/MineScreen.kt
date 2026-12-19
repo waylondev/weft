@@ -37,7 +37,7 @@ import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.InlineHint
 import dev.waylon.weft.ui.tv.PosterCard
 import dev.waylon.weft.ui.tv.WeftButton
-import dev.waylon.weft.ui.tv.WideCard
+import dev.waylon.weft.ui.tv.HistoryCard
 
 @Composable
 fun MineScreen(
@@ -103,18 +103,7 @@ fun MineScreen(
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 state.history.forEach { item ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        WideCard(item = item, onClick = { onResume(item) })
-                        Spacer(Modifier.width(18.dp))
-                        Column {
-                            Text(item.title, style = WeftType.Body, color = WeftColors.TextPrimary)
-                            Text(
-                                text = "还剩 ${"%.0f".format((1f - (item.progress ?: 0f)) * 100)}%",
-                                style = WeftType.Mono,
-                                color = WeftColors.TextSecondary,
-                            )
-                        }
-                    }
+                    HistoryCard(item = item, onClick = { onResume(item) })
                 }
             }
         }

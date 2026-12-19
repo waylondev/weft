@@ -214,3 +214,37 @@ fun LiveBadge(modifier: Modifier = Modifier) {
         Text(text = "LIVE", style = WeftType.Mono, color = Color.White)
     }
 }
+
+/**
+ * 观看记录卡：宽卡 + 右上角「剩余 mm:ss」。
+ *
+ * 之前「我的」页把片名又写在卡片右边一遍，等于同一句话出现两次；
+ * 真正需要一眼看到的是"还剩多少"，所以把它压成一个角标，卡片本身不动。
+ */
+@Composable
+fun HistoryCard(
+    item: MediaItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onFocused: (Boolean) -> Unit = {},
+) {
+    Box(modifier = modifier.width(WeftDimen.WideCardWidth).height(WeftDimen.WideCardHeight)) {
+        WideCard(item = item, onClick = onClick, onFocused = onFocused)
+        val remainingMs = item.durationMs
+            ?.takeIf { it > 0 }
+            ?.let { (it * (1f - (item.progress ?: 0f))).toLong() }
+            ?.takeIf { it > 1_000 }
+        if (remainingMs != null) {
+            val totalSec = remainingMs / 1000
+            val label = if (totalSec >= 3600) {
+                "%d:%02d:%02d".format(totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60)
+            } else {
+                "%d:%02d".format(totalSec / 60, totalSec % 60)
+            }
+            Badge(
+                text = "剩余 $label",
+                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+            )
+        }
+    }
+}

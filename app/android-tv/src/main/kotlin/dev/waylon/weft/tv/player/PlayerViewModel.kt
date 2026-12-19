@@ -97,6 +97,9 @@ class PlayerViewModel(
                     session = PlaybackSession().ready(plan)
                     _state.update {
                         it.copy(
+                            // 片名以解析结果为准：外部直达（--es dest play:...）这类入口
+                            // 传不进来标题，落库若还用占位串，历史里就写进一条"调试直达"。
+                            title = spec.title?.takeIf { t -> t.isNotBlank() } ?: request.title,
                             loading = false,
                             candidates = plan,
                             index = 0,
@@ -191,7 +194,7 @@ class PlayerViewModel(
         val entry = HistoryEntry(
             providerId = request.mediaId.providerId,
             mediaId = request.mediaId.value,
-            title = request.mediaTitle,
+            title = historyTitle(),
             posterUrl = request.coverUrl,
             episodeId = request.episodeId,
             episodeTitle = request.episodeTitle,
@@ -229,6 +232,9 @@ class PlayerViewModel(
         if (positionMs > 0) livePositionMs = positionMs
     }
 
+    private fun historyTitle(): String =
+        request.mediaTitle.takeIf { it.isNotBlank() } ?: _state.value.title
+
     /** 每 10 秒与退出时各落一次，避免频繁写盘。 */
     fun saveProgress(positionMs: Long, durationMs: Long) {
         if (_state.value.isLive) return
@@ -241,7 +247,7 @@ class PlayerViewModel(
                 HistoryEntry(
                     providerId = request.mediaId.providerId,
                     mediaId = request.mediaId.value,
-                    title = request.mediaTitle,
+                    title = historyTitle(),
                     posterUrl = request.coverUrl,
                     episodeId = request.episodeId,
                     episodeTitle = episodeTitle,

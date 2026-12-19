@@ -42,7 +42,7 @@ object DeepLink {
                 Destination.Home,
                 Destination.Detail(mediaId(arg)),
                 Destination.Player(
-                    PlayerRequest(mediaId = mediaId(arg), episodeId = null, title = "调试直达"),
+                    PlayerRequest(mediaId = mediaId(arg), episodeId = null, title = ""),
                 ),
             )
             else -> listOf(Destination.Home)
