@@ -56,12 +56,14 @@ internal fun PlayerEngine(
     onTick: (ExoPlayer) -> Unit,
     onPlaybackState: (Int) -> Unit,
     onPausedWhileReady: () -> Unit,
+    onFirstFrame: () -> Unit = {},
     onError: (PlaybackFailure) -> Unit,
     onEnded: () -> Unit,
 ) {
     val context = LocalContext.current
     val latestEnded = rememberUpdatedState(endedState)
     val latestOnTick = rememberUpdatedState(onTick)
+    val latestOnFirstFrame = rememberUpdatedState(onFirstFrame)
 
     // 当前 player 的引用，供 500ms 轮询使用
     val currentPlayer = remember { arrayOfNulls<ExoPlayer>(1) }
@@ -102,6 +104,7 @@ internal fun PlayerEngine(
                     renderTimeMs: Long,
                 ) {
                     Diag.markFirstFrame()
+                    latestOnFirstFrame.value()
                 }
 
                 override fun onDroppedVideoFrames(

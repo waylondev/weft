@@ -158,6 +158,9 @@ fun PlayerScreen(
     // 播完且没有下一集时给一个明确的落点，而不是黑屏停在那儿
     var ended by remember { mutableStateOf(false) }
     // 已经出过画面：之后偶尔的缓冲不该再弹居中的大转圈，否则"明明在放却在转圈"
+    // 注意不能用 videoFormat.height 判断——轨道一就绪就有高度，但解码器可能还没吐出第一帧，
+    // 那段时间屏幕是全黑的，必须继续显示居中进度，而不是角落里一枚小胶囊。
+    var hasFrame by remember { mutableStateOf(false) }
 
     fun togglePlay() {
         if (playWhenReady) player?.pause() else player?.play()
@@ -394,6 +397,9 @@ fun PlayerScreen(
 
     var tickCount by remember { mutableIntStateOf(0) }
 
+    // 换集/重试时重新回到"还没画面"的状态
+    LaunchedEffect(state.index, state.attempt) { hasFrame = false }
+
     PlayerEngine(
         candidate = state.candidate,
         loading = state.loading,
@@ -418,6 +424,7 @@ fun PlayerScreen(
         },
         onPlaybackState = { playbackState -> buffering = playbackState == Player.STATE_BUFFERING },
         onPausedWhileReady = { controlsVisible = true },
+        onFirstFrame = { hasFrame = true },
         onError = vm::onFailure,
         onEnded = {
             vm.markFinished(durationMs)
@@ -633,13 +640,13 @@ fun PlayerScreen(
         // 判定用 renderedHeight 而不是"播放位置前进"：软解时音频时钟会先跑起来，
         // 位置在走、画面还没出来，那时候角落一枚小胶囊配全黑画面，看起来就像挂了。
         if (buffering && !state.loading && state.error == null && hudText == null) {
-            if (renderedHeight <= 0) {
+            if (!hasFrame) {
                 LoadingPane(label = "正在缓冲…")
             } else {
                 BufferingPill(
                     Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 48.dp, bottom = 214.dp),
+                        .padding(start = 48.dp, bottom = 108.dp),
                 )
             }
         }

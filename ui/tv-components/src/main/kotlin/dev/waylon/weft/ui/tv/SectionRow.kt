@@ -81,6 +81,7 @@ fun SectionRow(
         val showBadges = shouldShowBadges(items)
         LazyRow(
             state = listState,
+            modifier = Modifier.edgeFadeRight(),
             horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
         ) {

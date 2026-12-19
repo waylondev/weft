@@ -63,6 +63,7 @@ import dev.waylon.weft.ui.tv.MetaChip
 import dev.waylon.weft.ui.tv.PosterArt
 import dev.waylon.weft.ui.tv.SectionRow
 import dev.waylon.weft.ui.tv.WeftButton
+import dev.waylon.weft.ui.tv.edgeFadeRight
 import dev.waylon.weft.ui.tv.WideCard
 import dev.waylon.weft.tv.ui.LocalUiScale
 import kotlinx.coroutines.delay
@@ -133,6 +134,7 @@ fun HomeScreen(
                         SectionHeader(title = "继续观看", count = state.continueWatching.size)
                         Spacer(Modifier.height(18.dp))
                         LazyRow(
+                            modifier = Modifier.edgeFadeRight(),
                             horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
                         ) {
