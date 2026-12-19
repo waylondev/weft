@@ -568,8 +568,7 @@ fun PlayerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
-            .then(gestureModifier),
+            .background(Color.Black),
     ) {
         AndroidView(
             factory = { ctx ->
@@ -590,6 +589,14 @@ fun PlayerScreen(
             },
             modifier = Modifier.fillMaxSize(),
         )
+
+        // 手势层必须显式叠在视频之上。
+        //
+        // 视频是 SurfaceView（独立 surface，位于窗口之下），Compose 画在它上面没问题，
+        // 但触摸命中测试会先落到这个 AndroidView 上——把 pointerInput 挂在外层 Box 上，
+        // 手机上点画面毫无反应（电视用遥控器，根本不会暴露这个问题）。
+        // 单独放一层透明 Box 承接手势，控制层再叠在它之上，两层各司其职。
+        Box(modifier = Modifier.fillMaxSize().then(gestureModifier))
 
         val customSubtitle = state.subtitleDocuments.getOrNull(customSubtitleIndex)
         if (customSubtitle != null && state.error == null) {
