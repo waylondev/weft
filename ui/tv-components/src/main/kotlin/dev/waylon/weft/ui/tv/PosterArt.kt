@@ -9,12 +9,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -26,6 +33,11 @@ import dev.waylon.weft.ui.tokens.WeftColors
 /**
  * 封面。没有图时不放占位灰块，而是按标题哈希生成一张「字体海报」：
  * 同一内容永远同一配色，视觉上像设计过的封面，而不是加载失败。
+ *
+ * 字体海报常驻底层、网络图叠在上面淡入：
+ * 之前是「有 url 就只画 AsyncImage」，一旦这张图下载失败（B 站图床对部分 UA/Referer
+ * 会 403）或首屏还没解码完，整块区域就是纯黑——首页 Hero 上表现为右侧一大片空洞。
+ * 现在最差情况也只是先看到设计过的底图，图到了再盖上去。
  */
 @Composable
 fun PosterArt(
@@ -34,15 +46,23 @@ fun PosterArt(
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier) {
+        TypographicArt(title = title, modifier = Modifier.fillMaxSize())
         if (!imageUrl.isNullOrBlank()) {
+            var landed by remember(imageUrl) { mutableStateOf(false) }
+            val fade by animateFloatAsState(
+                targetValue = if (landed) 1f else 0f,
+                animationSpec = tween(320),
+                label = "posterFade",
+            )
             AsyncImage(
                 model = imageUrl,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+                onSuccess = { landed = true },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = fade },
             )
-        } else {
-            TypographicArt(title = title, modifier = Modifier.fillMaxSize())
         }
     }
 }

@@ -18,6 +18,16 @@ data class HistoryEntry(
 ) {
     val key: String get() = "$providerId:$mediaId"
 
+    /**
+     * 能不能显示在「继续观看」里。
+     *
+     * 老版本把调试直达（`play:` 路由没有标题）的空白标题写进了历史，
+     * 首页那一行就会出现一张名叫「调试直达」的卡。启动时直接滤掉，
+     * 脏数据不需要用户自己去清。
+     */
+    val isDisplayable: Boolean
+        get() = mediaId.isNotBlank() && title.isNotBlank() && title !in LEGACY_PLACEHOLDERS
+
     val progress: Float
         get() = if (durationMs <= 0) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
 
@@ -30,6 +40,11 @@ data class HistoryEntry(
     fun resumePosition(): Long {
         if (durationMs <= 0 || positionMs <= 0) return 0
         return if (positionMs >= durationMs - 5_000) 0 else positionMs
+    }
+
+    companion object {
+        /** 老版本调试入口留下的占位标题。 */
+        private val LEGACY_PLACEHOLDERS = setOf("调试直达")
     }
 }
 

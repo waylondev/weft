@@ -58,7 +58,7 @@ class WeftStore(
     suspend fun load() = mutex.withLock {
         if (loaded.value) return@withLock
         fs.createDirectories(root)
-        _history.value = readList<HistoryEntry>(FILE_HISTORY)
+        _history.value = readList<HistoryEntry>(FILE_HISTORY).filter { it.isDisplayable }
         _favorites.value = readList<FavoriteEntry>(FILE_FAVORITES)
         _settings.value = read<AppSettings>(FILE_SETTINGS) ?: AppSettings()
         loaded.value = true
@@ -68,6 +68,7 @@ class WeftStore(
     suspend fun recordProgress(entry: HistoryEntry) = mutate {
         val stamped = entry.copy(updatedAt = nowMs())
         val next = (listOf(stamped) + _history.value.filterNot { it.key == stamped.key })
+            .filter { it.isDisplayable }
             .take(MAX_HISTORY)
         _history.value = next
         write(FILE_HISTORY, next)

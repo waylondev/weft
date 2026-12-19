@@ -140,7 +140,11 @@ fun WeftRoot(
     ) {
         NavRail(
             items = NAV_ITEMS,
-            selected = current.railKey ?: backStack.dropLast(1).lastOrNull()?.railKey ?: "home",
+            selected = when {
+                current.dimsRail -> null
+                current.railKey != null -> current.railKey
+                else -> backStack.dropLast(1).lastOrNull()?.railKey
+            },
             onSelect = { key ->
                 backStack.clear()
                 backStack.add(destinationOf(key))

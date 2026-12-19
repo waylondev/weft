@@ -57,7 +57,7 @@ private val ITEM_GAP = 6.dp
 @Composable
 fun NavRail(
     items: List<NavItem>,
-    selected: String,
+    selected: String?,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -73,8 +73,14 @@ fun NavRail(
         animationSpec = WeftMotion.focus(),
         label = "navPill",
     )
+    // 二级页（账号/诊断/AI）不属于任何导航段，selected 传 null：高亮块整体淡出，
+    // 而不是硬留在「设置」上——那会让人以为还停在设置页。
     val highlightAlpha by animateFloatAsState(
-        targetValue = if (focusedKey != null) 1f else 0.72f,
+        targetValue = when {
+            focusedKey != null -> 1f
+            selected == null -> 0f
+            else -> 0.72f
+        },
         animationSpec = WeftMotion.enter(),
         label = "navPillAlpha",
     )

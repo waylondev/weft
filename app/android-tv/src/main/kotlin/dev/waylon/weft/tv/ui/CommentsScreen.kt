@@ -209,7 +209,7 @@ private fun CommentCard(comment: MediaComment) {
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = comment.text,
+                    text = cleanCommentText(comment.text),
                     style = WeftType.Body,
                     color = WeftColors.TextPrimary,
                     maxLines = 4,

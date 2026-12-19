@@ -534,7 +534,17 @@ fun PlayerScreen(
                     controlsVisible = !controlsVisible
                     lastInteraction = System.currentTimeMillis()
                 },
-                onDoubleTap = { togglePlay() },
+                onDoubleTap = { at ->
+                    // 手机上没人会去够底部的「10 秒」按钮：左三分之一双击退、右三分之一双击进，
+                    // 中间双击暂停。电视端仍可用遥控器方向键，两条路径互不影响。
+                    val width = size.width.toFloat()
+                    val edge = width * DOUBLE_TAP_ZONE
+                    when {
+                        at.x < edge -> seekBy(-DOUBLE_TAP_SEEK_MS)
+                        at.x > width - edge -> seekBy(DOUBLE_TAP_SEEK_MS)
+                        else -> togglePlay()
+                    }
+                },
             )
         }
         .pointerInput(Unit) {
@@ -821,3 +831,9 @@ private fun remoteKeyOf(keyCode: Int): RemoteKey = when (keyCode) {
     android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> RemoteKey.Center
     else -> RemoteKey.Other
 }
+
+/** 双击快进的左右热区占屏宽比例。 */
+private const val DOUBLE_TAP_ZONE = 0.32f
+
+/** 双击一次进退的毫秒数，和遥控器「左右键」同量级。 */
+private const val DOUBLE_TAP_SEEK_MS = 10_000L

@@ -7,6 +7,14 @@ sealed interface Destination {
 
     val railKey: String?
 
+    /**
+     * 二级页是否让导航栏整体失去选中态。
+     *
+     * 账号/AI/诊断都是从「设置」进来的独立页，内容跟导航段没有对应关系；
+     * 把它们算到设置段上，左边就永远有一块高亮在「设置」，看起来像没跳页。
+     */
+    val dimsRail: Boolean get() = false
+
     data object Home : Destination {
         override val railKey: String = "home"
     }
@@ -30,16 +38,19 @@ sealed interface Destination {
     /** 扫码登录：挂在设置的子页，返回后回到设置。 */
     data object Account : Destination {
         override val railKey: String = "settings"
+        override val dimsRail: Boolean = true
     }
 
     /** AI 助手配置：挂在设置的子页，返回后回到设置。 */
     data object Ai : Destination {
         override val railKey: String = "settings"
+        override val dimsRail: Boolean = true
     }
 
     /** 真机自检：挂在设置的子页，返回后回到设置。 */
     data object Diagnostics : Destination {
         override val railKey: String = "settings"
+        override val dimsRail: Boolean = true
     }
 
     data class Detail(val mediaId: MediaId) : Destination {

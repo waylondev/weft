@@ -37,6 +37,17 @@ class WeftStoreTest {
     }
 
     @Test
+    fun legacyDebugPlaceholder_isNotRecordedNorShown() = runTest {
+        val store = WeftStore(tempRoot(), nowMs = { 7L })
+        store.load()
+        // 老版本 play: 路由没有标题，回退成「调试直达」写进了历史
+        store.recordProgress(entry("x").copy(title = "调试直达"))
+        store.recordProgress(entry("y").copy(title = "  "))
+        store.recordProgress(entry("z"))
+        assertEquals(listOf("z"), store.history.value.map { it.mediaId })
+    }
+
+    @Test
     fun recordProgress_deduplicatesAndKeepsLatestFirst() = runTest {
         val store = WeftStore(tempRoot(), nowMs = { 1L })
         store.load()
