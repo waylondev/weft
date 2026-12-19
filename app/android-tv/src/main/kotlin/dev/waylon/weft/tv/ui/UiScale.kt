@@ -2,6 +2,7 @@ package dev.waylon.weft.tv.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -19,16 +20,25 @@ import androidx.compose.ui.unit.Density
  *
  * 电视（高度 ≥540dp）与平板（≥500dp）保持 1.0，不改变已有观感。
  */
+/**
+ * 当前生效的界面缩放系数。默认 1.0（电视/平板）。
+ *
+ * 少数「必须占满一屏一定比例」的元素（首页 Hero）要按视觉高度算尺寸，
+ * 需要知道系数才能反算：布局尺寸 = 目标视觉尺寸 / 系数。
+ */
+val LocalUiScale = staticCompositionLocalOf { 1f }
+
 @Composable
 fun AdaptedDensity(content: @Composable () -> Unit) {
     val config = LocalConfiguration.current
     val base = LocalDensity.current
     val scale = uiScaleFor(config.screenHeightDp, config.screenWidthDp)
     if (scale >= 0.999f) {
-        content()
+        CompositionLocalProvider(LocalUiScale provides 1f, content = content)
     } else {
         CompositionLocalProvider(
             LocalDensity provides Density(base.density * scale, base.fontScale),
+            LocalUiScale provides scale,
             content = content,
         )
     }

@@ -63,6 +63,7 @@ import dev.waylon.weft.ui.tv.PosterArt
 import dev.waylon.weft.ui.tv.SectionRow
 import dev.waylon.weft.ui.tv.WeftButton
 import dev.waylon.weft.ui.tv.WideCard
+import dev.waylon.weft.tv.ui.LocalUiScale
 import kotlinx.coroutines.delay
 
 @Composable
@@ -84,8 +85,14 @@ fun HomeScreen(
     // 矮屏（手机横屏）按 40% 取，给下面「继续观看」留出可见的一行；否则 47%。
     val viewportHeight = LocalConfiguration.current.screenHeightDp.dp
     val shortViewport = viewportHeight.value < 500f
-    val heroHeight = (viewportHeight * if (shortViewport) 0.40f else 0.47f).coerceIn(168.dp, 460.dp)
-    val heroTitleSize = (heroHeight.value * 0.115f).coerceIn(24f, 54f).sp
+    // 手机上整套密度被压到 0.78（见 AdaptedDensity），Hero 如果还按布局 dp 取比例，
+    // 视觉上只剩三分之一屏——像一条被切掉的横幅。这里按「视觉高度」反算布局高度：
+    // 布局 = 目标视觉高度 / 缩放系数，电视系数为 1 时行为不变。
+    val uiScale = LocalUiScale.current
+    val visualHero = viewportHeight * if (shortViewport) 0.44f else 0.47f
+    val heroHeight = (visualHero / uiScale).coerceIn(176.dp, 480.dp)
+    val heroVisualHeight = heroHeight * uiScale
+    val heroTitleSize = (heroVisualHeight.value * 0.115f).coerceIn(24f, 54f).sp
 
     AmbientBackdrop(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -99,6 +106,7 @@ fun HomeScreen(
                     Hero(
                         item = featured,
                         height = heroHeight,
+                        visualHeight = heroVisualHeight,
                         titleSize = heroTitleSize,
                         onPlay = { onResume(featured) },
                         onDetail = { onOpen(featured) },
@@ -217,17 +225,17 @@ fun SectionHeader(
 private fun Hero(
     item: MediaItem,
     height: Dp,
+    visualHeight: Dp,
     titleSize: TextUnit,
     onPlay: () -> Unit,
     onDetail: () -> Unit,
 ) {
-    val compact = height < 300.dp
-    // 高度分三档，不再只分「正常 / 紧」两档：
-    //   eyebrow（本次精选）需要 ~210dp 以上，徽章需要 ~175dp，副标题需要 ~250dp。
-    // 手机横屏 Hero 只有 ~157dp，硬塞眉毛行会把标题顶出上边缘。
-    val showEyebrow = height >= 210.dp
-    val showBadges = height >= 175.dp
-    val showSubtitle = height >= 250.dp
+    val compact = visualHeight < 300.dp
+    // 阈值按「视觉高度」判：手机上布局高度被放大过（见 HomeScreen 里的反算），
+    // 直接用布局高度会误判。三档分别是：眉行 ~195dp、徽章 ~160dp、副标题 ~235dp。
+    val showEyebrow = visualHeight >= 195.dp
+    val showBadges = visualHeight >= 160.dp
+    val showSubtitle = visualHeight >= 235.dp
     val tight = !showBadges
     // 刻意不自动抢焦点：首页初始焦点交给左侧导航，
     // 否则 LazyColumn 会为了「让按钮可见」整页滚动，首屏 Hero 被切掉。
