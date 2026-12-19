@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Info
@@ -39,7 +40,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -70,16 +78,25 @@ fun HomeScreen(
         return
     }
 
+    // hero 用视口比例而不是固定 dp：手机横屏只有 ~390dp 高，电视约 540dp。
+    // 之前写死 468dp，在手机上直接高出视口，把下面每一行都顶到了屏幕外。
+    val viewportHeight = LocalConfiguration.current.screenHeightDp.dp
+    val heroHeight = (viewportHeight * 0.47f).coerceIn(190.dp, 460.dp)
+    val heroTitleSize = (heroHeight.value * 0.115f).coerceIn(26f, 54f).sp
+
     AmbientBackdrop(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 72.dp),
         ) {
             item {
-                val featured = state.sections.firstOrNull()?.items?.firstOrNull()
+                // 门面优先挑真实内容里有封面的一条，演示源排在最后（HomeOrdering 有单测）
+                val featured = HomeOrdering.hero(state.sections)
                 if (featured != null) {
                     Hero(
                         item = featured,
+                        height = heroHeight,
+                        titleSize = heroTitleSize,
                         onPlay = { onResume(featured) },
                         onDetail = { onOpen(featured) },
                     )
@@ -123,7 +140,7 @@ fun HomeScreen(
                 }
             }
 
-            items(state.sections, key = { it.key }) { section ->
+            items(HomeOrdering.sections(state.sections), key = { it.key }) { section ->
                 Spacer(Modifier.height(WeftDimen.SectionGap))
                 SectionRow(
                     title = section.title,
@@ -196,9 +213,12 @@ fun SectionHeader(
 @Composable
 private fun Hero(
     item: MediaItem,
+    height: Dp,
+    titleSize: TextUnit,
     onPlay: () -> Unit,
     onDetail: () -> Unit,
 ) {
+    val compact = height < 300.dp
     // 刻意不自动抢焦点：首页初始焦点交给左侧导航，
     // 否则 LazyColumn 会为了「让按钮可见」整页滚动，首屏 Hero 被切掉。
     val playFocus = remember { FocusRequester() }
@@ -216,7 +236,7 @@ private fun Hero(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(468.dp)
+            .height(height)
             .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp)),
     ) {
         PosterArt(
@@ -274,7 +294,7 @@ private fun Hero(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth(0.60f)
-                .padding(start = WeftDimen.ScreenPadding, bottom = 44.dp),
+                .padding(start = WeftDimen.ScreenPadding, bottom = if (compact) 26.dp else 44.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -292,21 +312,17 @@ private fun Hero(
                         .background(WeftColors.Accent.copy(alpha = 0.35f)),
                 )
             }
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = item.title,
-                style = WeftType.Display.copy(fontSize = 56.sp, lineHeight = 62.sp, letterSpacing = (-1).sp),
-                color = WeftColors.TextPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
+            HeroTitle(text = item.title, baseSize = titleSize)
             Spacer(Modifier.height(12.dp))
+            val kind = if (item.live) "直播" else "点播"
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item.badge?.let { MetaChip(it) }
+                // 源给的 badge 经常就是"直播"，再拼一个同字徽章会并排出现两个"直播"
+                item.badge?.takeIf { it != kind && it.isNotBlank() }?.let { MetaChip(it) }
                 item.year?.let { MetaChip(it.toString()) }
-                MetaChip(if (item.live) "直播" else "点播")
+                MetaChip(kind)
             }
-            item.subtitle?.let {
+            item.subtitle?.takeIf { !compact }?.let {
                 Spacer(Modifier.height(12.dp))
                 Text(
                     text = it,
@@ -316,7 +332,7 @@ private fun Hero(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(if (compact) 16.dp else 26.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 WeftButton(
                     text = "立即播放",
@@ -328,6 +344,65 @@ private fun Hero(
             }
         }
     }
+}
+
+/**
+ * Hero 标题。
+ *
+ * 真机上出现过「给我花钱的男人不会伤／心」这种第二行只剩一个字的折行：标题宽度是固定的，
+ * 字号又是固定的，长标题就被自动换行切得很丑。这里用 TextMeasurer 从小到大试几档字号，
+ * 挑第一个「一行放得下」或「两行且第二行不短于宽度三分之一」的；都不行时用最小字号省略。
+ * 纯前端手段，但它是电视大屏上最显眼的一行字，值得为它多测几次。
+ */
+@Composable
+private fun HeroTitle(text: String, baseSize: TextUnit) {
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val maxWidthPx = constraints.maxWidth
+        val size = remember(text, baseSize, maxWidthPx) {
+            fitTitleSize(measurer, text, baseSize, maxWidthPx)
+        }
+        Text(
+            text = text,
+            style = WeftType.Display.copy(
+                fontSize = size,
+                lineHeight = size * 1.12f,
+                letterSpacing = (-1).sp,
+            ),
+            color = WeftColors.TextPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 见 [HeroTitle]。除首档外每档缩 6%，最多缩到 70%，再小就失去门面的气势。 */
+private fun fitTitleSize(
+    measurer: TextMeasurer,
+    text: String,
+    baseSize: TextUnit,
+    maxWidthPx: Int,
+): TextUnit {
+    if (maxWidthPx <= 0) return baseSize
+    for (step in listOf(1f, 0.94f, 0.88f, 0.82f, 0.76f, 0.70f)) {
+        val size = (baseSize.value * step).sp
+        val result = measurer.measure(
+            text = AnnotatedString(text),
+            style = WeftType.Display.copy(
+                fontSize = size,
+                lineHeight = size * 1.12f,
+                letterSpacing = (-1).sp,
+            ),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            constraints = Constraints(maxWidth = maxWidthPx),
+        )
+        val fitsOneLine = result.lineCount <= 1
+        val tailLongEnough =
+            result.lineCount == 2 && (result.getLineRight(1) - result.getLineLeft(1)) >= maxWidthPx * 0.34f
+        if (fitsOneLine || tailLongEnough) return size
+    }
+    return (baseSize.value * 0.70f).sp
 }
 
 @Composable

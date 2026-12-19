@@ -82,6 +82,49 @@ fun WeftRoot(initial: Destination = Destination.Home) {
         return
     }
 
+    // 详情页也走全屏：侧边导航栏压在海报上会把"电影感"打碎。
+    // 返回靠系统返回键/ActionBar 里的圆钮，栈里还有上一页时 BackHandler 已就位。
+    if (current is Destination.Detail) {
+        val mediaId = current.mediaId
+        val vm: DetailViewModel = viewModel(
+            key = "detail-$mediaId",
+            factory = viewModelFactory {
+                initializer {
+                    DetailViewModel(hub = koinGet(), store = koinGet(), mediaId = mediaId)
+                }
+            },
+        )
+        DetailScreen(
+            vm = vm,
+            onBack = { back() },
+            onOpenComments = { title -> push(Destination.Comments(mediaId, title)) },
+            onOpenRelated = { item ->
+                backStack[backStack.lastIndex] = Destination.Detail(item.id)
+            },
+            onPlay = { episode ->
+                val detail = vm.state.value.detail
+                play(
+                    PlayerRequest(
+                        mediaId = mediaId,
+                        episodeId = episode?.id,
+                        // 单片视频的分集标题就是「正片」，拼到标题里只会变成「… · 正片」
+                        title = listOfNotNull(
+                            detail?.title,
+                            episode?.title?.trim()?.takeIf {
+                                it.isNotEmpty() && it !in GENERIC_EPISODE_TITLES
+                            },
+                        ).joinToString(" · "),
+                        positionMs = vm.state.value.resumeMs,
+                        episodes = detail?.episodes.orEmpty().map {
+                            PlayerEpisode(id = it.id, title = it.title)
+                        },
+                    ),
+                )
+            },
+        )
+        return
+    }
+
     Row(
         modifier = Modifier
             .fillMaxSize()

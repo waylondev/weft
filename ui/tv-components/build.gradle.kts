@@ -29,3 +29,8 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
 }
+
+dependencies {
+    testImplementation(libs.kotlin.test)
+    testImplementation(libs.junit)
+}

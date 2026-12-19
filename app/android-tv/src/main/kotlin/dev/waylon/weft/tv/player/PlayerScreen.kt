@@ -157,6 +157,8 @@ fun PlayerScreen(
     var hudKey by remember { mutableIntStateOf(0) }
     // 播完且没有下一集时给一个明确的落点，而不是黑屏停在那儿
     var ended by remember { mutableStateOf(false) }
+    // 已经出过画面：之后偶尔的缓冲不该再弹居中的大转圈，否则"明明在放却在转圈"
+    var started by remember { mutableStateOf(false) }
 
     fun togglePlay() {
         if (playWhenReady) player?.pause() else player?.play()
@@ -410,6 +412,9 @@ fun PlayerScreen(
             playWhenReady = exo.playWhenReady
             renderedHeight = exo.videoFormat?.height ?: renderedHeight
             buffering = exo.playbackState == Player.STATE_BUFFERING
+            // 有画面 = 轨道已就绪或已经播过一段。用"位置前进"而不是 buffering 标志判断，
+            // 因为软件解码下 buffering 会反复亮灭，但它并不代表没画面。
+            if (positionMs > 800 || renderedHeight > 0) started = true
             vm.updatePosition(positionMs)
             tickCount++
             // 每 10 秒（20 个节拍）落一次盘，避免频繁写文件
@@ -610,12 +615,22 @@ fun PlayerScreen(
 
         if (state.loading) LoadingPane(label = "正在解析播放地址…")
 
+        // 首帧之前：居中转圈（这时候确实什么都没有）。首帧之后：缩成左下角一枚小胶囊，
+        // 只在真的在等数据时出现，既不挡画面也不制造"卡死"的错觉。
         if (buffering && !state.loading && state.error == null && hudText == null) {
-            CircularProgressIndicator(
-                color = WeftColors.Accent,
-                strokeWidth = 3.dp,
-                modifier = Modifier.align(Alignment.Center).size(44.dp),
-            )
+            if (!started) {
+                CircularProgressIndicator(
+                    color = WeftColors.Accent,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.align(Alignment.Center).size(44.dp),
+                )
+            } else {
+                BufferingPill(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 48.dp, bottom = 214.dp),
+                )
+            }
         }
 
         if (ended && state.error == null) {
@@ -673,42 +688,42 @@ fun PlayerScreen(
             }
         }
 
-        // 顶部信息条与底部控制条分别滑入/滑出，比整块淡入更有层次
-        Column(Modifier.fillMaxSize()) {
-            AnimatedVisibility(
-                visible = controlsVisible && state.error == null,
-                enter = fadeIn() + slideInVertically { -it / 4 },
-                exit = fadeOut() + slideOutVertically { -it / 4 },
-            ) {
-                TopBar(
-                    title = state.title.ifBlank { request.title },
-                    qualityLabel = qualityText,
-                    isLive = state.isLive,
-                    onExit = { saveAndExit() },
-                )
-            }
+        // 顶部信息条与底部控制条各自锚定上下边缘。以前这里是 Column + Spacer(weight)，
+        // 一旦内容测量超出视口，底栏会被整体推出屏幕（左上角只剩半个图标那种）。
+        // 现在两者互不影响，任何高度下都不会被对方挤出去。
+        AnimatedVisibility(
+            visible = controlsVisible && state.error == null,
+            modifier = Modifier.align(Alignment.TopStart),
+            enter = fadeIn() + slideInVertically { -it / 4 },
+            exit = fadeOut() + slideOutVertically { -it / 4 },
+        ) {
+            TopBar(
+                title = state.title.ifBlank { request.title },
+                qualityLabel = qualityText,
+                isLive = state.isLive,
+                onExit = { saveAndExit() },
+            )
+        }
 
-            Spacer(Modifier.weight(1f))
-
-            AnimatedVisibility(
-                visible = controlsVisible && state.error == null,
-                enter = fadeIn() + slideInVertically { it / 4 },
-                exit = fadeOut() + slideOutVertically { it / 4 },
-            ) {
-                BottomBar(
-                    actions = actions,
-                    selectedIndex = controlIndex,
-                    positionMs = positionMs,
-                    durationMs = durationMs,
-                    bufferedMs = bufferedMs,
-                    live = state.isLive,
-                    hotMoments = state.hotMoments,
-                    onJumpTo = { target ->
-                        seekTo(target)
-                        controlsVisible = true
-                    },
-                )
-            }
+        AnimatedVisibility(
+            visible = controlsVisible && state.error == null,
+            modifier = Modifier.align(Alignment.BottomStart),
+            enter = fadeIn() + slideInVertically { it / 4 },
+            exit = fadeOut() + slideOutVertically { it / 4 },
+        ) {
+            BottomBar(
+                actions = actions,
+                selectedIndex = controlIndex,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                bufferedMs = bufferedMs,
+                live = state.isLive,
+                hotMoments = state.hotMoments,
+                onJumpTo = { target ->
+                    seekTo(target)
+                    controlsVisible = true
+                },
+            )
         }
 
         // 快进/快退的中央提示：玻璃胶囊 + 弹性缩放

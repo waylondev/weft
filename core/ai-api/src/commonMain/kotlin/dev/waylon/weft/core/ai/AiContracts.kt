@@ -31,11 +31,22 @@ data class SearchIntent(
     val isUsable: Boolean get() = keywords.isNotBlank()
 }
 
-/** 播放中的问答上下文。只带公开元数据与当前进度，不带历史。 */
+/** 一行可引用的字幕原文，[startMs] 是它在片子里的真实时间。 */
+data class TranscriptLine(val startMs: Long, val text: String)
+
+/** 播放中的问答上下文。只带公开元数据、当前进度，以及**当前这段的真实字幕**。 */
 data class QaContext(
     val title: String,
     val positionMs: Long,
     val chapterHint: String? = null,
+    /**
+     * 问题前后若干秒的字幕原文。
+     *
+     * 这是"AI 不瞎编"的全部依据：模型只能读这些行，答案必须指出依据第几行，
+     * "跳到那一刻"的时间点由此处 [TranscriptLine.startMs] 换算，而不是模型自己写毫秒。
+     * 空列表表示这条片子没有可用字幕，此时 [ContentQa] 必须直接返回 null。
+     */
+    val transcript: List<TranscriptLine> = emptyList(),
 )
 
 /** 一条回答。`seekToMs` 非空表示"跳到那一刻看"。 */
@@ -52,14 +63,24 @@ interface IntentParser {
     suspend fun parse(text: String): SearchIntent?
 }
 
-/** 播放中问答。第一阶段不实现，接口先立着，避免以后改 UI 层契约。 */
+/**
+ * 播放中问答。
+ *
+ * 产品口径：不是聊天，是"暂停时按一下"。所以问题来自三个预置按钮（见 [QaPrompt.PRESETS]），
+ * 电视端不需要键盘；答案两行以内，能跳就跳。
+ */
 interface ContentQa {
     val available: Boolean
 
     suspend fun ask(context: QaContext, question: String): QaAnswer?
 }
 
-/** 场景 → 片单。同上，第一阶段只立接口。 */
+/**
+ * 场景 → 片单。
+ *
+ * 返回的是**检索词序列**而不是视频列表：模型负责"把场景拆成几个能搜的词"，
+ * 内容一律由真实搜索产出。这样片单里不会出现模型编的标题、封面或 bvid。
+ */
 interface Curator {
     val available: Boolean
 

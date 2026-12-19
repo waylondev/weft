@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Comment
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -64,6 +65,7 @@ fun DetailScreen(
     onPlay: (Episode?) -> Unit,
     onOpenComments: (String) -> Unit = {},
     onOpenRelated: (MediaItem) -> Unit = {},
+    onBack: () -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val playFocus = remember { FocusRequester() }
@@ -115,14 +117,44 @@ fun DetailScreen(
                         ),
                 )
 
-                Row(
+                // 返回：全屏详情没有侧栏可以点，左上角留一个明确的圆钮
+                FocusableSurface(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = WeftDimen.ScreenPadding, top = 36.dp)
+                        .size(48.dp),
+                    shape = RoundedCornerShape(50),
+                    focusScale = 1.08f,
+                    glow = false,
+                    focusBorderColor = Color.White,
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.45f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowBack,
+                            contentDescription = "返回",
+                            tint = WeftColors.TextPrimary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = WeftDimen.ScreenPadding)
-                        .padding(top = 130.dp, bottom = 48.dp),
-                    horizontalArrangement = Arrangement.spacedBy(34.dp),
+                        .padding(top = 104.dp, bottom = 56.dp),
                 ) {
+                  Row(
+                    horizontalArrangement = Arrangement.spacedBy(34.dp),
+                    verticalAlignment = Alignment.Top,
+                  ) {
                     Column(Modifier.width(WeftDimen.PosterWidth)) {
                         FocusableSurface(
                             onClick = { onPlay(detail.episodes.firstOrNull()) },
@@ -195,14 +227,20 @@ fun DetailScreen(
                             )
                         }
 
-                        if (detail.episodes.isNotEmpty() && !detail.isLive) {
+                        // 单片视频（B 站绝大多数投稿）只有一个叫「正片」的条目，
+                        // 单独给它挂个「播放信息 / 正片」小标题纯属噪音，直接不画。
+                        val onlyGenericEpisode = detail.episodes.size == 1 &&
+                            detail.episodes.first().title.trim() in GENERIC_EPISODE_TITLES
+                        if (detail.episodes.isNotEmpty() && !detail.isLive && !onlyGenericEpisode) {
                             Spacer(Modifier.height(28.dp))
-                            Text(
-                                text = if (detail.episodes.size == 1) "播放信息" else "选集 · ${detail.episodes.size}",
-                                style = WeftType.Title,
-                                color = WeftColors.TextPrimary,
-                            )
-                            Spacer(Modifier.height(12.dp))
+                            if (detail.episodes.size > 1) {
+                                Text(
+                                    text = "选集 · ${detail.episodes.size}",
+                                    style = WeftType.Title,
+                                    color = WeftColors.TextPrimary,
+                                )
+                                Spacer(Modifier.height(12.dp))
+                            }
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -213,19 +251,37 @@ fun DetailScreen(
                             }
                         }
                     }
-                }
+                    }
 
-                if (state.related.isNotEmpty()) {
-                    Spacer(Modifier.height(34.dp))
-                    Text(
-                        text = "接着看 · 相关推荐",
-                        style = WeftType.Title,
-                        color = WeftColors.TextPrimary,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap)) {
-                        items(state.related, key = { it.id.toString() }) { item ->
-                            PosterCard(item = item, onClick = { onOpenRelated(item) })
+                    // 相关推荐以前是 lay 在 Box 里的独立子节点，和上面的滚动内容重叠；
+                    // 现在跟在正文同一列里，顺着往下滚就能看到。
+                    if (state.related.isNotEmpty()) {
+                        Spacer(Modifier.height(44.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .width(3.dp)
+                                    .height(20.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(WeftColors.Accent),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = "接着看 · 相关推荐",
+                                style = WeftType.Title,
+                                color = WeftColors.TextPrimary,
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        val showRelatedBadges = dev.waylon.weft.ui.tv.shouldShowBadges(state.related)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap)) {
+                            items(state.related, key = { it.id.toString() }) { item ->
+                                PosterCard(
+                                    item = item,
+                                    onClick = { onOpenRelated(item) },
+                                    showBadge = showRelatedBadges,
+                                )
+                            }
                         }
                     }
                 }
@@ -233,6 +289,9 @@ fun DetailScreen(
         }
     }
 }
+
+/** 单片内容里那些"没有信息量"的条目标题。 */
+internal val GENERIC_EPISODE_TITLES = setOf("正片", "播放", "默认", "正片 1", "1")
 
 @Composable
 private fun EpisodeChip(episode: Episode, onClick: () -> Unit) {

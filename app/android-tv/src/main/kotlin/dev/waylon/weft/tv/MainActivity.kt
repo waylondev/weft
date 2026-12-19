@@ -7,6 +7,9 @@ import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import dev.waylon.weft.tv.diag.Diag
 import dev.waylon.weft.tv.player.TvKeyBus
 import dev.waylon.weft.tv.ui.WeftRoot
@@ -26,6 +29,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // 电视上不允许熄屏，播放中和浏览时都不允许。
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // 手机上（同一份 APK）也必须是满屏：状态栏/导航栏压在海报和控制条上既丑又会挡住点击。
+        // 电视没有系统栏，这两句是空操作。
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
         // 支持外部直达：adb shell am start ... --es dest diagnostics
         // 电视上没有 adb 的人也能被远程指引敲这一条。
         val initial = when (intent?.getStringExtra("dest")) {

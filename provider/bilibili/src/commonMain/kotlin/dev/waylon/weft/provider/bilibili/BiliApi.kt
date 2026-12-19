@@ -133,12 +133,12 @@ internal class BiliApi(private val http: WeftHttp) {
     }.getOrNull()
 
     suspend fun popular(ps: Int = 18, pn: Int = 1): List<BiliVideo> {
-        val body = http.getText("$API/x/web-interface/popular?ps=$ps&pn=$pn", headers())
+        val body = getTextNoRisk("$API/x/web-interface/popular?ps=$ps&pn=$pn", headers())
         return parseVideoList(body, "data.list")
     }
 
     suspend fun ranking(rid: Int, ps: Int = 18): List<BiliVideo> {
-        val body = http.getText("$API/x/web-interface/ranking/v2?rid=$rid&type=all", headers())
+        val body = getTextNoRisk("$API/x/web-interface/ranking/v2?rid=$rid&type=all", headers())
         return parseVideoList(body, "data.list").take(ps)
     }
 
@@ -443,6 +443,23 @@ internal class BiliApi(private val http: WeftHttp) {
         return withCookies(value, extra)
     }
 
+    /**
+     * 风控兜底：命中 `-352` 时脱掉 Referer 重试一次。
+     *
+     * `-352` 是"请求被判为未签名网页"的通用码，跟指纹 cookie 无关，跟 Referer 强相关。
+     * 正常走 [HEADERS] 的 Referer 已经能过；这里保留一次重试，是为了在 B 站改策略时
+     * 不至于整页空掉——多一次请求，换来四个分区不会同时消失。
+     */
+    private suspend fun getTextNoRisk(
+        url: String,
+        headers: Map<String, String>,
+        timeoutMs: Long = 9_000,
+    ): String {
+        val first = http.getText(url, headers, timeoutMs)
+        if (!RISK_BLOCKED.containsMatchIn(first)) return first
+        return http.getText(url, headers - "Referer", timeoutMs)
+    }
+
     private fun withCookies(fingerprint: String?, session: String?): Map<String, String> {
         val merged = listOfNotNull(
             fingerprint?.takeIf { it.isNotBlank() },
@@ -584,14 +601,30 @@ internal class BiliApi(private val http: WeftHttp) {
         private const val SEGMENT_CONCURRENCY = 4
         private const val COOKIE_TTL_MS = 12 * 60 * 60 * 1000L
 
+        /** `-352`：请求被判成"未签名的网页请求"。只认 code 字段，别误伤正文里的数字。 */
+        private val RISK_BLOCKED = Regex("\"code\"\\s*:\\s*-352")
+
         /** 与指纹无关、只为让请求看起来像正常网页的最小 cookie 集。 */
         private val BOOK_COOKIE_FALLBACK = mapOf("Origin" to "https://www.bilibili.com")
 
+        /**
+         * 接口请求头。
+         *
+         * `Referer` 不能是站点根 `https://www.bilibili.com/`：实测根 Referer + 指纹 cookie
+         * 会被 `ranking/v2` 判成"网页未签名请求"，稳定返回 `-352`（四张榜单全空）。
+         * 换成任何一个具体页面就正常，根路径是唯一踩雷的取值。见 [RANK_SAFE_REFERER]。
+         */
         val HEADERS = mapOf(
-            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            "Referer" to "https://www.bilibili.com/",
+            "User-Agent" to UA_BROWSER,
+            "Referer" to RANK_SAFE_REFERER,
             "Accept" to "application/json, text/plain, */*",
         )
+
+        private const val UA_BROWSER =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+        /** 具体页面路径，不用根路径——根路径会触发 `-352` 风控。 */
+        const val RANK_SAFE_REFERER = "https://www.bilibili.com/v/popular/all"
 
         /** 取流地址必须带 Referer，否则 CDN 直接 403。 */
         val STREAM_HEADERS = mapOf(

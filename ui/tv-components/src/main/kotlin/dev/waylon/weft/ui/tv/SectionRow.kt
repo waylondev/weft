@@ -28,6 +28,13 @@ import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
 
 /**
+ * 只有「混源」的一行才值得给每张卡挂角标。
+ * 整行都来自哔哩哔哩时，每张封面左上角都压一个灰色「B站」，读起来只剩噪音。
+ */
+fun shouldShowBadges(items: List<MediaItem>): Boolean =
+    items.mapNotNull { it.badge?.trim()?.takeIf(String::isNotEmpty) }.distinct().size > 1
+
+/**
  * 首页一行。行标题用薄荷短竖线做锚点，右侧带条数，
  * 卡片间距刻意做大：电视上信息密度低一点更好读。
  */
@@ -71,6 +78,7 @@ fun SectionRow(
             }
         }
         Spacer(Modifier.height(18.dp))
+        val showBadges = shouldShowBadges(items)
         LazyRow(
             state = listState,
             horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
@@ -80,7 +88,7 @@ fun SectionRow(
                 if (wide) {
                     WideCard(item = item, onClick = { onItemClick(item) })
                 } else {
-                    PosterCard(item = item, onClick = { onItemClick(item) })
+                    PosterCard(item = item, onClick = { onItemClick(item) }, showBadge = showBadges)
                 }
             }
         }

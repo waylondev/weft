@@ -37,6 +37,7 @@ fun PosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onFocused: (Boolean) -> Unit = {},
+    showBadge: Boolean = true,
 ) {
     FocusableSurface(
         onClick = onClick,
@@ -54,7 +55,7 @@ fun PosterCard(
         val badge = item.badge
         if (item.live) {
             LiveBadge(modifier = Modifier.align(Alignment.TopEnd).padding(10.dp))
-        } else if (badge != null && badge.isNotBlank()) {
+        } else if (showBadge && badge != null && badge.isNotBlank()) {
             Badge(text = badge, modifier = Modifier.align(Alignment.TopStart).padding(10.dp))
         }
 
