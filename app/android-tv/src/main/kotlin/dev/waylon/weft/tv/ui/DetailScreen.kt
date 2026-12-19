@@ -43,7 +43,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import dev.waylon.weft.core.model.Episode
 import dev.waylon.weft.core.model.MediaItem
-import dev.waylon.weft.core.model.isGenericEpisodeTitle
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
@@ -228,20 +227,16 @@ fun DetailScreen(
                             )
                         }
 
-                        // 单片视频（B 站绝大多数投稿）只有一个叫「正片」的条目，
-                        // 单独给它挂个「播放信息 / 正片」小标题纯属噪音，直接不画。
-                        val onlyGenericEpisode = detail.episodes.size == 1 &&
-                            !isGenericEpisodeTitle(detail.episodes.first().title)
-                        if (detail.episodes.isNotEmpty() && !detail.isLive && !onlyGenericEpisode) {
+                        // 只有一个条目时不存在"选"的问题：上面那颗播放按钮点下去就是它。
+                        // 再挂一排「正片」小胶囊，等于把内部结构漏给用户。
+                        if (detail.episodes.size > 1 && !detail.isLive) {
                             Spacer(Modifier.height(28.dp))
-                            if (detail.episodes.size > 1) {
-                                Text(
-                                    text = "选集 · ${detail.episodes.size}",
-                                    style = WeftType.Title,
-                                    color = WeftColors.TextPrimary,
-                                )
-                                Spacer(Modifier.height(12.dp))
-                            }
+                            Text(
+                                text = "选集 · ${detail.episodes.size}",
+                                style = WeftType.Title,
+                                color = WeftColors.TextPrimary,
+                            )
+                            Spacer(Modifier.height(12.dp))
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
