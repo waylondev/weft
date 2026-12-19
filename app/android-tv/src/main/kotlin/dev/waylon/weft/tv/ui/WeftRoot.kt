@@ -50,8 +50,16 @@ private val NAV_ITEMS = listOf(
 )
 
 @Composable
-fun WeftRoot(initial: Destination = Destination.Home) {
-    val backStack: SnapshotStateList<Destination> = remember { mutableStateListOf(initial) }
+fun WeftRoot(
+    initial: List<Destination> = listOf(Destination.Home),
+    /** 变化即重建返回栈：外部直达（am start）在热启动下也能重新定位。 */
+    reloadKey: Any? = Unit,
+) {
+    // 返回栈由调用方给定：外部直达（DeepLink）会把上级页面一起压进来，
+    // 这样「返回」行为和手动点进去完全一致。
+    val backStack: SnapshotStateList<Destination> = remember(reloadKey, initial) {
+        mutableStateListOf<Destination>().apply { addAll(initial.ifEmpty { listOf(Destination.Home) }) }
+    }
     val current = backStack.last()
 
     fun push(destination: Destination) {

@@ -1,6 +1,7 @@
 package dev.waylon.weft.tv
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.Choreographer
@@ -8,15 +9,22 @@ import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import dev.waylon.weft.tv.diag.Diag
+import dev.waylon.weft.tv.nav.DeepLink
 import dev.waylon.weft.tv.player.TvKeyBus
 import dev.waylon.weft.tv.ui.WeftRoot
 import dev.waylon.weft.ui.tokens.WeftTheme
 
 class MainActivity : ComponentActivity() {
+
+    /** 外部直达的原始串与触发序号（序号变化才会重新定位，重复同一条命令也能生效）。 */
+    private val routeRaw = mutableStateOf<String?>(null)
+    private val routeTick = mutableIntStateOf(0)
 
     // dispatchKeyEvent 是 Activity 的公开 API；lint 的 RestrictedApi 只按 groupId 前缀判断，
     // 这里属于误报，且电视端必须在这一层拦遥控器按键（Compose 焦点树会漏掉未聚焦时的键）。
@@ -40,16 +48,19 @@ class MainActivity : ComponentActivity() {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
-        // 支持外部直达：adb shell am start ... --es dest diagnostics
-        // 电视上没有 adb 的人也能被远程指引敲这一条。
-        val initial = when (intent?.getStringExtra("dest")) {
-            "diagnostics", "diag" -> dev.waylon.weft.tv.nav.Destination.Diagnostics
-            "account", "login" -> dev.waylon.weft.tv.nav.Destination.Account
-            else -> dev.waylon.weft.tv.nav.Destination.Home
-        }
+        // 支持外部直达：adb shell am start ... --es dest detail:BV1xx
+        // 电视上没有 adb 的人也能被远程指引敲这一条；手机 ROM 拦截 input 注入时，
+        // 这是唯一能把界面推到指定一屏做验收的手段（见 DeepLink）。
+        routeRaw.value = intent?.getStringExtra("dest")
         setContent {
             WeftTheme {
-                WeftRoot(initial = initial)
+                // tick 变化会重建根节点的返回栈：热启动下再敲一次 am start 也能跳到指定页
+                val tick = routeTick.intValue
+                val raw = routeRaw.value
+                WeftRoot(
+                    initial = androidx.compose.runtime.remember(tick, raw) { DeepLink.stack(raw) },
+                    reloadKey = tick,
+                )
             }
         }
         // 首帧时刻 = 冷启动耗时，真机上这一项最直观
@@ -74,6 +85,13 @@ class MainActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        routeRaw.value = intent.getStringExtra("dest")
+        routeTick.intValue += 1
     }
 
     override fun onResume() {
