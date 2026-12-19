@@ -29,6 +29,13 @@ internal data class BiliVideo(
     val category: String?,
     val pubYear: Int?,
     val cid: Long?,
+    /** 简介正文。列表接口没有，只有 view 接口给。 */
+    val desc: String = "",
+    /** 弹幕数、点赞数：详情页的信息条要用。 */
+    val danmaku: Long? = null,
+    val likes: Long? = null,
+    /** 发布日（yyyy-MM-dd）。电视上比"年份"更有信息量。 */
+    val pubDate: String? = null,
 )
 
 /** 扫码登录：一张二维码（内容 + 轮询 key）。 */
@@ -344,6 +351,37 @@ internal class BiliApi(private val http: WeftHttp) {
         return documents.take(5)
     }
 
+    /**
+     * 单条视频的完整信息。
+     *
+     * 首页/搜索/相关推荐都会顺手把结果塞进 `meta` 缓存，但"从外部直达""历史跳转"
+     * 这类入口没有前置列表，缓存必然落空——那时封面、UP 主、播放量全空，
+     * 详情页只剩一个标题。这里补一次 view 请求把信息层填满。
+     */
+    suspend fun view(bvid: String): BiliVideo? {
+        val body = getTextNoRisk("$API/x/web-interface/view?bvid=$bvid", headers())
+        val root = root(body)
+        if ((root.int("code") ?: -1) != 0) return null
+        val data = root["data"] as? JsonObject ?: return null
+        val stat = data["stat"] as? JsonObject
+        val pubdate = data.long("pubdate")
+        return BiliVideo(
+            bvid = bvid,
+            title = data.string("title").orEmpty(),
+            cover = data.string("pic").orEmpty().replace("http://", "https://"),
+            owner = (data["owner"] as? JsonObject)?.string("name").orEmpty(),
+            durationSec = data.long("duration")?.toInt() ?: 0,
+            views = stat?.long("view"),
+            category = data.string("tname"),
+            pubYear = pubdate?.let { epochToYear(it) },
+            cid = data.long("cid"),
+            desc = data.string("desc").orEmpty(),
+            danmaku = stat?.long("danmaku"),
+            likes = stat?.long("like"),
+            pubDate = pubdate?.let { isoDate(it) },
+        )
+    }
+
     suspend fun pages(bvid: String): List<BiliPage> {
         val body = http.getText("$API/x/player/pagelist?bvid=$bvid", headers())
         val root = root(body)
@@ -568,6 +606,28 @@ internal class BiliApi(private val http: WeftHttp) {
             return raw.split(':').fold(0) { acc, part -> acc * 60 + (part.toIntOrNull() ?: 0) }
         }
         return raw.toIntOrNull() ?: 0
+    }
+
+    private fun isoDate(epochSec: Long): String? {
+        if (epochSec <= 0) return null
+        var days = epochSec / 86_400
+        var year = 1970
+        while (true) {
+            val leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+            val len = if (leap) 366 else 365
+            if (days < len) break
+            days -= len
+            year++
+        }
+        val leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+        val months = intArrayOf(31, if (leap) 29 else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+        var month = 1
+        for (m in months) {
+            if (days < m) break
+            days -= m
+            month++
+        }
+        return "%04d-%02d-%02d".format(year, month, days + 1)
     }
 
     private fun epochToYear(epochSec: Long): Int {

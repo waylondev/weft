@@ -65,6 +65,8 @@ data class MediaDetail(
     val year: Int? = null,
     val rating: Double? = null,
     val genres: List<String> = emptyList(),
+    /** 信息条：播放量、弹幕、时长、发布日期这一类"数字事实"，由源自己组织顺序。 */
+    val metrics: List<String> = emptyList(),
     val author: String? = null,
     val episodes: List<Episode> = emptyList(),
     val isLive: Boolean = false,

@@ -238,7 +238,11 @@ class BiliProvider(
         }
         val bvid = bvidOf(id.value)
         val pages = runCatching { api.pages(bvid) }.getOrElse { emptyList() }
-        val info = meta[bvid]
+        // 缓存里没有就走一次 view：外部直达 / 历史跳转进来时，meta 必然是空的。
+        // 拿不到就照旧降级（标题用分集名），不让详情页整页失败。
+        val info = meta[bvid] ?: runCatching { api.view(bvid) }
+            .getOrNull()
+            ?.also { if (it.title.isNotBlank()) meta[bvid] = it }
         val title = info?.title ?: pages.firstOrNull()?.title ?: bvid
         val episodes = if (pages.size <= 1) {
             listOf(Episode(id = bvid, title = "正片", index = 1, durationMs = (info?.durationSec ?: 0) * 1000L))
@@ -255,12 +259,13 @@ class BiliProvider(
         return MediaDetail(
             id = MediaId(this.id, bvid),
             title = title,
-            summary = info?.let { buildSummary(it) },
+            summary = info?.desc?.trim()?.takeIf { it.isNotBlank() } ?: info?.let { buildSummary(it) },
             posterUrl = info?.cover,
             backdropUrl = info?.cover,
             year = info?.pubYear,
             rating = null,
             genres = listOfNotNull(info?.category),
+            metrics = info?.let { buildMetrics(it, episodes.firstOrNull()?.durationMs) }.orEmpty(),
             author = info?.owner,
             episodes = episodes,
             providerLabel = displayName,
@@ -362,6 +367,25 @@ class BiliProvider(
             year = video.pubYear,
             badge = "B站",
             durationMs = (video.durationSec * 1000L).takeIf { it > 0 },
+        )
+    }
+
+    /** 详情页信息条：播放 / 弹幕 / 时长 / 发布日，空的一律不占位。 */
+    private fun buildMetrics(video: BiliVideo, durationMs: Long?): List<String> {
+        val seconds = ((durationMs ?: 0L) / 1000L).takeIf { it > 0 }
+            ?: video.durationSec.toLong().takeIf { it > 0 }
+        val length = seconds?.let { s ->
+            val h = s / 3600
+            val m = (s % 3600) / 60
+            val sec = s % 60
+            if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+        }
+        return listOfNotNull(
+            viewsLabel(video.views)?.let { "播放 $it" },
+            video.danmaku?.takeIf { it > 0 }?.let { "弹幕 ${compactCount(it)}" },
+            video.likes?.takeIf { it > 0 }?.let { "点赞 ${compactCount(it)}" },
+            length,
+            video.pubDate,
         )
     }
 

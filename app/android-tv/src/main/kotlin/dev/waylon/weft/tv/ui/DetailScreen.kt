@@ -180,11 +180,25 @@ fun DetailScreen(
 
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             detail.providerLabel?.takeIf { it.isNotBlank() }?.let { MetaChip(it.trim()) }
-                            detail.year?.let { MetaChip(it.toString()) }
-                            detail.rating?.let { MetaChip("评分 ${"%.1f".format(it)}") }
                             if (detail.isLive) MetaChip("直播")
-                            detail.author?.takeIf { it.isNotBlank() }?.let { MetaChip(it.trim()) }
+                            detail.author?.takeIf { it.isNotBlank() }?.let { MetaChip("UP 主 · ${it.trim()}") }
                             detail.genres.filter { it.isNotBlank() }.take(3).forEach { MetaChip(it.trim()) }
+                            if (detail.metrics.isEmpty()) {
+                                detail.year?.let { MetaChip(it.toString()) }
+                                detail.rating?.let { MetaChip("评分 ${"%.1f".format(it)}") }
+                            }
+                        }
+
+                        // 数字事实单独一行：它们是"这条内容有多大"的量化，不该和分类标签混在一排。
+                        if (detail.metrics.isNotEmpty()) {
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                text = detail.metrics.joinToString("   ·   "),
+                                style = WeftType.Mono.copy(fontSize = 14.sp),
+                                color = WeftColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
 
                         Spacer(Modifier.height(18.dp))
@@ -216,13 +230,19 @@ fun DetailScreen(
                             }
                         }
 
-                        detail.summary?.takeIf { it.isNotBlank() }?.let {
-                            Spacer(Modifier.height(24.dp))
+                        detail.summary?.takeIf { it.isNotBlank() }?.let { summary ->
+                            Spacer(Modifier.height(26.dp))
                             Text(
-                                text = it,
+                                text = "简介",
+                                style = WeftType.Title.copy(fontSize = 16.sp),
+                                color = WeftColors.TextPrimary,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = summary.trim(),
                                 style = WeftType.Body,
-                                color = WeftColors.TextSecondary,
-                                maxLines = 8,
+                                color = WeftColors.TextSecondary.copy(alpha = 0.92f),
+                                maxLines = 5,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }

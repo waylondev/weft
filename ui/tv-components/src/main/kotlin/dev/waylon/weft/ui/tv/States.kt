@@ -6,6 +6,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,26 +83,58 @@ fun ErrorPane(
     }
 }
 
+/**
+ * 空态。
+ *
+ * 一屏里什么都没有时，最忌两行字浮在正中间——用户会以为是加载失败。
+ * 这里给它一个明确的容器：圆形图标位 + 标题 + 说明 + 可选操作，
+ * 视觉上"有东西在那儿"，并且能一眼看出这是"空的"而不是"坏的"。
+ */
 @Composable
 fun EmptyPane(
     title: String,
     hint: String,
     modifier: Modifier = Modifier,
+    icon: ImageVector = Icons.Rounded.Inbox,
+    action: @Composable (() -> Unit)? = null,
+    /** 页面中段的小空态（例如「我的」里单段为空）用紧凑版，别把整页顶开。 */
+    compact: Boolean = false,
 ) {
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 64.dp),
+            .padding(vertical = if (compact) 26.dp else 52.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(text = title, style = WeftType.Title, color = WeftColors.TextPrimary)
+        Box(
+            modifier = Modifier
+                .size(if (compact) 56.dp else 72.dp)
+                .clip(RoundedCornerShape(50))
+                .background(WeftColors.Surface.copy(alpha = 0.7f))
+                .border(1.dp, WeftColors.Outline, RoundedCornerShape(50)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = WeftColors.TextDisabled,
+                modifier = Modifier.size(if (compact) 24.dp else 30.dp),
+            )
+        }
+        Spacer(Modifier.height(if (compact) 14.dp else 20.dp))
+        Text(text = title, style = if (compact) WeftType.Label else WeftType.Title, color = WeftColors.TextPrimary)
         Spacer(Modifier.height(10.dp))
         Text(
             text = hint,
             style = WeftType.Body,
             color = WeftColors.TextSecondary,
             textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(max = 520.dp),
         )
+        if (action != null) {
+            Spacer(Modifier.height(22.dp))
+            action()
+        }
     }
 }
 

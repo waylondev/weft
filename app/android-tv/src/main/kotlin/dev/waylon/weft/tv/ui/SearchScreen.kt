@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -44,6 +46,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -55,6 +58,7 @@ import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.EmptyPane
 import dev.waylon.weft.ui.tv.ErrorPane
+import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.KeywordChip
 import dev.waylon.weft.ui.tv.LoadingPane
 import dev.waylon.weft.ui.tv.MetaChip
@@ -371,8 +375,11 @@ private fun DiscoveryPane(
                 )
             }
             Spacer(Modifier.height(14.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(recent, key = { "recent-$it" }) { keyword ->
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                recent.take(8).forEach { keyword ->
                     KeywordChip(
                         text = keyword,
                         icon = Icons.Rounded.History,
@@ -386,13 +393,24 @@ private fun DiscoveryPane(
         if (hot.isNotEmpty()) {
             DiscoveryHeader(title = "大家都在搜", count = hot.size)
             Spacer(Modifier.height(14.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(hot, key = { "hot-$it" }) { keyword ->
-                    KeywordChip(
-                        text = keyword,
-                        icon = Icons.Rounded.Whatshot,
-                        onClick = { onPick(keyword) },
-                    )
+            // 热榜用「带名次的双列列表」而不是横向胶囊：
+            // 热词长短差很多，胶囊一排排下去右边缘永远是被切断的；名次本身也是信息，
+            // 双列一屏能放下前十，遥控器只需上下移动，比一直按右更好用。
+            val perColumn = 5
+            val columns = hot.take(perColumn * 2).chunked(perColumn)
+            Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                columns.forEachIndexed { columnIndex, column ->
+                    Column(Modifier.weight(1f)) {
+                        column.forEachIndexed { rowIndex, keyword ->
+                            val rank = columnIndex * perColumn + rowIndex + 1
+                            HotKeywordRow(
+                                rank = rank,
+                                keyword = keyword,
+                                onClick = { onPick(keyword) },
+                            )
+                            if (rowIndex != column.lastIndex) Spacer(Modifier.height(6.dp))
+                        }
+                    }
                 }
             }
         } else if (hotLoading) {
@@ -429,6 +447,47 @@ private fun DiscoveryHeader(
         if (trailing != null) {
             Spacer(Modifier.weight(1f))
             trailing()
+        }
+    }
+}
+
+/** 热榜一行：名次 + 关键词。前三名用强调色，其余是低对比的序号。 */
+@Composable
+private fun HotKeywordRow(rank: Int, keyword: String, onClick: () -> Unit) {
+    val accent = rank <= 3
+    FocusableSurface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        glow = false,
+        focusBorderColor = WeftColors.Accent,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = rank.toString().padStart(2, '0'),
+                style = WeftType.Mono.copy(fontSize = 15.sp),
+                color = if (accent) WeftColors.Accent else WeftColors.TextDisabled,
+                modifier = Modifier.width(38.dp),
+            )
+            Icon(
+                imageVector = Icons.Rounded.Whatshot,
+                contentDescription = null,
+                tint = if (accent) WeftColors.Accent.copy(alpha = 0.7f) else WeftColors.TextDisabled,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = keyword,
+                style = WeftType.Body.copy(fontSize = 16.sp),
+                color = WeftColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

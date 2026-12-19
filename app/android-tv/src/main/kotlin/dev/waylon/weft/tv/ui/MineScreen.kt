@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -64,7 +65,12 @@ fun MineScreen(
         }
         Spacer(Modifier.height(14.dp))
         if (state.favorites.isEmpty()) {
-            EmptyPane(title = "还没有收藏", hint = "在详情页按「收藏」，这里会按最近收藏排序。")
+            EmptyPane(
+                title = "还没有收藏",
+                hint = "在详情页按「收藏」，这里会按最近收藏排序。",
+                icon = Icons.Rounded.FavoriteBorder,
+                compact = true,
+            )
         } else {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
