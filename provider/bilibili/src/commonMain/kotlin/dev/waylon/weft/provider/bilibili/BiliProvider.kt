@@ -259,7 +259,8 @@ class BiliProvider(
         return MediaDetail(
             id = MediaId(this.id, bvid),
             title = title,
-            summary = info?.desc?.trim()?.takeIf { it.isNotBlank() } ?: info?.let { buildSummary(it) },
+            // 没写简介就给空：拿 UP 主/播放/分区拼一段"伪简介"会和上面的胶囊、指标行重复两遍
+            summary = info?.desc?.trim()?.takeIf { it.isNotBlank() },
             posterUrl = info?.cover,
             backdropUrl = info?.cover,
             year = info?.pubYear,
@@ -388,12 +389,6 @@ class BiliProvider(
             video.pubDate,
         )
     }
-
-    private fun buildSummary(video: BiliVideo): String = listOfNotNull(
-        video.owner.takeIf { it.isNotBlank() }?.let { "UP 主 · $it" },
-        viewsLabel(video.views)?.let { "播放 · $it" },
-        video.category?.let { "分区 · $it" },
-    ).joinToString("    ")
 
     private fun viewsLabel(views: Long?): String? {
         val v = views ?: return null

@@ -158,13 +158,27 @@ fun DetailScreen(
                     Column(Modifier.width(WeftDimen.PosterWidth)) {
                         FocusableSurface(
                             onClick = { onPlay(detail.episodes.firstOrNull()) },
-                            modifier = Modifier.width(WeftDimen.PosterWidth).height(WeftDimen.PosterHeight),
+                            modifier = Modifier.width(POSTER_W).height(POSTER_H),
                         ) {
-                            PosterArt(
-                                title = detail.title,
-                                imageUrl = detail.posterUrl,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                            Box(Modifier.fillMaxSize()) {
+                                PosterArt(
+                                    title = detail.title,
+                                    imageUrl = detail.posterUrl,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                // 海报下沿收一道暗边：背景是模糊大图，海报硬切会在画面上拉出一条
+                                // 平直的接缝，像是版式断了。让它沉进背景里。
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                0.68f to Color.Transparent,
+                                                1f to Color.Black.copy(alpha = 0.45f),
+                                            ),
+                                        ),
+                                )
+                            }
                         }
                     }
 
@@ -346,3 +360,12 @@ private fun EpisodeChip(episode: Episode, onClick: () -> Unit) {
         }
     }
 }
+
+/**
+ * 详情页海报的尺寸。
+ *
+ * 比列表里的竖版封面略小：详情页的海报要落在模糊背景的 360dp 之内，
+ * 按 190×285 会伸出背景底边，海报下沿就悬在实底上，出现一条直线。
+ */
+private val POSTER_W = 172.dp
+private val POSTER_H = 252.dp

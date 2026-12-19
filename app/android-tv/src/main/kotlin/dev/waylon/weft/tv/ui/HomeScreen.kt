@@ -252,6 +252,9 @@ private fun Hero(
                     scaleY = kenBurns
                 },
         )
+        // 全屏一层薄纱：B 站的横版封面经常是高亮度外景/白棚，
+        // 直接铺满在深色界面里会「炸」出来，压一层之后画面才归位成背景。
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.12f)))
         // 左侧压暗保证标题可读，但右侧要留出画面本身
         Box(
             modifier = Modifier
