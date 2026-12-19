@@ -43,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import dev.waylon.weft.core.model.Episode
 import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.model.isGenericEpisodeTitle
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
@@ -230,7 +231,7 @@ fun DetailScreen(
                         // 单片视频（B 站绝大多数投稿）只有一个叫「正片」的条目，
                         // 单独给它挂个「播放信息 / 正片」小标题纯属噪音，直接不画。
                         val onlyGenericEpisode = detail.episodes.size == 1 &&
-                            detail.episodes.first().title.trim() in GENERIC_EPISODE_TITLES
+                            !isGenericEpisodeTitle(detail.episodes.first().title)
                         if (detail.episodes.isNotEmpty() && !detail.isLive && !onlyGenericEpisode) {
                             Spacer(Modifier.height(28.dp))
                             if (detail.episodes.size > 1) {
@@ -289,9 +290,6 @@ fun DetailScreen(
         }
     }
 }
-
-/** 单片内容里那些"没有信息量"的条目标题。 */
-internal val GENERIC_EPISODE_TITLES = setOf("正片", "播放", "默认", "正片 1", "1")
 
 @Composable
 private fun EpisodeChip(episode: Episode, onClick: () -> Unit) {

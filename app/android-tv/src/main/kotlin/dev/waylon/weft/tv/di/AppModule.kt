@@ -4,6 +4,8 @@ import dev.waylon.weft.ai.openai.AiConfig
 import dev.waylon.weft.ai.openai.OpenAiIntentParser
 import dev.waylon.weft.core.ai.IntentParser
 import dev.waylon.weft.core.model.MediaId
+import dev.waylon.weft.core.model.composeTitle
+import dev.waylon.weft.core.model.isGenericEpisodeTitle
 import dev.waylon.weft.core.network.WeftHttp
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.provider.VideoProvider
@@ -87,16 +89,33 @@ data class PlayerEpisode(val id: String, val title: String)
 data class PlayerRequest(
     val mediaId: MediaId,
     val episodeId: String?,
+    /** 展示用标题（可能带分集名），播放页顶栏与落库都不用这个原始值。 */
     val title: String,
     val positionMs: Long = 0,
     /** 同一个媒体下的剧集顺序。为空表示这条内容没有"下一集"概念（如单集视频）。 */
     val episodes: List<PlayerEpisode> = emptyList(),
+    /**
+     * 落库用的片名：分集名不混进来。历史里存成「标题 · 正片」，
+     * 首页「继续观看」卡片就会跟着脏。
+     */
+    val mediaTitle: String = title,
+    /** 落库用的分集名；通用名（正片/播放…）视为"没有分集"。 */
+    val episodeTitle: String? = null,
+    /** 落库用的封面：没有它，「继续观看」卡片只能退回程序化海报。 */
+    val coverUrl: String? = null,
 ) {
     fun next(): PlayerRequest? {
         if (episodes.size < 2) return null
         val index = episodes.indexOfFirst { it.id == episodeId }
         if (index < 0) return null
         val next = episodes.getOrNull(index + 1) ?: return null
-        return copy(episodeId = next.id, title = next.title, positionMs = 0)
+        val nextEpisode = next.title.trim()
+        return copy(
+            episodeId = next.id,
+            // 自动连播也要保留片名，不能只剩「第 2 集」
+            title = composeTitle(mediaTitle, nextEpisode),
+            episodeTitle = nextEpisode.takeIf { !isGenericEpisodeTitle(it) },
+            positionMs = 0,
+        )
     }
 }

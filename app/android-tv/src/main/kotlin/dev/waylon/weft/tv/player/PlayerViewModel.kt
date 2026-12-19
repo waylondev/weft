@@ -191,9 +191,10 @@ class PlayerViewModel(
         val entry = HistoryEntry(
             providerId = request.mediaId.providerId,
             mediaId = request.mediaId.value,
-            title = request.title,
+            title = request.mediaTitle,
+            posterUrl = request.coverUrl,
             episodeId = request.episodeId,
-            episodeTitle = request.title,
+            episodeTitle = request.episodeTitle,
             positionMs = 0,
             durationMs = durationMs,
         )
@@ -234,13 +235,14 @@ class PlayerViewModel(
         if (positionMs <= 0 || durationMs <= 0) return
         if (kotlin.math.abs(positionMs - savedPositionMs) < 3_000) return
         savedPositionMs = positionMs
-        val episodeTitle = request.title
+        val episodeTitle = request.episodeTitle
         viewModelScope.launch {
             store.recordProgress(
                 HistoryEntry(
                     providerId = request.mediaId.providerId,
                     mediaId = request.mediaId.value,
-                    title = request.title,
+                    title = request.mediaTitle,
+                    posterUrl = request.coverUrl,
                     episodeId = request.episodeId,
                     episodeTitle = episodeTitle,
                     positionMs = positionMs,

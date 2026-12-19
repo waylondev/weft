@@ -29,6 +29,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.model.composeTitle
+import dev.waylon.weft.core.model.isGenericEpisodeTitle
 import dev.waylon.weft.tv.di.PlayerEpisode
 import dev.waylon.weft.tv.di.PlayerRequest
 import dev.waylon.weft.provider.bilibili.BiliProvider
@@ -108,12 +110,10 @@ fun WeftRoot(initial: Destination = Destination.Home) {
                         mediaId = mediaId,
                         episodeId = episode?.id,
                         // 单片视频的分集标题就是「正片」，拼到标题里只会变成「… · 正片」
-                        title = listOfNotNull(
-                            detail?.title,
-                            episode?.title?.trim()?.takeIf {
-                                it.isNotEmpty() && it !in GENERIC_EPISODE_TITLES
-                            },
-                        ).joinToString(" · "),
+                        title = composeTitle(detail?.title, episode?.title),
+                        mediaTitle = detail?.title ?: composeTitle(detail?.title, episode?.title),
+                        episodeTitle = episode?.title?.trim()?.takeIf { !isGenericEpisodeTitle(it) },
+                        coverUrl = detail?.backdropUrl ?: detail?.posterUrl,
                         positionMs = vm.state.value.resumeMs,
                         episodes = detail?.episodes.orEmpty().map {
                             PlayerEpisode(id = it.id, title = it.title)
@@ -166,7 +166,10 @@ fun WeftRoot(initial: Destination = Destination.Home) {
                                 PlayerRequest(
                                     mediaId = item.id,
                                     episodeId = item.episodeId,
-                                    title = item.title,
+                                    title = composeTitle(cleanMediaTitle(item.title), item.subtitle),
+                                    mediaTitle = cleanMediaTitle(item.title),
+                                    episodeTitle = item.subtitle?.takeIf { !isGenericEpisodeTitle(it) },
+                                    coverUrl = item.backdropUrl ?: item.posterUrl,
                                     positionMs = position,
                                 ),
                             )
@@ -196,7 +199,10 @@ fun WeftRoot(initial: Destination = Destination.Home) {
                                 PlayerRequest(
                                     mediaId = item.id,
                                     episodeId = item.episodeId,
-                                    title = item.title,
+                                    title = composeTitle(cleanMediaTitle(item.title), item.subtitle),
+                                    mediaTitle = cleanMediaTitle(item.title),
+                                    episodeTitle = item.subtitle?.takeIf { !isGenericEpisodeTitle(it) },
+                                    coverUrl = item.backdropUrl ?: item.posterUrl,
                                     positionMs = position,
                                 ),
                             )
@@ -279,8 +285,10 @@ fun WeftRoot(initial: Destination = Destination.Home) {
                                 PlayerRequest(
                                     mediaId = mediaId,
                                     episodeId = episode?.id,
-                                    title = episode?.title?.let { "${detail?.title ?: ""} · $it" }
-                                        ?: (detail?.title ?: ""),
+                                    title = composeTitle(detail?.title, episode?.title),
+                                    mediaTitle = detail?.title ?: composeTitle(detail?.title, episode?.title),
+                                    episodeTitle = episode?.title?.trim()?.takeIf { !isGenericEpisodeTitle(it) },
+                                    coverUrl = detail?.backdropUrl ?: detail?.posterUrl,
                                     positionMs = vm.state.value.resumeMs,
                                     // 单集内容也带上（只 1 条即视为没有下一集），逻辑统一
                                     episodes = detail?.episodes.orEmpty().map {

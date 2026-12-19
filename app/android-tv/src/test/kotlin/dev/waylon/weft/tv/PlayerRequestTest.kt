@@ -26,7 +26,24 @@ class PlayerRequestTest {
 
         assertEquals("2", next?.episodeId)
         assertEquals(0L, next?.positionMs) // 新一集必须从头，不能继承上一集的进度
-        assertEquals("第 2 话", next?.title)
+        // 片名不能被分集名顶掉：连播后标题仍是「t · 第 2 话」
+        assertEquals("t · 第 2 话", next?.title)
+        assertEquals("t", next?.mediaTitle)
+        assertEquals("第 2 话", next?.episodeTitle)
+    }
+
+    @Test
+    fun genericEpisodeDoesNotPolluteTitle() {
+        val req = PlayerRequest(
+            mediaId = MediaId("bilibili", "BV1"),
+            episodeId = null,
+            title = "舞蹈合集",
+            mediaTitle = "舞蹈合集",
+            episodeTitle = null,
+            episodes = listOf(PlayerEpisode("1", "正片")),
+        )
+        assertEquals("舞蹈合集", req.title)
+        assertNull(req.next())
     }
 
     @Test

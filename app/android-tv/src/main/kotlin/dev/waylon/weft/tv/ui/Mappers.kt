@@ -2,13 +2,18 @@ package dev.waylon.weft.tv.ui
 
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.model.isGenericEpisodeTitle
+import dev.waylon.weft.core.model.stripGenericEpisodeSuffix
 import dev.waylon.weft.core.store.FavoriteEntry
 import dev.waylon.weft.core.store.HistoryEntry
 
+/** 播放器/历史卡片统一用的干净片名（抹掉旧数据里的「· 正片」）。 */
+internal fun cleanMediaTitle(raw: String): String = stripGenericEpisodeSuffix(raw)
+
 fun HistoryEntry.toMediaItem(): MediaItem = MediaItem(
     id = MediaId(providerId, mediaId),
-    title = title,
-    subtitle = episodeTitle ?: "继续观看",
+    title = cleanMediaTitle(title),
+    subtitle = episodeTitle?.takeIf { !isGenericEpisodeTitle(it) }?.trim(),
     posterUrl = posterUrl,
     backdropUrl = posterUrl,
     progress = progress,
