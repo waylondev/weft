@@ -277,7 +277,7 @@ private fun Hero(
                 .background(
                     Brush.horizontalGradient(
                         0f to Color.Black.copy(alpha = 0.88f),
-                        0.34f to Color.Black.copy(alpha = 0.50f),
+                        0.34f to Color.Black.copy(alpha = 0.62f),
                         0.66f to Color.Black.copy(alpha = 0.08f),
                         1f to Color.Transparent,
                     ),

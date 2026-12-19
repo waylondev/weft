@@ -2,6 +2,7 @@ package dev.waylon.weft.tv.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -101,9 +102,20 @@ fun MineScreen(
                 icon = Icons.Rounded.History,
             )
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                state.history.forEach { item ->
-                    HistoryCard(item = item, onClick = { onResume(item) })
+            // 之前一屏一张卡、右半边全空：宽卡固定 320dp，内容区在电视上约 740dp，
+            // 按可用宽度算出每行能放几张，铺满再用到下方滚动。
+            BoxWithConstraints {
+                val gap = WeftDimen.CardGap
+                val perRow = ((maxWidth - gap) / (WeftDimen.WideCardWidth + gap))
+                    .toInt().coerceAtLeast(1)
+                Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                    state.history.chunked(perRow).forEach { rowItems ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                            rowItems.forEach { item ->
+                                HistoryCard(item = item, onClick = { onResume(item) })
+                            }
+                        }
+                    }
                 }
             }
         }

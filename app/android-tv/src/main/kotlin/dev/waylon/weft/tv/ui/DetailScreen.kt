@@ -86,18 +86,22 @@ fun DetailScreen(
             }
 
             else -> {
+                // 背景铺满整屏、在 60% 高度处就压到纯底色：
+                // 之前只在顶部 360dp 铺图、到底部戛然而止，滚到正文时会出现一条明显的色阶横线。
                 PosterArt(
                     title = detail.title,
                     imageUrl = detail.backdropUrl ?: detail.posterUrl,
-                    modifier = Modifier.fillMaxWidth().height(360.dp),
+                    modifier = Modifier.fillMaxSize(),
                 )
                 Box(
                     Modifier
-                        .fillMaxWidth()
-                        .height(360.dp)
+                        .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color.Black.copy(alpha = 0.42f), WeftColors.Void),
+                                0f to Color.Black.copy(alpha = 0.42f),
+                                0.34f to Color.Black.copy(alpha = 0.34f),
+                                0.62f to WeftColors.Void,
+                                1f to WeftColors.Void,
                             ),
                         ),
                 )
@@ -105,7 +109,7 @@ fun DetailScreen(
                 Box(
                     Modifier
                         .fillMaxWidth(0.72f)
-                        .height(360.dp)
+                        .fillMaxHeight()
                         .background(
                             Brush.horizontalGradient(
                                 colors = listOf(
