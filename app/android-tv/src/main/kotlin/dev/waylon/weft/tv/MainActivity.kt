@@ -17,6 +17,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import dev.waylon.weft.tv.diag.Diag
 import dev.waylon.weft.tv.nav.DeepLink
 import dev.waylon.weft.tv.player.TvKeyBus
+import dev.waylon.weft.tv.ui.AdaptedDensity
 import dev.waylon.weft.tv.ui.WeftRoot
 import dev.waylon.weft.ui.tokens.WeftTheme
 
@@ -57,10 +58,12 @@ class MainActivity : ComponentActivity() {
                 // tick 变化会重建根节点的返回栈：热启动下再敲一次 am start 也能跳到指定页
                 val tick = routeTick.intValue
                 val raw = routeRaw.value
-                WeftRoot(
-                    initial = androidx.compose.runtime.remember(tick, raw) { DeepLink.stack(raw) },
-                    reloadKey = tick,
-                )
+                AdaptedDensity {
+                    WeftRoot(
+                        initial = androidx.compose.runtime.remember(tick, raw) { DeepLink.stack(raw) },
+                        reloadKey = tick,
+                    )
+                }
             }
         }
         // 首帧时刻 = 冷启动耗时，真机上这一项最直观

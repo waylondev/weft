@@ -80,9 +80,12 @@ fun HomeScreen(
 
     // hero 用视口比例而不是固定 dp：手机横屏只有 ~390dp 高，电视约 540dp。
     // 之前写死 468dp，在手机上直接高出视口，把下面每一行都顶到了屏幕外。
+    //
+    // 矮屏（手机横屏）按 40% 取，给下面「继续观看」留出可见的一行；否则 47%。
     val viewportHeight = LocalConfiguration.current.screenHeightDp.dp
-    val heroHeight = (viewportHeight * 0.47f).coerceIn(190.dp, 460.dp)
-    val heroTitleSize = (heroHeight.value * 0.115f).coerceIn(26f, 54f).sp
+    val shortViewport = viewportHeight.value < 500f
+    val heroHeight = (viewportHeight * if (shortViewport) 0.40f else 0.47f).coerceIn(168.dp, 460.dp)
+    val heroTitleSize = (heroHeight.value * 0.115f).coerceIn(24f, 54f).sp
 
     AmbientBackdrop(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -219,9 +222,13 @@ private fun Hero(
     onDetail: () -> Unit,
 ) {
     val compact = height < 300.dp
-    // 手机横屏（1080p 高 ~393dp）上 Hero 只有 ~190dp，眉毛行 + 徽章行会把内容顶出上边缘，
-    // 出现「本次精选」被切掉半截。这一档高度只留标题和两颗按钮。
-    val tight = height < 240.dp
+    // 高度分三档，不再只分「正常 / 紧」两档：
+    //   eyebrow（本次精选）需要 ~210dp 以上，徽章需要 ~175dp，副标题需要 ~250dp。
+    // 手机横屏 Hero 只有 ~157dp，硬塞眉毛行会把标题顶出上边缘。
+    val showEyebrow = height >= 210.dp
+    val showBadges = height >= 175.dp
+    val showSubtitle = height >= 250.dp
+    val tight = !showBadges
     // 刻意不自动抢焦点：首页初始焦点交给左侧导航，
     // 否则 LazyColumn 会为了「让按钮可见」整页滚动，首屏 Hero 被切掉。
     val playFocus = remember { FocusRequester() }
@@ -302,7 +309,7 @@ private fun Hero(
                 .fillMaxWidth(0.60f)
                 .padding(start = WeftDimen.ScreenPadding, bottom = if (tight) 18.dp else if (compact) 26.dp else 44.dp),
         ) {
-            if (!tight) {
+            if (showEyebrow) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -322,7 +329,7 @@ private fun Hero(
                 Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
             }
             HeroTitle(text = item.title, baseSize = titleSize)
-            if (!tight) {
+            if (showBadges) {
                 Spacer(Modifier.height(12.dp))
                 val kind = if (item.live) "直播" else "点播"
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -332,7 +339,7 @@ private fun Hero(
                     MetaChip(kind)
                 }
             }
-            item.subtitle?.takeIf { !compact }?.let {
+            item.subtitle?.takeIf { showSubtitle }?.let {
                 Spacer(Modifier.height(12.dp))
                 Text(
                     text = it,
