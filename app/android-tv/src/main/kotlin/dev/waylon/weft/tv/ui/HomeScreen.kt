@@ -219,6 +219,9 @@ private fun Hero(
     onDetail: () -> Unit,
 ) {
     val compact = height < 300.dp
+    // 手机横屏（1080p 高 ~393dp）上 Hero 只有 ~190dp，眉毛行 + 徽章行会把内容顶出上边缘，
+    // 出现「本次精选」被切掉半截。这一档高度只留标题和两颗按钮。
+    val tight = height < 240.dp
     // 刻意不自动抢焦点：首页初始焦点交给左侧导航，
     // 否则 LazyColumn 会为了「让按钮可见」整页滚动，首屏 Hero 被切掉。
     val playFocus = remember { FocusRequester() }
@@ -294,33 +297,37 @@ private fun Hero(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth(0.60f)
-                .padding(start = WeftDimen.ScreenPadding, bottom = if (compact) 26.dp else 44.dp),
+                .padding(start = WeftDimen.ScreenPadding, bottom = if (tight) 18.dp else if (compact) 26.dp else 44.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = "本次精选",
-                    style = WeftType.Mono.copy(fontSize = 11.sp, letterSpacing = 2.4.sp),
-                    color = WeftColors.Accent,
-                )
-                Box(
-                    Modifier
-                        .width(36.dp)
-                        .height(1.dp)
-                        .background(WeftColors.Accent.copy(alpha = 0.35f)),
-                )
+            if (!tight) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "本次精选",
+                        style = WeftType.Mono.copy(fontSize = 11.sp, letterSpacing = 2.4.sp),
+                        color = WeftColors.Accent,
+                    )
+                    Box(
+                        Modifier
+                            .width(36.dp)
+                            .height(1.dp)
+                            .background(WeftColors.Accent.copy(alpha = 0.35f)),
+                    )
+                }
+                Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
             }
-            Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
             HeroTitle(text = item.title, baseSize = titleSize)
-            Spacer(Modifier.height(12.dp))
-            val kind = if (item.live) "直播" else "点播"
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                // 源给的 badge 经常就是"直播"，再拼一个同字徽章会并排出现两个"直播"
-                item.badge?.takeIf { it != kind && it.isNotBlank() }?.let { MetaChip(it) }
-                item.year?.let { MetaChip(it.toString()) }
-                MetaChip(kind)
+            if (!tight) {
+                Spacer(Modifier.height(12.dp))
+                val kind = if (item.live) "直播" else "点播"
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // 源给的 badge 经常就是"直播"，再拼一个同字徽章会并排出现两个"直播"
+                    item.badge?.takeIf { it != kind && it.isNotBlank() }?.let { MetaChip(it) }
+                    item.year?.let { MetaChip(it.toString()) }
+                    MetaChip(kind)
+                }
             }
             item.subtitle?.takeIf { !compact }?.let {
                 Spacer(Modifier.height(12.dp))
