@@ -39,6 +39,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
@@ -393,6 +394,13 @@ private fun HeroTitle(text: String, baseSize: TextUnit) {
                 fontSize = size,
                 lineHeight = size * 1.12f,
                 letterSpacing = (-1).sp,
+                // B 站横版封面经常是白棚/外景，标题压到亮部会发虚。
+                // 不继续压暗整张图（画面会闷），只给文字一层柔和投影，暗底上几乎看不见。
+                shadow = Shadow(
+                    color = Color.Black.copy(alpha = 0.62f),
+                    offset = Offset(0f, 3f),
+                    blurRadius = 22f,
+                ),
             ),
             color = WeftColors.TextPrimary,
             maxLines = 2,
