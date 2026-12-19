@@ -79,10 +79,24 @@ fun NavRail(
         targetValue = when {
             focusedKey != null -> 1f
             selected == null -> 0f
-            else -> 0.72f
+            else -> 0.34f
         },
         animationSpec = WeftMotion.enter(),
         label = "navPillAlpha",
+    )
+    // 焦点竖条只属于「焦点」，与「当前所在页」彻底分开：
+    // 0.42 之前两者长得很像，焦点已经跑到内容区了，导航上还挂着一块带描边的高亮，
+    // 用户会以为焦点被导航栏吸住了（实测走查就是这么误判的）。
+    val focusBarAlpha by animateFloatAsState(
+        targetValue = if (focusedKey != null) 1f else 0f,
+        animationSpec = WeftMotion.enter(),
+        label = "navFocusBar",
+    )
+    // 并没有焦点落在导航上时，选中项不给描边，只留一层很淡的底
+    val pillBorderAlpha by animateFloatAsState(
+        targetValue = if (focusedKey != null) 0.30f else 0f,
+        animationSpec = WeftMotion.enter(),
+        label = "navPillBorder",
     )
 
     Column(
@@ -126,7 +140,7 @@ fun NavRail(
         }
 
         Box(Modifier.fillMaxWidth()) {
-            // 滑动高亮块
+            // 滑动高亮块（底色很轻，只作为「当前所在页」的落点）
             Box(
                 modifier = Modifier
                     .padding(horizontal = 14.dp)
@@ -137,15 +151,32 @@ fun NavRail(
                     .background(
                         Brush.horizontalGradient(
                             colors = listOf(
-                                WeftColors.Accent.copy(alpha = 0.16f * highlightAlpha),
-                                WeftColors.Accent.copy(alpha = 0.03f * highlightAlpha),
+                                WeftColors.Accent.copy(alpha = 0.13f * highlightAlpha),
+                                WeftColors.Accent.copy(alpha = 0.02f * highlightAlpha),
                             ),
                         ),
                     )
                     .border(
                         1.dp,
-                        WeftColors.Accent.copy(alpha = 0.22f * highlightAlpha),
+                        WeftColors.Accent.copy(alpha = pillBorderAlpha),
                         RoundedCornerShape(12.dp),
+                    ),
+            )
+            // 焦点竖条：只有遥控器真的落在导航上才出现，位置同样滑动
+            Box(
+                modifier = Modifier
+                    .padding(start = 14.dp)
+                    .offset(y = highlightOffset)
+                    .width(3.dp)
+                    .height(ITEM_HEIGHT)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                WeftColors.Accent.copy(alpha = 0f),
+                                WeftColors.Accent.copy(alpha = 0.95f * focusBarAlpha),
+                                WeftColors.Accent.copy(alpha = 0f),
+                            ),
+                        ),
                     ),
             )
 
@@ -184,19 +215,23 @@ private fun NavRailItem(
     val iconTint by animateColorAsState(
         targetValue = when {
             focused -> WeftColors.Accent
-            selected -> WeftColors.Accent
+            selected -> WeftColors.Accent.copy(alpha = 0.78f)
             else -> WeftColors.TextDisabled
         },
         animationSpec = WeftMotion.enter(),
         label = "navIcon",
     )
     val textColor by animateColorAsState(
-        targetValue = if (focused || selected) WeftColors.TextPrimary else WeftColors.TextSecondary,
+        targetValue = when {
+            focused -> WeftColors.TextPrimary
+            selected -> WeftColors.TextPrimary.copy(alpha = 0.86f)
+            else -> WeftColors.TextSecondary
+        },
         animationSpec = WeftMotion.enter(),
         label = "navText",
     )
     val labelAlpha by animateFloatAsState(
-        targetValue = if (focused || selected) 1f else 0.86f,
+        targetValue = if (focused) 1f else 0.94f,
         animationSpec = WeftMotion.enter(),
         label = "navLabelAlpha",
     )

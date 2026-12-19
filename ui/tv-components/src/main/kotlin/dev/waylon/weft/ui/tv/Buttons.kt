@@ -1,5 +1,6 @@
 package dev.waylon.weft.ui.tv
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +12,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -19,10 +24,19 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.waylon.weft.ui.tokens.WeftColors
+import dev.waylon.weft.ui.tokens.WeftMotion
 import dev.waylon.weft.ui.tokens.WeftType
 
 enum class ButtonTone { Primary, Ghost }
 
+/**
+ * TV 按钮。
+ *
+ * 焦点语义在这里是刻意做成「填充态」而不是「加个描边」：
+ * 电视是 3 米外看的东西，一个永远实心绿的按钮会让用户根本分不清
+ * 「是我选中了它」还是「它本来就长这样」。所以常态是半透明描边，
+ * 只有焦点落上去才整块点亮——遥控器每按一下，屏幕都必须给出明确的位移感。
+ */
 @Composable
 fun WeftButton(
     text: String,
@@ -32,21 +46,53 @@ fun WeftButton(
     tone: ButtonTone = ButtonTone.Primary,
     focusRequester: FocusRequester? = null,
 ) {
+    var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(50)
+
+    val fill by animateColorAsState(
+        targetValue = when (tone) {
+            ButtonTone.Primary ->
+                if (focused) WeftColors.Accent else WeftColors.Accent.copy(alpha = 0.14f)
+            ButtonTone.Ghost ->
+                if (focused) Color.White.copy(alpha = 0.94f) else Color.White.copy(alpha = 0.07f)
+        },
+        animationSpec = WeftMotion.enter(),
+        label = "btnFill",
+    )
+    val outline by animateColorAsState(
+        targetValue = when (tone) {
+            ButtonTone.Primary ->
+                if (focused) Color.Transparent else WeftColors.Accent.copy(alpha = 0.42f)
+            ButtonTone.Ghost ->
+                if (focused) Color.Transparent else Color.White.copy(alpha = 0.18f)
+        },
+        animationSpec = WeftMotion.enter(),
+        label = "btnOutline",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            focused -> WeftColors.Void
+            tone == ButtonTone.Primary -> WeftColors.Accent
+            else -> WeftColors.TextPrimary
+        },
+        animationSpec = WeftMotion.enter(),
+        label = "btnContent",
+    )
+
     FocusableSurface(
         onClick = onClick,
         modifier = modifier.height(52.dp),
         shape = shape,
-        focusScale = 1.04f,
+        focusScale = 1.05f,
         glow = false,
         focusRequester = focusRequester,
         focusBorderColor = if (tone == ButtonTone.Primary) Color.White else WeftColors.Accent,
+        onFocused = { focused = it },
     ) {
         Row(
             modifier = Modifier
-                .background(
-                    if (tone == ButtonTone.Primary) WeftColors.Accent else Color.White.copy(alpha = 0.10f),
-                )
+                .background(fill, shape)
+                .border(1.dp, outline, shape)
                 .padding(horizontal = 26.dp)
                 .height(52.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -56,7 +102,7 @@ fun WeftButton(
                 Icon(
                     imageVector = it,
                     contentDescription = null,
-                    tint = if (tone == ButtonTone.Primary) WeftColors.Void else WeftColors.TextPrimary,
+                    tint = contentColor,
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -64,7 +110,7 @@ fun WeftButton(
             Text(
                 text = text,
                 style = WeftType.Label.copy(fontSize = 16.sp),
-                color = if (tone == ButtonTone.Primary) WeftColors.Void else WeftColors.TextPrimary,
+                color = contentColor,
                 maxLines = 1,
                 softWrap = false,
             )
@@ -100,7 +146,19 @@ fun KeywordChip(
     /** 选中态由应用自己的筛选状态驱动，不依赖系统焦点（遥控器上焦点只有一个）。 */
     forceFocused: Boolean = false,
 ) {
+    var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(24.dp)
+    val active = focused || forceFocused
+    val fill by animateColorAsState(
+        targetValue = if (active) WeftColors.AccentDeep else WeftColors.SurfaceHigh,
+        animationSpec = WeftMotion.enter(),
+        label = "chipFill",
+    )
+    val outline by animateColorAsState(
+        targetValue = if (active) WeftColors.Accent else WeftColors.OutlineSoft.copy(alpha = 0.22f),
+        animationSpec = WeftMotion.enter(),
+        label = "chipOutline",
+    )
     FocusableSurface(
         onClick = onClick,
         modifier = modifier.height(48.dp),
@@ -110,13 +168,14 @@ fun KeywordChip(
         focusRequester = focusRequester,
         focusBorderColor = WeftColors.Accent,
         forceFocused = forceFocused,
+        onFocused = { focused = it },
     ) {
         Row(
             modifier = Modifier
-                .background(if (forceFocused) WeftColors.AccentDeep else WeftColors.SurfaceHigh, shape)
+                .background(fill, shape)
                 .border(
-                    width = 1.dp,
-                    color = if (forceFocused) WeftColors.Accent else WeftColors.OutlineSoft.copy(alpha = 0.22f),
+                    width = if (forceFocused) 1.dp else (if (focused) 2.dp else 1.dp),
+                    color = outline,
                     shape = shape,
                 )
                 .padding(horizontal = 22.dp)
@@ -128,7 +187,7 @@ fun KeywordChip(
                 Icon(
                     imageVector = it,
                     contentDescription = null,
-                    tint = WeftColors.TextSecondary,
+                    tint = if (active) WeftColors.Accent else WeftColors.TextSecondary,
                     modifier = Modifier.size(17.dp),
                 )
             }

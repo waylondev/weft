@@ -158,7 +158,6 @@ fun PlayerScreen(
     // 播完且没有下一集时给一个明确的落点，而不是黑屏停在那儿
     var ended by remember { mutableStateOf(false) }
     // 已经出过画面：之后偶尔的缓冲不该再弹居中的大转圈，否则"明明在放却在转圈"
-    var started by remember { mutableStateOf(false) }
 
     fun togglePlay() {
         if (playWhenReady) player?.pause() else player?.play()
@@ -412,9 +411,6 @@ fun PlayerScreen(
             playWhenReady = exo.playWhenReady
             renderedHeight = exo.videoFormat?.height ?: renderedHeight
             buffering = exo.playbackState == Player.STATE_BUFFERING
-            // 有画面 = 轨道已就绪或已经播过一段。用"位置前进"而不是 buffering 标志判断，
-            // 因为软件解码下 buffering 会反复亮灭，但它并不代表没画面。
-            if (positionMs > 800 || renderedHeight > 0) started = true
             vm.updatePosition(positionMs)
             tickCount++
             // 每 10 秒（20 个节拍）落一次盘，避免频繁写文件
@@ -634,13 +630,11 @@ fun PlayerScreen(
 
         // 首帧之前：居中转圈（这时候确实什么都没有）。首帧之后：缩成左下角一枚小胶囊，
         // 只在真的在等数据时出现，既不挡画面也不制造"卡死"的错觉。
+        // 判定用 renderedHeight 而不是"播放位置前进"：软解时音频时钟会先跑起来，
+        // 位置在走、画面还没出来，那时候角落一枚小胶囊配全黑画面，看起来就像挂了。
         if (buffering && !state.loading && state.error == null && hudText == null) {
-            if (!started) {
-                CircularProgressIndicator(
-                    color = WeftColors.Accent,
-                    strokeWidth = 3.dp,
-                    modifier = Modifier.align(Alignment.Center).size(44.dp),
-                )
+            if (renderedHeight <= 0) {
+                LoadingPane(label = "正在缓冲…")
             } else {
                 BufferingPill(
                     Modifier
