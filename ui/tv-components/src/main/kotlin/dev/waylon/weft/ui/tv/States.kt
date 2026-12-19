@@ -164,3 +164,29 @@ fun SkeletonRow(modifier: Modifier = Modifier, wide: Boolean = false) {
         }
     }
 }
+
+/**
+ * 段内提示：当一页里有多个分段（收藏/观看记录），某一段为空时用一行淡字带过，
+ * 不要给整页塞一个居中的大空态——那会把下一段推到屏幕外，
+ * 用户会误以为"下面没有内容了"。
+ */
+@Composable
+fun InlineHint(
+    text: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector = Icons.Rounded.Inbox,
+) {
+    Row(
+        modifier = modifier.padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = WeftColors.TextDisabled,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(text = text, style = WeftType.Body, color = WeftColors.TextDisabled.copy(alpha = 0.9f))
+    }
+}

@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,7 +34,7 @@ import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.ButtonTone
-import dev.waylon.weft.ui.tv.EmptyPane
+import dev.waylon.weft.ui.tv.InlineHint
 import dev.waylon.weft.ui.tv.PosterCard
 import dev.waylon.weft.ui.tv.WeftButton
 import dev.waylon.weft.ui.tv.WideCard
@@ -65,11 +66,9 @@ fun MineScreen(
         }
         Spacer(Modifier.height(14.dp))
         if (state.favorites.isEmpty()) {
-            EmptyPane(
-                title = "还没有收藏",
-                hint = "在详情页按「收藏」，这里会按最近收藏排序。",
+            InlineHint(
+                text = "还没有收藏 · 在详情页按「收藏」，这里会按最近收藏排序",
                 icon = Icons.Rounded.FavoriteBorder,
-                compact = true,
             )
         } else {
             LazyRow(
@@ -97,7 +96,10 @@ fun MineScreen(
         }
         Spacer(Modifier.height(14.dp))
         if (state.history.isEmpty()) {
-            EmptyPane(title = "还没有观看记录", hint = "播放任意内容后，这里会出现在哪里看到一半。")
+            InlineHint(
+                text = "还没有观看记录 · 播放任意内容后，这里会出现看到一半的位置",
+                icon = Icons.Rounded.History,
+            )
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 state.history.forEach { item ->
