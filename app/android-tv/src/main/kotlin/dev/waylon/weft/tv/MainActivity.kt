@@ -1,6 +1,7 @@
 package dev.waylon.weft.tv
 
 import android.annotation.SuppressLint
+import android.os.Build
 import android.os.Bundle
 import android.view.Choreographer
 import android.view.KeyEvent
@@ -30,11 +31,14 @@ class MainActivity : ComponentActivity() {
         // 电视上不允许熄屏，播放中和浏览时都不允许。
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // 手机上（同一份 APK）也必须是满屏：状态栏/导航栏压在海报和控制条上既丑又会挡住点击。
-        // 电视没有系统栏，这两句是空操作。
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            hide(WindowInsetsCompat.Type.systemBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        // 电视没有系统栏，这几句是空操作。
+        applyImmersive()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            // 刘海屏横屏时不要把内容躲进安全区，宁可铺满（播放器场景下黑边比缩画面更难看）
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
         // 支持外部直达：adb shell am start ... --es dest diagnostics
         // 电视上没有 adb 的人也能被远程指引敲这一条。
@@ -55,5 +59,30 @@ class MainActivity : ComponentActivity() {
                 Diag.log("boot", "首帧渲染完成 ${Diag.coldStartMs}ms")
             }
         }
+    }
+
+    /**
+     * 沉浸式要反复施加，不能只在 onCreate 里做一次。
+     *
+     * MIUI / EMUI 这类 ROM 在 Activity 重新获得窗口焦点时会自己把状态栏拉回来
+     * （真机实测：详情页顶部会压出一条显示时间和电量的系统栏），
+     * 所以在焦点变化和 onResume 时都补一次。
+     */
+    private fun applyImmersive() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyImmersive()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyImmersive()
     }
 }

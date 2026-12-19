@@ -179,12 +179,12 @@ fun DetailScreen(
                         Spacer(Modifier.height(14.dp))
 
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            detail.providerLabel?.let { MetaChip(it) }
+                            detail.providerLabel?.takeIf { it.isNotBlank() }?.let { MetaChip(it.trim()) }
                             detail.year?.let { MetaChip(it.toString()) }
                             detail.rating?.let { MetaChip("评分 ${"%.1f".format(it)}") }
                             if (detail.isLive) MetaChip("直播")
-                            detail.author?.let { MetaChip(it) }
-                            detail.genres.take(3).forEach { MetaChip(it) }
+                            detail.author?.takeIf { it.isNotBlank() }?.let { MetaChip(it.trim()) }
+                            detail.genres.filter { it.isNotBlank() }.take(3).forEach { MetaChip(it.trim()) }
                         }
 
                         Spacer(Modifier.height(18.dp))
