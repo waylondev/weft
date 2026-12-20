@@ -66,8 +66,29 @@ class PlayerKeyRouterTest {
     }
 
     @Test
-    fun `right seeks only when no panel is open`() {
-        val seek = route(RemoteKey.Right, controls)
+    fun `horizontal keys walk the control bar while it is visible`() {
+        // 控制条是一排水平按钮，左右键必须在这排按钮里走，否则「弹幕」「清晰度」在电视上按不到
+        val right = route(RemoteKey.Right, controls)
+        assertEquals(2, right.state.controlIndex)
+        assertNull(right.command, "控制条亮着时右键不该同时快进")
+        assertTrue(right.interacted)
+
+        val left = route(RemoteKey.Left, controls)
+        assertEquals(0, left.state.controlIndex)
+        assertNull(left.command)
+    }
+
+    @Test
+    fun `horizontal keys clamp at both ends of the bar`() {
+        val last = controls.copy(controlIndex = 3, controlCount = 4)
+        assertEquals(3, route(RemoteKey.Right, last).state.controlIndex)
+        val first = controls.copy(controlIndex = 0)
+        assertEquals(0, route(RemoteKey.Left, first).state.controlIndex)
+    }
+
+    @Test
+    fun `right seeks only when the control bar is hidden`() {
+        val seek = route(RemoteKey.Right, idle)
         assertEquals(PlayerCommand.Seek(PlayerKeyRouter.SEEK_STEP_MS), seek.command)
 
         val panelOpen = route(RemoteKey.Right, panel)
@@ -116,18 +137,26 @@ class PlayerKeyRouterTest {
     }
 
     @Test
-    fun `vertical keys walk the control bar when it is visible`() {
+    fun `vertical keys hide the control bar when it is visible`() {
         val bar = idle.copy(controlsVisible = true, controlCount = 4, controlIndex = 1)
         val down = route(RemoteKey.Down, bar)
-        assertEquals(2, down.state.controlIndex)
-        assertNull(down.command)
-        assertEquals(0, route(RemoteKey.Up, idle.copy(controlsVisible = true)).state.controlIndex)
+        assertFalse(down.state.controlsVisible, "控制条亮着时按上下键是收起，回到画面")
+        assertNull(down.command, "收起控制条不该顺手切视频")
+        assertEquals(1, down.state.controlIndex, "收起来不清空当前按钮，再叫出来还在原处")
+
+        assertFalse(route(RemoteKey.Up, bar).state.controlsVisible)
     }
 
     @Test
-    fun `center means play pause while controls are hidden`() {
+    fun `center opens the control bar while it is hidden`() {
+        // 新款遥控器没有菜单键，确认键就是把控制条叫出来的唯一入口
         val result = route(RemoteKey.Center, idle)
-        assertEquals(PlayerCommand.TogglePlay, result.command)
+        assertTrue(result.state.controlsVisible)
+        assertNull(result.command, "叫出控制条这一下不该顺手播放/暂停")
+        assertTrue(result.interacted)
+
+        val mid = idle.copy(controlIndex = 2)
+        assertEquals(0, route(RemoteKey.Center, mid).state.controlIndex, "重新叫出来从第一个按钮开始")
     }
 
     @Test

@@ -236,8 +236,9 @@ fun PlayerScreen(
         hudLastText = "${formatTime(positionMs)}  /  ${if (durationMs > 0) formatTime(durationMs) else "--:--"}"
         hudText = hudLastText
         hudKey++
-        // 快进/快退直接亮起控制条：进度与时间即时可见，连按更直观
-        controlsVisible = true
+        // 快进/快退只打 HUD，不亮控制条。
+        // 亮起来的话，第一次左右键是快进、第二次左右键就变成了"在按钮间移动"，
+        // 同一个键在连按时换含义，遥控器上根本预判不到下一步会怎样。
         lastInteraction = System.currentTimeMillis()
     }
 
@@ -578,8 +579,8 @@ fun PlayerScreen(
 
     // 进播放页先给一次按键说明：电视上没有任何教程，按键就是唯一入口。
     LaunchedEffect(Unit) {
-        hudHeadline = "↑ ↓ 换视频"
-        hudText = "← → 快退/快进 · 返回键退出"
+        hudHeadline = "← → 快退 / 快进"
+        hudText = "确认键叫出控制条 · ↑ ↓ 换视频 · 返回键退出"
         hudKey++
     }
 

@@ -9,9 +9,10 @@ package dev.waylon.weft.tv.player
  * 只能靠装到盒子上一个个按过去验证；抽成纯函数之后，九种键 × 各种状态都由单测钉住。
  *
  * 规则刻意保持"跟手"而不是"聪明"：
- * 1. 面板优先于控制条：面板开着时方向键只在面板里走，右键不跳进度（否则用户挑选集时突然快进十秒）；
- * 2. BACK 三层退让：先关面板，再收控制条，最后才交回系统退页面；
- * 3. 控制条收起时按确认 = 播放/暂停，展开时按确认 = 点当前控件——同一个键两种含义，由可见性决定。
+ * 1. 面板优先于控制条：面板开着时上下键只在面板里走，右键不跳进度（否则用户挑选集时突然快进十秒）；
+ * 2. 控制条亮着时左右键在这排按钮里走、上下键把它收起来；只有收起状态左右才是快退/快进；
+ * 3. BACK：面板开着先关面板，其余一律交回系统退出播放（用户把"只收控制条"当成返回键坏了）；
+ * 4. 控制条收起时按确认 = 播放/暂停，展开时按确认 = 点当前控件——同一个键两种含义，由可见性决定。
  */
 enum class RemoteKey { Menu, PlayPause, Back, Left, Right, Up, Down, Center, Other }
 
@@ -86,36 +87,48 @@ object PlayerKeyRouter {
                 PlayerKeyResult(consumed = false, state = state)
             }
 
-            RemoteKey.Right -> if (state.panelOpen) {
-                // 面板开着时不跳进度：用户是在挑选集/清晰度，不是在找时间点
-                PlayerKeyResult(consumed = true, state = state)
-            } else {
-                PlayerKeyResult(true, state, PlayerCommand.Seek(SEEK_STEP_MS))
+            // 控制条是一排横着摆的按钮，左右键必须在这排按钮里走。
+            // 早先不管控制条是否展开，左右键一律当快进/快退，结果是一排水平按钮只能靠上下键翻，
+            // 电视用户永远按不到「弹幕」「清晰度」——这就是"弹幕点了没反应"的根子。
+            RemoteKey.Right -> when {
+                state.panelOpen -> PlayerKeyResult(consumed = true, state = state)
+                state.controlsVisible -> PlayerKeyResult(
+                    consumed = true,
+                    state = state.copy(
+                        controlIndex = clamp(state.controlIndex + 1, state.controlCount),
+                    ),
+                    interacted = true,
+                )
+                else -> PlayerKeyResult(true, state, PlayerCommand.Seek(SEEK_STEP_MS))
             }
 
-            RemoteKey.Left -> if (state.panelOpen) {
-                PlayerKeyResult(true, state.copy(panelOpen = false))
-            } else {
-                PlayerKeyResult(true, state, PlayerCommand.Seek(-SEEK_STEP_MS))
+            RemoteKey.Left -> when {
+                state.panelOpen -> PlayerKeyResult(true, state.copy(panelOpen = false))
+                state.controlsVisible -> PlayerKeyResult(
+                    consumed = true,
+                    state = state.copy(
+                        controlIndex = clamp(state.controlIndex - 1, state.controlCount),
+                    ),
+                    interacted = true,
+                )
+                else -> PlayerKeyResult(true, state, PlayerCommand.Seek(-SEEK_STEP_MS))
             }
 
+            // 上下键：面板里翻条目 / 控制条亮着时收起来回到画面 / 看片时换视频（换台手感）。
+            // 控制条用上下键"翻按钮"是错的：一排水平按钮配上下翻，手柄上按十次也记不住。
             RemoteKey.Down -> if (state.panelOpen) {
                 PlayerKeyResult(
                     consumed = true,
                     state = state.copy(panelIndex = clamp(state.panelIndex + 1, state.panelCount)),
                 )
-            } else if (!state.controlsVisible) {
-                // 控制条收起 = 看片状态，上下键换视频（换台手感）
-                PlayerKeyResult(true, state, PlayerCommand.SwitchVideo(1), interacted = true)
-            } else {
+            } else if (state.controlsVisible) {
                 PlayerKeyResult(
                     consumed = true,
-                    state = state.copy(
-                        controlIndex = clamp(state.controlIndex + 1, state.controlCount),
-                        controlsVisible = true,
-                    ),
+                    state = state.copy(controlsVisible = false),
                     interacted = true,
                 )
+            } else {
+                PlayerKeyResult(true, state, PlayerCommand.SwitchVideo(1), interacted = true)
             }
 
             RemoteKey.Up -> if (state.panelOpen) {
@@ -123,24 +136,24 @@ object PlayerKeyRouter {
                     consumed = true,
                     state = state.copy(panelIndex = (state.panelIndex - 1).coerceAtLeast(0)),
                 )
-            } else if (!state.controlsVisible) {
-                PlayerKeyResult(true, state, PlayerCommand.SwitchVideo(-1), interacted = true)
-            } else {
+            } else if (state.controlsVisible) {
                 PlayerKeyResult(
                     consumed = true,
-                    state = state.copy(
-                        controlIndex = (state.controlIndex - 1).coerceAtLeast(0),
-                        controlsVisible = true,
-                    ),
+                    state = state.copy(controlsVisible = false),
                     interacted = true,
                 )
+            } else {
+                PlayerKeyResult(true, state, PlayerCommand.SwitchVideo(-1), interacted = true)
             }
 
+            // 收起状态下的确认键 = 叫出控制条，跟云视听/YouTube TV 一致。
+            // 老遥控器（小米新款）根本没有 MENU 键，如果确认键只做播放/暂停，
+            // 用户就再也叫不出「弹幕」「清晰度」这一排按钮，只能按返回退出。
             RemoteKey.Center -> when {
                 !state.controlsVisible -> PlayerKeyResult(
                     consumed = true,
-                    state = state,
-                    command = PlayerCommand.TogglePlay,
+                    state = state.copy(controlsVisible = true, controlIndex = 0),
+                    interacted = true,
                 )
 
                 state.panelOpen -> PlayerKeyResult(
