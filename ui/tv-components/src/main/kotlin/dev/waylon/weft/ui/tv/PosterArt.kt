@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -133,7 +134,9 @@ private fun TypographicArt(title: String, modifier: Modifier = Modifier) {
             letterSpacing = (-8).sp,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 6.dp, bottom = (-glyphSize.value * 0.22f).dp),
+                // 不能写负 padding：Compose 直接抛 IllegalArgumentException（0.51.0 就闪退在这）。
+                // 让字露出一半，用 offset 往画面外推。
+                .offset(x = 10.dp, y = (glyphSize.value * 0.26f).dp),
         )
         // 一道细高光，收住画面，避免整块纯色显得像占位图
         Box(
