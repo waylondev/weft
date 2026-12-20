@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -374,6 +375,39 @@ private fun Hero(
                 )
             }
             Spacer(Modifier.height(if (compact) 16.dp else 26.dp))
+            // 正在看的那条：门面上直接给「看到哪儿了」。没有这一行，Hero 和一张普通海报
+            // 没区别——用户得点进去才知道上次停在哪。
+            item.progress?.takeIf { it > 0.01f && !item.live }?.let { progress ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .width(if (compact) 140.dp else 190.dp)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color.White.copy(alpha = 0.18f)),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(progress.coerceIn(0f, 1f))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(WeftColors.Accent, WeftColors.Cyan),
+                                    ),
+                                ),
+                        )
+                    }
+                    Text(
+                        text = "已看 ${(progress * 100).toInt()}%",
+                        style = WeftType.Mono.copy(fontSize = 11.sp, letterSpacing = 0.6.sp),
+                        color = WeftColors.TextSecondary,
+                    )
+                }
+                Spacer(Modifier.height(if (compact) 12.dp else 16.dp))
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 WeftButton(
                     text = "立即播放",

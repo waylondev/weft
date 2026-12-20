@@ -3,6 +3,7 @@ package dev.waylon.weft.ui.tv
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -72,7 +73,10 @@ private fun TypographicArt(title: String, modifier: Modifier = Modifier) {
     val (top, bottom) = paletteFor(title)
     val initial = title.trim().take(1).ifBlank { "W" }
 
-    Box(modifier = modifier) {
+    BoxWithConstraints(modifier = modifier) {
+        // 字号跟着卡片宽度走：写死 168sp 在 190dp 的竖版海报上会顶出边界、
+        // 只露出半个字，看起来像图裂了；宽卡（330dp）上又小得没气势。
+        val glyphSize = (maxWidth.value * 0.62f).coerceIn(56f, 260f).sp
         Canvas(Modifier.fillMaxSize()) {
             // 1. 双色底
             drawRect(
@@ -119,15 +123,17 @@ private fun TypographicArt(title: String, modifier: Modifier = Modifier) {
             )
         }
 
+        // 首字压在右下、只露一半——像排版过的书籍封面留白，
+        // 而不是「一个巨大的淡字糊在角上」。
         Text(
             text = initial,
-            color = Color.White.copy(alpha = 0.14f),
-            fontSize = 168.sp,
+            color = Color.White.copy(alpha = 0.10f),
+            fontSize = glyphSize,
             fontWeight = FontWeight.Bold,
-            letterSpacing = (-6).sp,
+            letterSpacing = (-8).sp,
             modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 14.dp, top = 2.dp),
+                .align(Alignment.BottomEnd)
+                .padding(end = 6.dp, bottom = (-glyphSize.value * 0.22f).dp),
         )
         // 一道细高光，收住画面，避免整块纯色显得像占位图
         Box(
@@ -137,6 +143,15 @@ private fun TypographicArt(title: String, modifier: Modifier = Modifier) {
                 .width(46.dp)
                 .height(2.dp)
                 .background(Color.White.copy(alpha = 0.35f)),
+        )
+        // 角标：告诉人「这是没拿到封面」，而不是加载出错
+        Text(
+            text = "WEFT",
+            color = Color.White.copy(alpha = 0.22f),
+            fontSize = 8.sp,
+            letterSpacing = 2.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.align(Alignment.TopStart).padding(start = 14.dp, top = 12.dp),
         )
     }
 }
