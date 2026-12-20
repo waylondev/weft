@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -53,6 +54,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
@@ -109,12 +111,16 @@ fun SearchScreen(
     // 输入框为空时按"下"应该落到发现区第一条热词，而不是一个还不存在的筛选条
     val discoveryRequester = remember { FocusRequester() }
     var focusResultsAfterSubmit by remember { mutableStateOf(false) }
+    var focusedIndex by remember { mutableStateOf(-1) }
+    val scope = rememberCoroutineScope()
 
     // 提交搜索后把焦点直接交给结果墙：电视端用户按完"搜索"就到选片这一步，
     // 再让他按一次方向键才进得去，等于每次搜索多一步。
     LaunchedEffect(focusResultsAfterSubmit, state.loading, state.results.size) {
         if (focusResultsAfterSubmit && !state.loading && state.results.isNotEmpty()) {
             focusResultsAfterSubmit = false
+            // 结果刚进组合，首卡的 requester 还没绑上；等一帧再要焦点，否则这次请求会静默失败
+            kotlinx.coroutines.delay(120)
             runCatching { gridRequester.requestFocus() }
         }
     }
@@ -360,7 +366,18 @@ fun SearchScreen(
                     modifier = Modifier.onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when (event.key) {
-                            Key.DirectionDown -> runCatching { gridRequester.requestFocus() }.isSuccess
+                            Key.DirectionDown -> {
+                                // 已经往下翻过时首卡可能不在组合里，先把结果墙拉回顶部再要焦点
+                                val ok = runCatching { gridRequester.requestFocus() }.isSuccess
+                                if (!ok) {
+                                    scope.launch {
+                                        gridState.scrollToItem(0)
+                                        kotlinx.coroutines.delay(80)
+                                        runCatching { gridRequester.requestFocus() }
+                                    }
+                                }
+                                true
+                            }
                             Key.DirectionUp -> runCatching { sortRequester.requestFocus() }.isSuccess
                             else -> false
                         }
@@ -399,12 +416,20 @@ fun SearchScreen(
                     state = gridState,
                     modifier = Modifier
                         .weight(1f)
-                        .focusRequester(gridRequester)
                         .onPreviewKeyEvent { event ->
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                            // 只有在第一行按"上"才回筛选条；往下翻过之后再按"上"应该逐行往回走
-                            if (event.key == Key.DirectionUp && gridState.firstVisibleItemIndex == 0) {
-                                runCatching { durationRequester.requestFocus() }.isSuccess
+                            // 只有在第一行按"上"才回筛选条；往下翻过之后应该逐行往回走，
+                            // 所以这里要知道"当前焦点是不是第一行的卡"——列数是自适应的，靠布局算出来
+                            if (event.key == Key.DirectionUp) {
+                                val info = gridState.layoutInfo
+                                val rowTop = info.visibleItemsInfo.minByOrNull { it.index }?.offset?.y ?: 0
+                                val columns = info.visibleItemsInfo.count { it.offset.y == rowTop }
+                                val inFirstRow = focusedIndex in 0 until columns
+                                if (gridState.firstVisibleItemIndex == 0 && inFirstRow) {
+                                    runCatching { durationRequester.requestFocus() }.isSuccess
+                                } else {
+                                    false
+                                }
                             } else {
                                 false
                             }
@@ -414,7 +439,13 @@ fun SearchScreen(
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     gridItems(state.visible, key = { it.id.toString() }) { item ->
-                        PosterCard(item = item, onClick = { onOpen(item) })
+                        val index = state.visible.indexOf(item)
+                        PosterCard(
+                            item = item,
+                            onClick = { onOpen(item) },
+                            onFocused = { if (it) focusedIndex = index },
+                            focusRequester = if (index == 0) gridRequester else null,
+                        )
                     }
                     if (state.hasMore || state.loadingMore) {
                         // 跨一整行放按钮：各源条数不同步，下一页只能手动触发，不猜

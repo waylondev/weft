@@ -39,6 +39,8 @@ fun PosterCard(
     modifier: Modifier = Modifier,
     onFocused: (Boolean) -> Unit = {},
     showBadge: Boolean = true,
+    /** 遥控器上要「一键跳到结果墙」，只能靠首卡自己的 requester：LazyGrid 本身 requestFocus 不生效。 */
+    focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
 ) {
     FocusableSurface(
         onClick = onClick,
@@ -46,6 +48,7 @@ fun PosterCard(
             .width(WeftDimen.PosterWidth)
             .height(WeftDimen.PosterHeight),
         onFocused = onFocused,
+        focusRequester = focusRequester,
     ) {
         PosterArt(
             title = item.title,
