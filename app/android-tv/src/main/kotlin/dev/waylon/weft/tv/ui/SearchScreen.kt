@@ -44,8 +44,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
@@ -91,6 +98,26 @@ fun SearchScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     var inputFocused by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
+
+    // 遥控器上的焦点链必须自己写死，不能靠系统按几何位置猜：
+    // 实测从输入框按"下"会直接跳到左侧导航（几何上它比筛选条更近），结果区和筛选条永远按不到。
+    val inputRequester = remember { FocusRequester() }
+    val catRequester = remember { FocusRequester() }
+    val sortRequester = remember { FocusRequester() }
+    val durationRequester = remember { FocusRequester() }
+    val gridRequester = remember { FocusRequester() }
+    // 输入框为空时按"下"应该落到发现区第一条热词，而不是一个还不存在的筛选条
+    val discoveryRequester = remember { FocusRequester() }
+    var focusResultsAfterSubmit by remember { mutableStateOf(false) }
+
+    // 提交搜索后把焦点直接交给结果墙：电视端用户按完"搜索"就到选片这一步，
+    // 再让他按一次方向键才进得去，等于每次搜索多一步。
+    LaunchedEffect(focusResultsAfterSubmit, state.loading, state.results.size) {
+        if (focusResultsAfterSubmit && !state.loading && state.results.isNotEmpty()) {
+            focusResultsAfterSubmit = false
+            runCatching { gridRequester.requestFocus() }
+        }
+    }
 
     // 滑到接近底部自动续一页：翻页按钮只当自动加载失败时的兜底。
     // 手机用户不会为了"下一页"专门去点按钮，电视端更是要按十几次方向键。
@@ -159,10 +186,32 @@ fun SearchScreen(
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = {
                             keyboard?.hide()
+                            focusResultsAfterSubmit = true
                             vm.submitQuery()
                         }),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .focusRequester(inputRequester)
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.key) {
+                                    // 输入框 → 筛选条 / 发现区，由我们自己握手，不让焦点跑回导航
+                                    Key.DirectionDown -> {
+                                        keyboard?.hide()
+                                        val ok = runCatching {
+                                            if (state.results.isNotEmpty()) {
+                                                catRequester.requestFocus()
+                                            } else {
+                                                discoveryRequester.requestFocus()
+                                            }
+                                        }.isSuccess
+                                        ok
+                                    }
+                                    // 焦点在右侧「清除」上时按左要能回输入框
+                                    Key.DirectionRight, Key.DirectionLeft -> false
+                                    else -> false
+                                }
+                            }
                             .onFocusChanged { inputFocused = it.isFocused },
                     )
                 }
@@ -263,33 +312,66 @@ fun SearchScreen(
                 // 原来把时长和排序挤在同一行、还埋在结果头部，用户根本发现不了。
                 Spacer(Modifier.height(12.dp))
                 FilterRowLabel(text = "分区")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    modifier = Modifier.onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.DirectionDown -> runCatching { sortRequester.requestFocus() }.isSuccess
+                            Key.DirectionUp -> runCatching { inputRequester.requestFocus() }.isSuccess
+                            else -> false
+                        }
+                    },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     items(CATEGORY_CHOICES, key = { "cat-${it.first ?: 0}" }) { (id, label) ->
                         KeywordChip(
                             text = label,
                             onClick = { vm.setCategory(id) },
+                            focusRequester = if (id == null) catRequester else null,
                             forceFocused = state.filter.categoryId == id,
                         )
                     }
                 }
                 Spacer(Modifier.height(8.dp))
                 FilterRowLabel(text = "排序")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    modifier = Modifier.onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.DirectionDown -> runCatching { durationRequester.requestFocus() }.isSuccess
+                            Key.DirectionUp -> runCatching { catRequester.requestFocus() }.isSuccess
+                            else -> false
+                        }
+                    },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     items(SearchSort.entries.toList(), key = { "sort-${it.name}" }) { sort ->
                         KeywordChip(
                             text = sort.label,
                             onClick = { vm.setSort(sort) },
+                            focusRequester = if (sort == SearchSort.entries.first()) sortRequester else null,
                             forceFocused = state.filter.sort == sort,
                         )
                     }
                 }
                 Spacer(Modifier.height(8.dp))
                 FilterRowLabel(text = "时长")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    modifier = Modifier.onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.DirectionDown -> runCatching { gridRequester.requestFocus() }.isSuccess
+                            Key.DirectionUp -> runCatching { sortRequester.requestFocus() }.isSuccess
+                            else -> false
+                        }
+                    },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     item {
                         KeywordChip(
                             text = "不限时长",
                             onClick = { vm.setDuration(null) },
+                            focusRequester = durationRequester,
                             forceFocused = state.filter.maxDurationSec == null,
                         )
                     }
@@ -315,7 +397,18 @@ fun SearchScreen(
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(WeftDimen.PosterWidth + 12.dp),
                     state = gridState,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(gridRequester)
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            // 只有在第一行按"上"才回筛选条；往下翻过之后再按"上"应该逐行往回走
+                            if (event.key == Key.DirectionUp && gridState.firstVisibleItemIndex == 0) {
+                                runCatching { durationRequester.requestFocus() }.isSuccess
+                            } else {
+                                false
+                            }
+                        },
                     contentPadding = PaddingValues(bottom = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -360,6 +453,7 @@ fun SearchScreen(
                 hotLoading = state.hotLoading,
                 onPick = vm::useKeyword,
                 onClearRecent = vm::clearRecent,
+                firstFocus = discoveryRequester,
             )
         }
     }
@@ -378,6 +472,7 @@ private fun DiscoveryPane(
     hotLoading: Boolean,
     onPick: (String) -> Unit,
     onClearRecent: () -> Unit,
+    firstFocus: FocusRequester,
 ) {
     if (recent.isEmpty() && hot.isEmpty() && !hotLoading) {
         EmptyPane(
@@ -405,11 +500,12 @@ private fun DiscoveryPane(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                recent.take(8).forEach { keyword ->
+                recent.take(8).forEachIndexed { index, keyword ->
                     KeywordChip(
                         text = keyword,
                         icon = Icons.Rounded.History,
                         onClick = { onPick(keyword) },
+                        focusRequester = if (index == 0) firstFocus else null,
                     )
                 }
             }
@@ -433,6 +529,7 @@ private fun DiscoveryPane(
                                 rank = rank,
                                 keyword = keyword,
                                 onClick = { onPick(keyword) },
+                                focusRequester = if (rank == 1) firstFocus else null,
                             )
                             if (rowIndex != column.lastIndex) Spacer(Modifier.height(6.dp))
                         }
@@ -479,13 +576,19 @@ private fun DiscoveryHeader(
 
 /** 热榜一行：名次 + 关键词。前三名用强调色，其余是低对比的序号。 */
 @Composable
-private fun HotKeywordRow(rank: Int, keyword: String, onClick: () -> Unit) {
+private fun HotKeywordRow(
+    rank: Int,
+    keyword: String,
+    onClick: () -> Unit,
+    focusRequester: FocusRequester? = null,
+) {
     val accent = rank <= 3
     FocusableSurface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         glow = false,
+        focusRequester = focusRequester,
         focusBorderColor = WeftColors.Accent,
     ) {
         Row(
