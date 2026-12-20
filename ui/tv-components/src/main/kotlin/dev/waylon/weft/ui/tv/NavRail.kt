@@ -63,7 +63,13 @@ fun NavRail(
 ) {
     // 窄屏（<700dp 宽，低端盒子常见）下导航栏按比例收窄，把宽度留给内容
     val screenWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
-    val railWidth = if (screenWidthDp < 700) (screenWidthDp * 0.24f).dp else WeftDimen.NavRailWidth
+    // 手机上 220dp 的导航占了近五分之一屏宽，字还是电视尺寸，观感"板报"。
+    // 900dp 以下收到 196dp：五项目录仍然一行放得下，内容区多出 20dp。
+    val railWidth = when {
+        screenWidthDp < 700 -> (screenWidthDp * 0.24f).dp
+        screenWidthDp < 900 -> 196.dp
+        else -> WeftDimen.NavRailWidth
+    }
 
     var focusedKey by remember { mutableStateOf<String?>(null) }
     val highlightKey = focusedKey ?: selected

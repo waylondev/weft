@@ -72,12 +72,19 @@ fun MineScreen(
                 icon = Icons.Rounded.FavoriteBorder,
             )
         } else {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
-                contentPadding = PaddingValues(vertical = 6.dp),
-            ) {
-                items(state.favorites, key = { "f-${it.id}" }) { item ->
-                    PosterCard(item = item, onClick = { onOpen(item) })
+            // 一行一张卡时右侧大片留白，看着像没加载完；按可用宽度铺满成网格。
+            BoxWithConstraints {
+                val gap = WeftDimen.CardGap
+                val perRow = ((maxWidth + gap) / (WeftDimen.PosterWidth + gap))
+                    .toInt().coerceAtLeast(1)
+                Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                    state.favorites.chunked(perRow).forEach { rowItems ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                            rowItems.forEach { item ->
+                                PosterCard(item = item, onClick = { onOpen(item) })
+                            }
+                        }
+                    }
                 }
             }
         }

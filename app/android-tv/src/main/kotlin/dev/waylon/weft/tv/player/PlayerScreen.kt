@@ -287,6 +287,7 @@ fun PlayerScreen(
             icon = icon,
             label = PlayerOsd.label(slot, osdFlags, qualityText, speedText, aspectText),
             primary = slot == OsdSlot.PlayPause,
+            trailing = slot != OsdSlot.PlayPause && slot != OsdSlot.SeekBack && slot != OsdSlot.SeekForward,
         ) {
             when (slot) {
                 OsdSlot.PlayPause -> togglePlay()

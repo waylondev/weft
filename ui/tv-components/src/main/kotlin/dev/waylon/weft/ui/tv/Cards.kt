@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.waylon.weft.core.model.MediaItem
@@ -118,12 +119,15 @@ fun WideCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onFocused: (Boolean) -> Unit = {},
+    // 手机横屏整屏只有电视的 3/4 高，卡片保持电视尺寸时首屏放不下一整行，
+    // 露半张卡的观感就是"没做完"。高度可调，宽度按比例跟着收。
+    height: Dp = WeftDimen.WideCardHeight,
 ) {
     FocusableSurface(
         onClick = onClick,
         modifier = modifier
-            .width(WeftDimen.WideCardWidth)
-            .height(WeftDimen.WideCardHeight),
+            .width(WeftDimen.WideCardWidth * (height.value / WeftDimen.WideCardHeight.value))
+            .height(height),
         onFocused = onFocused,
     ) {
         PosterArt(

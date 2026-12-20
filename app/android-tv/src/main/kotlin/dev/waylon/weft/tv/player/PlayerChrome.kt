@@ -137,6 +137,9 @@ internal class OsdAction(
     val icon: ImageVector,
     val label: String,
     val primary: Boolean = false,
+    // 右侧「设定类」动作（清晰度/倍速/字幕/画面/弹幕/退出）。
+    // 和左侧「播放类」分开排在两端：一排七个等距按钮挤成一条，像工具栏而不是播放器。
+    val trailing: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -169,7 +172,7 @@ internal fun TopBar(
             )
             .padding(start = 40.dp, end = 48.dp, top = 26.dp, bottom = 34.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         FocusableSurface(
             onClick = onExit,
@@ -377,10 +380,23 @@ internal fun BottomBar(
         }
         Spacer(Modifier.height(18.dp))
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             actions.forEachIndexed { index, action ->
+                if (action.trailing) return@forEachIndexed
+                ControlButton(
+                    icon = action.icon,
+                    label = action.label,
+                    primary = action.primary,
+                    selected = index == selectedIndex,
+                    onClick = action.onClick,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            actions.forEachIndexed { index, action ->
+                if (!action.trailing) return@forEachIndexed
                 ControlButton(
                     icon = action.icon,
                     label = action.label,

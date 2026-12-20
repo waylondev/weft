@@ -98,6 +98,10 @@ fun HomeScreen(
     val heroHeight = (visualHero / uiScale).coerceIn(176.dp, 480.dp)
     val heroVisualHeight = heroHeight * uiScale
     val heroTitleSize = (heroVisualHeight.value * 0.115f).coerceIn(24f, 54f).sp
+    // 「继续观看」整行要在首屏露完：手机上一整行 186dp 卡片会被底部切掉一半，
+    // 按视口比例收到 0.8 左右，标题、卡片、下一段标题刚好都在屏内。
+    val continueCardHeight = if (shortViewport) WeftDimen.WideCardHeight * 0.80f
+    else WeftDimen.WideCardHeight
 
     AmbientBackdrop(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -132,17 +136,21 @@ fun HomeScreen(
 
             if (state.continueWatching.isNotEmpty()) {
                 item {
-                    Spacer(Modifier.height(WeftDimen.SectionGap))
+                    Spacer(Modifier.height(if (shortViewport) 26.dp else WeftDimen.SectionGap))
                     Column(Modifier.padding(horizontal = WeftDimen.ScreenPadding)) {
                         SectionHeader(title = "继续观看", count = state.continueWatching.size)
-                        Spacer(Modifier.height(18.dp))
+                        Spacer(Modifier.height(if (shortViewport) 12.dp else 18.dp))
                         LazyRow(
                             modifier = Modifier.edgeFadeRight(),
                             horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
                         ) {
                             items(state.continueWatching, key = { "h-${it.id}" }) { item ->
-                                WideCard(item = item, onClick = { onResume(item) })
+                                WideCard(
+                                    item = item,
+                                    onClick = { onResume(item) },
+                                    height = continueCardHeight,
+                                )
                             }
                         }
                     }
