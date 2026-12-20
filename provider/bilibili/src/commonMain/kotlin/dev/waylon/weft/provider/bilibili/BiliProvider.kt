@@ -257,6 +257,13 @@ class BiliProvider(
         return FeedPage(items = items, nextPage = if (items.size < 20) null else page + 1)
     }
 
+    override suspend fun history(page: Int): FeedPage {
+        val list = api.history(page)
+        val items = list.mapNotNull { runCatching { toItem(it) }.getOrNull() }
+        // 历史接口没有稳定的 total：返回空页即到底，不猜
+        return FeedPage(items = items, nextPage = if (items.isEmpty()) null else page + 1)
+    }
+
     override suspend fun detail(id: MediaId): MediaDetail {
         if (id.value.startsWith(LIVE_PREFIX)) {
             return liveDetail(id.value.removePrefix(LIVE_PREFIX).toLongOrNull())

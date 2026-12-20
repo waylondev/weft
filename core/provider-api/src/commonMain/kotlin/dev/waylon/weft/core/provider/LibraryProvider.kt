@@ -19,6 +19,14 @@ interface LibraryProvider {
 
     /** 某个收藏夹里的内容。 */
     suspend fun folderItems(folderId: String, page: Int = 1): FeedPage
+
+    /**
+     * 观看历史（云端）。
+     *
+     * 默认空实现：只有真正有历史能力的源才覆盖它，UI 侧据此决定要不要显示这个页签。
+     * 返回 null 表示「这个源没有历史」——区别于「有历史但为空」。
+     */
+    suspend fun history(page: Int = 1): FeedPage? = null
 }
 
 /**

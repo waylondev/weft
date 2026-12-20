@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
  */
 class LibraryViewModel(private val hub: ProviderHub) : ViewModel() {
 
-    enum class Tab { WATCH_LATER, FOLDERS }
+    enum class Tab { WATCH_LATER, FOLDERS, HISTORY }
 
     data class UiState(
         val tab: Tab = Tab.WATCH_LATER,
@@ -34,10 +34,16 @@ class LibraryViewModel(private val hub: ProviderHub) : ViewModel() {
         /** 稍后再看，或某个收藏夹里的内容。 */
         val items: List<MediaItem> = emptyList(),
         val folders: List<LibraryFolder> = emptyList(),
+        /** 观看历史：与 items 分开存，切页签不用重新拉。 */
+        val historyItems: List<MediaItem> = emptyList(),
         val openFolder: LibraryFolder? = null,
         val page: Int = 1,
         val hasMore: Boolean = false,
         val loadingMore: Boolean = false,
+        /** 这个源是否支持观看历史（不支持就不显示第三个页签）。 */
+        val hasHistory: Boolean = true,
+        val historyPage: Int = 1,
+        val historyHasMore: Boolean = false,
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -102,12 +108,56 @@ class LibraryViewModel(private val hub: ProviderHub) : ViewModel() {
             runCatching { library.folders() }.onSuccess { folders ->
                 _state.update { it.copy(folders = folders) }
             }
+            // 历史同理：源不支持时 history() 返回 null，据此隐藏页签
+            runCatching { library.history(1) }.onSuccess { history ->
+                _state.update {
+                    it.copy(hasHistory = history != null, historyItems = history?.items.orEmpty())
+                }
+            }
         }
     }
 
     fun selectTab(tab: Tab) {
-        if (_state.value.tab == tab) return
+        val current = _state.value
+        if (current.tab == tab) return
         _state.update { it.copy(tab = tab, openFolder = null, error = null) }
+        if (tab == Tab.HISTORY && current.historyItems.isEmpty()) loadHistory(1, replace = true)
+    }
+
+    /** 历史分页与另外两栏相互独立，避免把「稍后再看」的 page 状态搅在一起。 */
+    private fun loadHistory(page: Int, replace: Boolean) {
+        val library = target?.second ?: return
+        _state.update { it.copy(loading = replace, loadingMore = !replace) }
+        viewModelScope.launch {
+            val result = runCatching { library.history(page) }
+            val feed = result.getOrNull()
+            val failure = result.exceptionOrNull()
+            if (failure != null) {
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        loadingMore = false,
+                        error = if (failure is ProviderError.AuthRequired) null else failure.friendly(),
+                        needsLogin = failure is ProviderError.AuthRequired,
+                    )
+                }
+                return@launch
+            }
+            val known = if (replace) emptySet() else _state.value.historyItems.map { it.id }.toSet()
+            val fresh = feed?.items.orEmpty().filterNot { it.id in known }
+            _state.update {
+                it.copy(
+                    loading = false,
+                    loadingMore = false,
+                    error = null,
+                    needsLogin = false,
+                    hasHistory = feed != null,
+                    historyItems = if (replace) fresh else it.historyItems + fresh,
+                    historyPage = page,
+                    historyHasMore = fresh.isNotEmpty() && feed?.nextPage != null,
+                )
+            }
+        }
     }
 
     fun openFolder(folder: LibraryFolder) {
@@ -138,6 +188,11 @@ class LibraryViewModel(private val hub: ProviderHub) : ViewModel() {
 
     fun loadMore() {
         val current = _state.value
+        if (current.tab == Tab.HISTORY) {
+            if (current.loadingMore || !current.historyHasMore) return
+            loadHistory(current.historyPage + 1, replace = false)
+            return
+        }
         val library = target?.second ?: return
         if (current.loadingMore || !current.hasMore) return
         val next = current.page + 1

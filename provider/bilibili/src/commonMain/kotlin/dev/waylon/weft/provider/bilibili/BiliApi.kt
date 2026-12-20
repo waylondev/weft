@@ -265,6 +265,46 @@ internal class BiliApi(private val http: WeftHttp) {
         return parseVideoList(body, "data.list")
     }
 
+    /**
+     * 观看历史。
+     *
+     * 字段和搜索/收藏夹又不一样：UP 主叫 `author_name`，时长 `duration` 与进度 `progress`
+     * 都是秒，封面偶尔只给 `covers` 数组。逐项兜底解析，坏一条不影响整页。
+     */
+    suspend fun history(page: Int = 1, ps: Int = 20): List<BiliVideo> {
+        requireSession("观看历史")
+        val body = http.getText("$API/x/v2/history?pn=$page&ps=$ps", headers())
+        val root = root(body)
+        when (root.int("code")) {
+            0 -> Unit
+            -101 -> throw ProviderError.AuthRequired("登录已过期，请重新扫码")
+            else -> throw ProviderError.UpstreamChanged("观看历史返回 ${root.int("code")}")
+        }
+        val data = root["data"] as? JsonObject ?: return emptyList()
+        val list = data["list"] as? JsonArray ?: return emptyList()
+        return list.mapNotNull { element ->
+            val node = element as? JsonObject ?: return@mapNotNull null
+            val bvid = node.string("bvid")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            // 合集/番剧条目 bvid 可能为空但给 uri，这里只处理普通稿件，避免点开黑洞
+            val title = node.string("title").orEmpty().ifBlank { node.string("long_title").orEmpty() }
+            if (title.isBlank()) return@mapNotNull null
+            val cover = node.string("cover")?.takeIf { it.isNotBlank() }
+                ?: (node["covers"] as? JsonArray)?.firstOrNull()?.jsonPrimitive?.content
+            BiliVideo(
+                bvid = bvid,
+                title = title,
+                cover = cover.orEmpty().replace("http://", "https://"),
+                owner = node.string("author_name").orEmpty(),
+                durationSec = node.int("duration") ?: 0,
+                views = null,
+                category = null,
+                pubYear = node.long("view_at")?.let { epochToYear(it) },
+                cid = (node["history"] as? JsonObject)?.long("cid"),
+                progressSec = node.int("progress"),
+            )
+        }
+    }
+
     /** 收藏夹目录。`list-all` 一次给全，不用分页。 */
     suspend fun favFolders(): List<BiliFolder> {
         requireSession("收藏夹")

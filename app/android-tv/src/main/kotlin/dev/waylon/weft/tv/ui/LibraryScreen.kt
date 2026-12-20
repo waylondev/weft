@@ -71,7 +71,12 @@ fun LibraryScreen(
     val showGrid = when (state.tab) {
         LibraryViewModel.Tab.WATCH_LATER -> true
         LibraryViewModel.Tab.FOLDERS -> inFolder
+        LibraryViewModel.Tab.HISTORY -> true
     }
+    // 历史与稍后再看共用一个网格，只是数据来源不同
+    val visibleItems = if (state.tab == LibraryViewModel.Tab.HISTORY) state.historyItems else state.items
+    val gridMore = if (state.tab == LibraryViewModel.Tab.HISTORY) state.historyHasMore else state.hasMore
+    val gridLoadingMore = state.loadingMore
 
     Column(
         modifier = Modifier
@@ -118,6 +123,17 @@ fun LibraryScreen(
                 onClick = { vm.selectTab(LibraryViewModel.Tab.FOLDERS) },
                 forceFocused = state.tab == LibraryViewModel.Tab.FOLDERS,
             )
+            if (state.hasHistory) {
+                KeywordChip(
+                    text = if (state.tab == LibraryViewModel.Tab.HISTORY) {
+                        "观看历史 ${state.historyItems.size}".trim()
+                    } else {
+                        "观看历史"
+                    },
+                    onClick = { vm.selectTab(LibraryViewModel.Tab.HISTORY) },
+                    forceFocused = state.tab == LibraryViewModel.Tab.HISTORY,
+                )
+            }
             if (inFolder) {
                 KeywordChip(text = "回到目录", onClick = { vm.backToFolders() })
             }
@@ -139,14 +155,19 @@ fun LibraryScreen(
 
             showGrid -> ItemsGrid(
                 modifier = Modifier.fillMaxSize(),
-                items = state.items,
-                hasMore = state.hasMore,
-                loadingMore = state.loadingMore,
-                emptyTitle = if (inFolder) "这个收藏夹是空的" else "稍后再看是空的",
-                emptyHint = if (inFolder) {
-                    "在 B 站 App 里把视频收进这个收藏夹，这里会出现"
-                } else {
-                    "在 B 站 App 里点「稍后再看」，或者看完一半的内容会留在这里"
+                items = visibleItems,
+                hasMore = gridMore,
+                loadingMore = gridLoadingMore,
+                emptyTitle = when {
+                    inFolder -> "这个收藏夹是空的"
+                    state.tab == LibraryViewModel.Tab.HISTORY -> "还没有观看历史"
+                    else -> "稍后再看是空的"
+                },
+                emptyHint = when {
+                    inFolder -> "在 B 站 App 里把视频收进这个收藏夹，这里会出现"
+                    state.tab == LibraryViewModel.Tab.HISTORY ->
+                        "这是 B 站账号的云端观看历史，登录后手机与电视看到的是同一份"
+                    else -> "在 B 站 App 里点「稍后再看」，或者看完一半的内容会留在这里"
                 },
                 onOpen = onOpen,
                 onLoadMore = vm::loadMore,
