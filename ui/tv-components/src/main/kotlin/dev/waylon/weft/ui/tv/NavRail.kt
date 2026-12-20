@@ -71,7 +71,11 @@ fun NavRail(
         else -> WeftDimen.NavRailWidth
     }
 
-    var focusedKey by remember { mutableStateOf<String?>(null) }
+    var focusedKeyRaw by remember { mutableStateOf<String?>(null) }
+    // 手机上导航栏永远给「首页」挂一圈描边、点进「我的」也不换——那是系统焦点默认落在第一项。
+    // 触摸态下焦点条与描边一律不画，只保留"当前所在页"的浅底。
+    val keyInput = LocalInputMode.current == InputMode.Key
+    val focusedKey = if (keyInput) focusedKeyRaw else null
     val highlightKey = focusedKey ?: selected
     val highlightIndex = items.indexOfFirst { it.key == highlightKey }.coerceAtLeast(0)
     val highlightOffset by animateDpAsState(
@@ -193,7 +197,7 @@ fun NavRail(
                         selected = item.key == selected,
                         onClick = { onSelect(item.key) },
                         onFocusChange = { focused ->
-                            focusedKey = if (focused) item.key else null
+                            focusedKeyRaw = if (focused) item.key else null
                         },
                     )
                 }

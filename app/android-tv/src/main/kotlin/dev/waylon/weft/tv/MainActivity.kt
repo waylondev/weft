@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.Choreographer
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -20,6 +21,9 @@ import dev.waylon.weft.tv.player.TvKeyBus
 import dev.waylon.weft.tv.ui.AdaptedDensity
 import dev.waylon.weft.tv.ui.WeftRoot
 import dev.waylon.weft.ui.tokens.WeftTheme
+import dev.waylon.weft.ui.tv.InputMode
+import dev.waylon.weft.ui.tv.LocalInputMode
+import androidx.compose.runtime.CompositionLocalProvider
 
 class MainActivity : ComponentActivity() {
 
@@ -27,10 +31,22 @@ class MainActivity : ComponentActivity() {
     private val routeRaw = mutableStateOf<String?>(null)
     private val routeTick = mutableIntStateOf(0)
 
+    /**
+     * 手指 or 遥控器。手机和电视装的是同一份 APK，但同一套焦点视觉在两种输入下不能都成立：
+     * 手指点完之后控件仍然"有焦点"，反白的按钮和导航描边就成了纯粹的假信号。
+     */
+    private val inputMode = mutableStateOf(InputMode.Key)
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) inputMode.value = InputMode.Touch
+        return super.dispatchTouchEvent(event)
+    }
+
     // dispatchKeyEvent 是 Activity 的公开 API；lint 的 RestrictedApi 只按 groupId 前缀判断，
     // 这里属于误报，且电视端必须在这一层拦遥控器按键（Compose 焦点树会漏掉未聚焦时的键）。
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) inputMode.value = InputMode.Key
         val consumed = TvKeyBus.handler?.invoke(event.keyCode, event.action) ?: false
         return consumed || super.dispatchKeyEvent(event)
     }
@@ -58,11 +74,13 @@ class MainActivity : ComponentActivity() {
                 // tick 变化会重建根节点的返回栈：热启动下再敲一次 am start 也能跳到指定页
                 val tick = routeTick.intValue
                 val raw = routeRaw.value
-                AdaptedDensity {
-                    WeftRoot(
-                        initial = androidx.compose.runtime.remember(tick, raw) { DeepLink.stack(raw) },
-                        reloadKey = tick,
-                    )
+                CompositionLocalProvider(LocalInputMode provides inputMode.value) {
+                    AdaptedDensity {
+                        WeftRoot(
+                            initial = androidx.compose.runtime.remember(tick, raw) { DeepLink.stack(raw) },
+                            reloadKey = tick,
+                        )
+                    }
                 }
             }
         }

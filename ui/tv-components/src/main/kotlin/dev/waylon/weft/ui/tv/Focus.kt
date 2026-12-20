@@ -49,8 +49,11 @@ fun FocusableSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     var focusedState by remember { mutableStateOf(false) }
+    val keyInput = LocalInputMode.current == InputMode.Key
     // forceFocused：电视端由应用自己的「选中索引」驱动高亮，不依赖系统焦点
-    val focused = focusedState || forceFocused
+    // 触摸态下系统焦点仍会停在最后一个点过的控件上，但那块描边+外扩光晕对拇指没有意义，
+    // 反而像"这个按钮当前被选中了"。所以焦点视觉只在 keyInput 时生效。
+    val focused = forceFocused || (focusedState && keyInput)
     val scale by animateFloatAsState(
         targetValue = if (focused) focusScale else 1f,
         animationSpec = WeftMotion.focus(),

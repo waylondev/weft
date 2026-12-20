@@ -46,7 +46,10 @@ fun WeftButton(
     tone: ButtonTone = ButtonTone.Primary,
     focusRequester: FocusRequester? = null,
 ) {
-    var focused by remember { mutableStateOf(false) }
+    var focusedRaw by remember { mutableStateOf(false) }
+    // 反白（白底深字）是电视焦点的"我在这"信号；触摸态下没有任何含义，
+    // 手机上一进评论页「返回」就变成一团白药丸、文字几乎看不见，就是它干的。
+    val focused = focusedRaw && LocalInputMode.current == InputMode.Key
     val shape = RoundedCornerShape(50)
 
     val fill by animateColorAsState(
@@ -87,7 +90,7 @@ fun WeftButton(
         glow = false,
         focusRequester = focusRequester,
         focusBorderColor = if (tone == ButtonTone.Primary) Color.White else WeftColors.Accent,
-        onFocused = { focused = it },
+        onFocused = { focusedRaw = it },
     ) {
         Row(
             modifier = Modifier

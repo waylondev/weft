@@ -111,12 +111,28 @@ class PlayerViewModel(
                             error = null,
                         )
                     }
+                    // 播放地址解析结果里通常没有片名（B 站的 playurl 只有流），
+                    // 从「继续观看」进有标题，但外部直达（--es dest play:BVxxx）没有，
+                    // 顶栏就只剩一个「720p」。这种情况回查一次详情，把标题补上。
+                    if (_state.value.title.isBlank()) backfillTitle(target)
                     // 弹幕与字幕要在 spec 落地之后再拉：热点分窗要用到真实时长
                     loadDanmaku(target)
                     loadSubtitles(target)
                 }
                 .onFailure { error ->
                     _state.update { it.copy(loading = false, error = error.toUserMessage()) }
+                }
+        }
+    }
+
+    /** 没有标题时回查详情；失败就算了，顶栏退化成一枚质量标签也不影响播放。 */
+    private fun backfillTitle(target: MediaId) {
+        viewModelScope.launch {
+            runCatching { hub.detail(target) }
+                .onSuccess { detail ->
+                    detail.title.takeIf { it.isNotBlank() }?.let { found ->
+                        _state.update { if (it.title.isBlank()) it.copy(title = found) else it }
+                    }
                 }
         }
     }
