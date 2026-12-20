@@ -107,7 +107,7 @@ class AccountViewModelTest {
         assertTrue(state.loggedIn, "确认之后要立刻进入已登录态，status=${state.status}")
         assertEquals("老王", state.user?.name)
         assertEquals(9527, state.user?.mid)
-        assertTrue(state.status.contains("登录成功"))
+        assertTrue(state.status.contains("老王"), "状态行要直接说清登成了谁，status=${state.status}")
         // 头像必须升级 https，否则电视上被明文拦截
         assertEquals("https://x/y.jpg", state.user?.face)
 
@@ -117,13 +117,27 @@ class AccountViewModelTest {
     }
 
     @Test
-    fun `expired qr code clears the image and asks for a new one`() = runTest(dispatcher) {
-        val (viewModel, _) = vm(FakeTransport(listOf(expired)))
+    fun `expired qr code is replaced automatically with a fresh one`() = runTest(dispatcher) {
+        // 第一张过期 -> 自动换新（第二张继续等待）
+        val (viewModel, _) = vm(FakeTransport(listOf(expired, waiting)))
         advanceTimeBy(3_000)
 
         val state = viewModel.state.value
-        assertNull(state.qrContent, "过期的二维码要撤掉，不能让用户对着死码扫")
-        assertTrue(state.status.contains("过期"))
+        assertTrue(state.status.contains("过期"), "要告诉用户上一张为什么没扫上，status=${state.status}")
+        assertTrue(state.qrContent != null, "过期后必须立刻换一张新码，不能让用户对着死码扫")
+        assertTrue(state.qrContent!!.contains("KEY123"))
+        assertTrue(!state.loggedIn)
+    }
+
+    @Test
+    fun `a second expiry in a row stops auto refresh and asks for a manual retry`() = runTest(dispatcher) {
+        // 连续两张都过期：不再无限换码，明确让用户点按钮
+        val (viewModel, _) = vm(FakeTransport(listOf(expired, expired)))
+        advanceTimeBy(5_000)
+
+        val state = viewModel.state.value
+        assertNull(state.qrContent, "自动换过一次还过期，就停下来等用户点按钮")
+        assertTrue(state.status.contains("重新获取"), "status=${state.status}")
         assertTrue(!state.loggedIn)
     }
 

@@ -20,6 +20,8 @@ import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.network.WeftHttp
 import dev.waylon.weft.core.provider.DanmakuProvider
 import dev.waylon.weft.core.provider.FilterableSearch
+import dev.waylon.weft.core.provider.LibraryFolder
+import dev.waylon.weft.core.provider.LibraryProvider
 import dev.waylon.weft.core.provider.SearchFilter
 import dev.waylon.weft.core.provider.RelatedProvider
 import dev.waylon.weft.core.provider.SearchDiscovery
@@ -38,7 +40,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class BiliProvider(
     private val http: WeftHttp = WeftHttp(),
-) : VideoProvider, SearchDiscovery, FilterableSearch, DanmakuProvider, SubtitleProvider, RelatedProvider {
+) : VideoProvider, SearchDiscovery, FilterableSearch, DanmakuProvider, SubtitleProvider, RelatedProvider,
+    LibraryProvider {
 
     private val api = BiliApi(http)
 
@@ -223,13 +226,35 @@ class BiliProvider(
     }
 
     /** 相关推荐。直播不做（直播间的"相关"是另一个分区接口，收益不值这个复杂度）。 */
-    override suspend fun related(id: MediaId, limit: Int): List<MediaItem> {
-        if (id.value.startsWith(LIVE_PREFIX)) return emptyList()
+    override suspend fun related(id: MediaId, limit: Int): List<MediaItem> {        if (id.value.startsWith(LIVE_PREFIX)) return emptyList()
         val bvid = bvidOf(id.value)
         if (bvid.isBlank()) return emptyList()
         return runCatching { api.related(bvid, limit) }
             .getOrElse { emptyList() }
             .map(::toItem)
+    }
+
+    // ---------------- 我的库 ----------------
+
+    override suspend fun watchLater(page: Int): FeedPage {
+        val list = api.toView(page)
+        val items = list.mapNotNull { runCatching { toItem(it) }.getOrNull() }
+        return FeedPage(items = items, nextPage = if (items.isEmpty()) null else page + 1)
+    }
+
+    override suspend fun folders(): List<LibraryFolder> = api.favFolders().map { folder ->
+        LibraryFolder(
+            id = folder.id.toString(),
+            title = folder.title,
+            count = folder.count,
+            coverUrl = null,
+        )
+    }
+
+    override suspend fun folderItems(folderId: String, page: Int): FeedPage {
+        val list = api.favItems(folderId, page)
+        val items = list.mapNotNull { runCatching { toItem(it) }.getOrNull() }
+        return FeedPage(items = items, nextPage = if (items.size < 20) null else page + 1)
     }
 
     override suspend fun detail(id: MediaId): MediaDetail {
@@ -368,6 +393,10 @@ class BiliProvider(
             year = video.pubYear,
             badge = "B站",
             durationMs = (video.durationSec * 1000L).takeIf { it > 0 },
+            // 稍后再看带着「看到第几秒」：卡片下方的进度条就是靠这个填的
+            progress = video.progressSec
+                ?.takeIf { video.durationSec > 0 && it > 0 }
+                ?.let { (it.toFloat() / video.durationSec).coerceIn(0f, 1f) },
         )
     }
 

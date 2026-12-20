@@ -50,6 +50,12 @@ class ProviderHub(
 
     fun provider(id: String): VideoProvider? = all.firstOrNull { it.id == id }
 
+    /** 支持「我的库」的源。不做 provider 特判，谁实现了接口谁就有入口。 */
+    fun libraries(): List<Pair<VideoProvider, LibraryProvider>> =
+        active().mapNotNull { p -> (p as? LibraryProvider)?.let { p to it } }
+
+    fun library(id: String): LibraryProvider? = provider(id) as? LibraryProvider
+
     /** 界面按能力位决定入口显不显示，不写 provider 特判。 */
     fun supports(providerId: String, capability: Capability): Boolean =
         provider(providerId)?.capabilities?.contains(capability) == true

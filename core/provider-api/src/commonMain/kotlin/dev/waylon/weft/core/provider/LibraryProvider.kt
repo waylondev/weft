@@ -1,0 +1,34 @@
+package dev.waylon.weft.core.provider
+
+import dev.waylon.weft.core.model.FeedPage
+
+/**
+ * 「我的库」：稍后再看、收藏夹。
+ *
+ * 单独成接口而不是塞进 [VideoProvider]：这两个功能只有在登录后才有意义，
+ * 未登录的源（演示源、M3U 播单）根本不存在这些概念。做成可选能力，
+ * UI 侧用 `hub.library(id) != null` 判断，就不会出现「点了报 401」的入口。
+ */
+interface LibraryProvider {
+
+    /** 稍后再看。未登录时实现方应抛 [dev.waylon.weft.core.model.ProviderError.AuthRequired]。 */
+    suspend fun watchLater(page: Int = 1): FeedPage
+
+    /** 收藏夹目录。没有收藏夹时返回空列表，不报错。 */
+    suspend fun folders(): List<LibraryFolder>
+
+    /** 某个收藏夹里的内容。 */
+    suspend fun folderItems(folderId: String, page: Int = 1): FeedPage
+}
+
+/**
+ * 收藏夹目录项。
+ *
+ * 只留界面上要用的四个字段：打开收藏夹只需要 id，卡片上要显示名字、条数和封面。
+ */
+data class LibraryFolder(
+    val id: String,
+    val title: String,
+    val count: Int,
+    val coverUrl: String? = null,
+)

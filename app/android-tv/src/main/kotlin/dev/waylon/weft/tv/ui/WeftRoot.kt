@@ -204,6 +204,7 @@ fun WeftRoot(
                     )
                     MineScreen(
                         vm = vm,
+                        onOpenLibrary = { push(Destination.Library) },
                         onOpen = { openDetail(it) },
                         onResume = { item ->
                             val position = ((item.durationMs ?: 0L) * (item.progress ?: 0f)).toLong()
@@ -219,6 +220,21 @@ fun WeftRoot(
                                 ),
                             )
                         },
+                    )
+                }
+
+                Destination.Library -> {
+                    val vm: LibraryViewModel = viewModel(
+                        factory = viewModelFactory { initializer { LibraryViewModel(hub = koinGet()) } },
+                    )
+                    LibraryScreen(
+                        vm = vm,
+                        onOpen = { openDetail(it) },
+                        onLogin = {
+                            // 登录页挂在设置下：这里直接把整条链路压栈，返回时回到库
+                            push(Destination.Account)
+                        },
+                        onBack = { back() },
                     )
                 }
 

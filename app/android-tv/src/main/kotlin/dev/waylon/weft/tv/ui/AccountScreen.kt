@@ -260,7 +260,9 @@ private fun Step(index: Int, text: String) {
 
 @Composable
 private fun LoggedInPanel(state: AccountViewModel.UiState, onLogout: () -> Unit) {
-    val user = state.user ?: return
+    // nav 偶发失败时 user 为空，但凭证是有效的：照样显示已登录面板，不留白屏
+    val user = state.user
+    val name = user?.name?.takeIf { it.isNotBlank() } ?: "已登录" 
     val logoutFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { logoutFocus.requestFocus() } }
     FocusableSurface(
@@ -288,7 +290,7 @@ private fun LoggedInPanel(state: AccountViewModel.UiState, onLogout: () -> Unit)
                     .background(WeftColors.SurfaceHigh),
                 contentAlignment = Alignment.Center,
             ) {
-                if (user.face.isNotBlank()) {
+                if (!user?.face.isNullOrBlank()) {
                     AsyncImage(
                         model = user.face,
                         contentDescription = null,
@@ -300,7 +302,7 @@ private fun LoggedInPanel(state: AccountViewModel.UiState, onLogout: () -> Unit)
                     )
                 } else {
                     Text(
-                        user.name.take(1),
+                        name.take(1),
                         style = WeftType.Headline.copy(fontSize = 30.sp),
                         color = WeftColors.Accent,
                     )
@@ -309,7 +311,7 @@ private fun LoggedInPanel(state: AccountViewModel.UiState, onLogout: () -> Unit)
             Spacer(Modifier.width(22.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = user.name,
+                    text = name,
                     style = WeftType.Headline.copy(fontSize = 26.sp),
                     color = WeftColors.TextPrimary,
                     maxLines = 1,
@@ -317,7 +319,11 @@ private fun LoggedInPanel(state: AccountViewModel.UiState, onLogout: () -> Unit)
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "UID ${user.mid} · 已解锁登录态清晰度（最高 1080P）",
+                    text = if (user != null && user.mid > 0) {
+                        "UID ${user.mid} · 已解锁登录态清晰度（最高 1080P）"
+                    } else {
+                        "已解锁登录态清晰度（最高 1080P）"
+                    },
                     style = WeftType.Mono.copy(fontSize = 14.sp),
                     color = WeftColors.TextSecondary,
                 )

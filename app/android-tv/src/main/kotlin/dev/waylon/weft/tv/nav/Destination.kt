@@ -27,6 +27,11 @@ sealed interface Destination {
         override val railKey: String = "mine"
     }
 
+    /** 我的库：稍后再看 / 收藏夹。挂在「我的」的子页，返回回到我的。 */
+    data object Library : Destination {
+        override val railKey: String = "mine"
+    }
+
     data object Sources : Destination {
         override val railKey: String = "sources"
     }

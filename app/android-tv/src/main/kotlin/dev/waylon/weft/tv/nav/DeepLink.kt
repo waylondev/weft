@@ -24,7 +24,8 @@ object DeepLink {
         return when (key) {
             "home" -> listOf(Destination.Home)
             "search" -> listOf(Destination.Search)
-            "mine", "library" -> listOf(Destination.Mine)
+            "mine" -> listOf(Destination.Mine)
+            "library" -> listOf(Destination.Mine, Destination.Library)
             "sources" -> listOf(Destination.Sources)
             "settings" -> listOf(Destination.Settings)
             "account", "login" -> listOf(Destination.Settings, Destination.Account)

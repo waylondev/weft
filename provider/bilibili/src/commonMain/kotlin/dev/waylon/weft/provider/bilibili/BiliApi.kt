@@ -36,17 +36,30 @@ internal data class BiliVideo(
     val likes: Long? = null,
     /** 发布日（yyyy-MM-dd）。电视上比"年份"更有信息量。 */
     val pubDate: String? = null,
+    /** 看到第几秒。只有「稍后再看」这类带进度的列表返回，其余为 null。 */
+    val progressSec: Int? = null,
 )
 
 /** 扫码登录：一张二维码（内容 + 轮询 key）。 */
 data class BiliQr(val url: String, val key: String)
 
-/** 扫码进度。B 站用 86101/86090/86038 表达，这里翻成四态。 */
+/** 扫码进度。B 站用 86101/86090/86038 表达，这里翻成四态，未识别的码原样带出。 */
 sealed interface BiliQrState {
     data object Waiting : BiliQrState
     data object Scanned : BiliQrState
     data object Expired : BiliQrState
     data class Confirmed(val cookie: String) : BiliQrState
+
+    /**
+     * 上游已确认（code=0）但响应里没带可用的 SESSDATA。
+     *
+     * 这不是「过期」：手机上确实已经点了确认，是凭证没落到我们手里。
+     * 单独一态，UI 才能说人话（重扫一次），而不是骗用户说二维码过期了。
+     */
+    data object ConfirmedWithoutCookie : BiliQrState
+
+    /** 没见过的返回码：原样保留，日志和界面都能定位。 */
+    data class Unknown(val code: Int) : BiliQrState
 }
 
 /** 已登录账号的最小画像。 */
@@ -70,6 +83,9 @@ internal data class BiliCommentPage(
     val total: Int,
     val nextPage: Int?,
 )
+
+/** 收藏夹目录项。 */
+internal data class BiliFolder(val id: Long, val title: String, val count: Int)
 
 internal data class BiliStream(
     val candidates: List<PlaybackCandidate>,
@@ -96,15 +112,27 @@ internal class BiliApi(private val http: WeftHttp) {
     @Volatile
     private var session: String? = null
 
+    /** 二维码生命周期内冻结的指纹 cookie，保证 generate 与 poll 是同一个会话。 */
+    private var qrFingerprint: String? = null
+
     fun setSession(value: String?) {
         session = value?.takeIf { it.isNotBlank() }
     }
 
     val hasSession: Boolean get() = session != null
 
-    /** 二维码：generate 拿 url + key，poll 用 key 轮询。 */
+    /**
+     * 二维码：generate 拿 url + key，poll 用 key 轮询。
+     *
+     * 关键点：一张二维码是**和生成时的指纹 cookie 绑定**的。generate 与 poll 之间
+     * 如果 buvid3 变了（或 poll 干脆不带），扫码确认后上游会当成另一个会话，
+     * 直接回 `86038 已失效`——表现就是「明明登录了，电视上却显示二维码过期」。
+     * 所以生成时把指纹冻结下来，整个生命周期内 poll 都复用它。
+     */
     suspend fun qrTicket(): BiliQr {
-        val body = http.getText("$PASSPORT/x/passport-login/web/qrcode/generate", headers())
+        val headers = passportHeaders()
+        qrFingerprint = cookie
+        val body = http.getText("$PASSPORT/x/passport-login/web/qrcode/generate", headers)
         val data = root(body)["data"] as? JsonObject ?: throw ProviderError.UpstreamChanged("二维码接口缺少 data")
         val url = data.string("url").orEmpty()
         val key = data.string("qrcode_key").orEmpty()
@@ -113,16 +141,34 @@ internal class BiliApi(private val http: WeftHttp) {
     }
 
     suspend fun qrPoll(key: String): BiliQrState {
-        val body = http.getText("$PASSPORT/x/passport-login/web/qrcode/poll?qrcode_key=$key", headers())
-        val data = root(body)["data"] as? JsonObject ?: return BiliQrState.Waiting
-        return when (data.int("code")) {
+        val body = http.getText(
+            "$PASSPORT/x/passport-login/web/qrcode/poll?qrcode_key=$key",
+            passportHeaders(frozen = true),
+        )
+        val node = root(body)
+        val data = node["data"] as? JsonObject ?: return BiliQrState.Unknown(node.int("code") ?: -1)
+        return when (val code = data.int("code") ?: -1) {
             0 -> cookieFromCrossDomain(data.string("url"))
                 ?.let { BiliQrState.Confirmed(it) }
-                ?: BiliQrState.Expired
-            86090 -> BiliQrState.Scanned
-            86038 -> BiliQrState.Expired
-            else -> BiliQrState.Waiting
+                ?: BiliQrState.ConfirmedWithoutCookie
+            // 86101 未扫码；个别版本用 86091 表示「已扫码待确认」
+            86101 -> BiliQrState.Waiting
+            86090, 86091 -> BiliQrState.Scanned
+            // 86038 已失效；86167 部分版本也会返回同样的语义
+            86038, 86167 -> BiliQrState.Expired
+            else -> BiliQrState.Unknown(code)
         }
+    }
+
+    /**
+     * passport 域名的请求头。
+     *
+     * 和内容接口不同：登录相关接口认的是站点根 Referer（`https://www.bilibili.com/`），
+     * 传 `…/v/popular/all` 这类深链在部分时段会被当成跨站请求，返回的码不可信。
+     */
+    private suspend fun passportHeaders(frozen: Boolean = false): Map<String, String> {
+        val base = if (frozen) withCookies(qrFingerprint ?: cookie, null) else headers()
+        return base + ("Referer" to "https://www.bilibili.com/")
     }
 
     /** 用当前 cookie 换账号信息；未登录返回 null，不抛异常。 */
@@ -189,6 +235,90 @@ internal class BiliApi(private val http: WeftHttp) {
             http.getText("$API/x/web-interface/wbi/search/square?$query", headers())
         }.getOrNull() ?: return emptyList()
         return parseBiliHotKeywords(body)
+    }
+
+    // ---------------- 我的库：稍后再看 / 收藏夹 ----------------
+
+    /**
+     * 稍后再看。
+     *
+     * `data.list` 的字段和搜索列表同构（bvid/pic/owner/duration/stat），
+     * 所以直接复用 [parseVideoList]。未登录给 `-101`，这里转成
+     * [ProviderError.AuthRequired]，让 UI 走扫码引导而不是红色报错。
+     */
+    suspend fun toView(page: Int = 1, ps: Int = 20): List<BiliVideo> {
+        requireSession("稍后再看")
+        val body = http.getText("$API/x/v2/history/toview?pn=$page&ps=$ps", headers())
+        return parseVideoList(body, "data.list")
+    }
+
+    /** 收藏夹目录。`list-all` 一次给全，不用分页。 */
+    suspend fun favFolders(): List<BiliFolder> {
+        requireSession("收藏夹")
+        val mid = me()?.mid ?: throw ProviderError.AuthRequired("登录已过期，请重新扫码")
+        val body = http.getText("$API/x/v2/fav/folder/created/list-all?up_mid=$mid", headers())
+        val root = root(body)
+        when (root.int("code")) {
+            0 -> Unit
+            -101 -> throw ProviderError.AuthRequired("登录已过期，请重新扫码")
+            else -> throw ProviderError.UpstreamChanged("收藏夹返回 ${root.int("code")}")
+        }
+        val data = root["data"] as? JsonObject ?: return emptyList()
+        val list = data["list"] as? JsonArray ?: return emptyList()
+        return list.mapNotNull { element ->
+            val node = element as? JsonObject ?: return@mapNotNull null
+            val id = node.long("id") ?: return@mapNotNull null
+            BiliFolder(
+                id = id,
+                title = node.string("title").orEmpty().ifBlank { "收藏夹 $id" },
+                count = node.int("media_count") ?: 0,
+            )
+        }
+    }
+
+    /**
+     * 收藏夹内容。
+     *
+     * 和搜索/热门不是同一套字段：封面叫 `cover` 不叫 `pic`，UP 主在 `upper.name`，
+     * 播放量在 `cnt_info.play`，时长是秒数。硬套 [parseVideoList] 会全空，所以单解析。
+     */
+    suspend fun favItems(mediaId: String, page: Int = 1, ps: Int = 20): List<BiliVideo> {
+        requireSession("收藏夹")
+        val body = http.getText(
+            "$API/x/v3/fav/resource/list?media_id=$mediaId&pn=$page&ps=$ps&platform=web&mtype=0",
+            headers(),
+        )
+        val root = root(body)
+        when (root.int("code")) {
+            0 -> Unit
+            -101 -> throw ProviderError.AuthRequired("登录已过期，请重新扫码")
+            else -> throw ProviderError.UpstreamChanged("收藏夹内容返回 ${root.int("code")}")
+        }
+        val data = root["data"] as? JsonObject ?: return emptyList()
+        val medias = data["medias"] as? JsonArray ?: return emptyList()
+        return medias.mapNotNull { element ->
+            val node = element as? JsonObject ?: return@mapNotNull null
+            val bvid = node.string("bvid")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val title = node.string("title").orEmpty()
+            // 失效稿件（已删除/私有）title 为空，带出去点开也是黑屏
+            if (title.isBlank()) return@mapNotNull null
+            BiliVideo(
+                bvid = bvid,
+                title = title,
+                cover = node.string("cover").orEmpty().replace("http://", "https://"),
+                owner = (node["upper"] as? JsonObject)?.string("name").orEmpty(),
+                durationSec = node.int("duration") ?: 0,
+                views = (node["cnt_info"] as? JsonObject)?.long("play"),
+                category = null,
+                pubYear = node.long("pubtime")?.let { epochToYear(it) },
+                cid = null,
+            )
+        }
+    }
+
+    /** 未登录就别发请求：B 站对匿名访问这两个端点会打 `-101`，白花一次往返。 */
+    private fun requireSession(what: String) {
+        if (!hasSession) throw ProviderError.AuthRequired("$what 需要登录 B 站账号")
     }
 
     /**
@@ -315,6 +445,7 @@ internal class BiliApi(private val http: WeftHttp) {
                 category = node.string("tname"),
                 pubYear = node.long("pubdate")?.let { epochToYear(it) },
                 cid = node.long("cid"),
+                progressSec = node.int("progress"),
             )
         }.filter { it.bvid != bvid }.take(limit)
     }
@@ -596,6 +727,7 @@ internal class BiliApi(private val http: WeftHttp) {
                 category = node.string("tname"),
                 pubYear = node.long("pubdate")?.let { epochToYear(it) },
                 cid = node.long("cid"),
+                progressSec = node.int("progress"),
             )
         }
     }

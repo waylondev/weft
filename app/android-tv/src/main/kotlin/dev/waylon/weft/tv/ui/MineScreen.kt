@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.History
@@ -43,6 +44,7 @@ import dev.waylon.weft.ui.tv.HistoryCard
 @Composable
 fun MineScreen(
     vm: MineViewModel,
+    onOpenLibrary: () -> Unit,
     onOpen: (MediaItem) -> Unit,
     onResume: (MediaItem) -> Unit,
 ) {
@@ -58,7 +60,27 @@ fun MineScreen(
         Spacer(Modifier.height(40.dp))
         Text("我的", style = WeftType.Display.copy(fontSize = 42.sp), color = WeftColors.TextPrimary)
         Spacer(Modifier.height(6.dp))
-        Text("收藏与观看记录只保存在本机", style = WeftType.Body, color = WeftColors.TextSecondary)
+        Text(
+            "收藏与观看记录只保存在本机 · B 站的稍后再看与收藏夹在「我的库」里",
+            style = WeftType.Body,
+            color = WeftColors.TextSecondary,
+        )
+
+        // 云端库放在最上面：本机收藏是空的，用户进来第一眼只看到空卡片会以为坏了
+        Spacer(Modifier.height(26.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            WeftButton(
+                text = "打开我的库",
+                icon = Icons.Rounded.BookmarkBorder,
+                onClick = onOpenLibrary,
+            )
+            Spacer(Modifier.width(14.dp))
+            Text(
+                "稍后再看 · 收藏夹，来自 B 站账号",
+                style = WeftType.Body,
+                color = WeftColors.TextDisabled,
+            )
+        }
 
         Spacer(Modifier.height(36.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
