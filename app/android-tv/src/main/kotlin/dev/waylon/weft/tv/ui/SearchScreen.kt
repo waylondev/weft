@@ -111,8 +111,10 @@ fun SearchScreen(
     val sortRequester = remember { FocusRequester() }
     val durationRequester = remember { FocusRequester() }
     val gridRequester = remember { FocusRequester() }
-    // 输入框为空时按"下"应该落到发现区第一条热词，而不是一个还不存在的筛选条
-    val discoveryRequester = remember { FocusRequester() }
+    // 输入框为空时按"下"应该落到发现区第一个词，而不是一个还不存在的筛选条。
+    // 最近搜索和热搜是两个不同的词区，必须各用一个 requester：同一个 FocusRequester 不能同时绑两个节点。
+    val recentRequester = remember { FocusRequester() }
+    val hotRequester = remember { FocusRequester() }
     var focusResultsAfterSubmit by remember { mutableStateOf(false) }
 
     // 提交搜索后把焦点直接交给结果墙：电视端用户按完"搜索"就到选片这一步，
@@ -209,8 +211,10 @@ fun SearchScreen(
                                             // 有结果就直接进结果墙（选片是下一步），没结果才落到热搜/最近搜索
                                             if (state.results.isNotEmpty()) {
                                                 gridRequester.requestFocus()
+                                            } else if (state.recent.isNotEmpty()) {
+                                                recentRequester.requestFocus()
                                             } else {
-                                                discoveryRequester.requestFocus()
+                                                hotRequester.requestFocus()
                                             }
                                         }.isSuccess
                                     }
@@ -312,7 +316,8 @@ fun SearchScreen(
                 hotLoading = state.hotLoading,
                 onPick = vm::useKeyword,
                 onClearRecent = vm::clearRecent,
-                firstFocus = discoveryRequester,
+                recentFocus = recentRequester,
+                hotFocus = hotRequester,
             )
         }
     }
@@ -331,7 +336,8 @@ private fun DiscoveryPane(
     hotLoading: Boolean,
     onPick: (String) -> Unit,
     onClearRecent: () -> Unit,
-    firstFocus: FocusRequester,
+    recentFocus: FocusRequester,
+    hotFocus: FocusRequester,
 ) {
     if (recent.isEmpty() && hot.isEmpty() && !hotLoading) {
         EmptyPane(
@@ -364,7 +370,7 @@ private fun DiscoveryPane(
                         text = keyword,
                         icon = Icons.Rounded.History,
                         onClick = { onPick(keyword) },
-                        focusRequester = if (index == 0) firstFocus else null,
+                        focusRequester = if (index == 0) recentFocus else null,
                     )
                 }
             }
@@ -388,7 +394,7 @@ private fun DiscoveryPane(
                                 rank = rank,
                                 keyword = keyword,
                                 onClick = { onPick(keyword) },
-                                focusRequester = if (rank == 1) firstFocus else null,
+                                focusRequester = if (rank == 1) hotFocus else null,
                             )
                             if (rowIndex != column.lastIndex) Spacer(Modifier.height(6.dp))
                         }
