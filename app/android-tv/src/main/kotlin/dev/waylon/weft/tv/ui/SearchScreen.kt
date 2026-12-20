@@ -1,6 +1,7 @@
 package dev.waylon.weft.tv.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -71,6 +73,7 @@ import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.EmptyPane
 import dev.waylon.weft.ui.tv.ErrorPane
 import dev.waylon.weft.ui.tv.FocusableSurface
+import dev.waylon.weft.ui.tv.GlassPanel
 import dev.waylon.weft.ui.tv.KeywordChip
 import dev.waylon.weft.ui.tv.LoadingPane
 import dev.waylon.weft.ui.tv.MetaChip
@@ -111,8 +114,6 @@ fun SearchScreen(
     // 输入框为空时按"下"应该落到发现区第一条热词，而不是一个还不存在的筛选条
     val discoveryRequester = remember { FocusRequester() }
     var focusResultsAfterSubmit by remember { mutableStateOf(false) }
-    var focusedIndex by remember { mutableStateOf(-1) }
-    val scope = rememberCoroutineScope()
 
     // 提交搜索后把焦点直接交给结果墙：电视端用户按完"搜索"就到选片这一步，
     // 再让他按一次方向键才进得去，等于每次搜索多一步。
@@ -204,14 +205,14 @@ fun SearchScreen(
                                     // 输入框 → 筛选条 / 发现区，由我们自己握手，不让焦点跑回导航
                                     Key.DirectionDown -> {
                                         keyboard?.hide()
-                                        val ok = runCatching {
+                                        runCatching {
+                                            // 有结果就直接进结果墙（选片是下一步），没结果才落到热搜/最近搜索
                                             if (state.results.isNotEmpty()) {
-                                                catRequester.requestFocus()
+                                                gridRequester.requestFocus()
                                             } else {
                                                 discoveryRequester.requestFocus()
                                             }
                                         }.isSuccess
-                                        ok
                                     }
                                     // 焦点在右侧「清除」上时按左要能回输入框
                                     Key.DirectionRight, Key.DirectionLeft -> false
@@ -278,189 +279,16 @@ fun SearchScreen(
 
             state.error != null -> state.error?.let { ErrorPane(message = it, onRetry = vm::submitQuery) }
 
-            state.results.isNotEmpty() -> {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "${state.results.size} 个结果",
-                        style = WeftType.Title.copy(fontSize = 20.sp),
-                        color = WeftColors.TextPrimary,
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    MetaChip(text = "来自 ${state.sourceCount} 个源")
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        text = "关键词「${state.effectiveQuery.ifBlank { state.query.trim() }}」",
-                        style = WeftType.Body,
-                        color = WeftColors.TextDisabled,
-                    )
-                }
-                // 每个源各命中多少，一眼能看出「这个源到底有没有」
-                if (state.facets.size > 1) {
-                    Spacer(Modifier.height(12.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        item {
-                            KeywordChip(
-                                text = "全部 ${state.results.size}",
-                                onClick = { vm.setSourceFilter(null) },
-                                forceFocused = state.sourceFilter == null,
-                            )
-                        }
-                        items(state.facets, key = { "facet-${it.first}" }) { (providerId, count) ->
-                            KeywordChip(
-                                text = "${state.sourceNames[providerId] ?: providerId} $count",
-                                onClick = { vm.setSourceFilter(providerId) },
-                                forceFocused = state.sourceFilter == providerId,
-                            )
-                        }
-                    }
-                }
-                // 筛选条：分区 / 排序 / 时长，三段各自一行，点一下立刻重搜。
-                // 原来把时长和排序挤在同一行、还埋在结果头部，用户根本发现不了。
-                Spacer(Modifier.height(12.dp))
-                FilterRowLabel(text = "分区")
-                LazyRow(
-                    modifier = Modifier.onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        when (event.key) {
-                            Key.DirectionDown -> runCatching { sortRequester.requestFocus() }.isSuccess
-                            Key.DirectionUp -> runCatching { inputRequester.requestFocus() }.isSuccess
-                            else -> false
-                        }
-                    },
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(CATEGORY_CHOICES, key = { "cat-${it.first ?: 0}" }) { (id, label) ->
-                        KeywordChip(
-                            text = label,
-                            onClick = { vm.setCategory(id) },
-                            focusRequester = if (id == null) catRequester else null,
-                            forceFocused = state.filter.categoryId == id,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                FilterRowLabel(text = "排序")
-                LazyRow(
-                    modifier = Modifier.onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        when (event.key) {
-                            Key.DirectionDown -> runCatching { durationRequester.requestFocus() }.isSuccess
-                            Key.DirectionUp -> runCatching { catRequester.requestFocus() }.isSuccess
-                            else -> false
-                        }
-                    },
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(SearchSort.entries.toList(), key = { "sort-${it.name}" }) { sort ->
-                        KeywordChip(
-                            text = sort.label,
-                            onClick = { vm.setSort(sort) },
-                            focusRequester = if (sort == SearchSort.entries.first()) sortRequester else null,
-                            forceFocused = state.filter.sort == sort,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                FilterRowLabel(text = "时长")
-                LazyRow(
-                    modifier = Modifier.onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        when (event.key) {
-                            Key.DirectionDown -> {
-                                // 已经往下翻过时首卡可能不在组合里，先把结果墙拉回顶部再要焦点
-                                val ok = runCatching { gridRequester.requestFocus() }.isSuccess
-                                if (!ok) {
-                                    scope.launch {
-                                        gridState.scrollToItem(0)
-                                        kotlinx.coroutines.delay(80)
-                                        runCatching { gridRequester.requestFocus() }
-                                    }
-                                }
-                                true
-                            }
-                            Key.DirectionUp -> runCatching { sortRequester.requestFocus() }.isSuccess
-                            else -> false
-                        }
-                    },
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    item {
-                        KeywordChip(
-                            text = "不限时长",
-                            onClick = { vm.setDuration(null) },
-                            focusRequester = durationRequester,
-                            forceFocused = state.filter.maxDurationSec == null,
-                        )
-                    }
-                    items(DURATION_CHOICES, key = { "dur-${it.first}" }) { (sec, label) ->
-                        KeywordChip(
-                            text = label,
-                            onClick = { vm.setDuration(sec) },
-                            forceFocused = state.filter.maxDurationSec == sec,
-                        )
-                    }
-                }
-                if (state.filter.maxDurationSec != null) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "本页 ${state.results.size} 条里有 ${state.withinDuration} 条满足「${state.durationLabel}」" +
-                            "（上游只有 10/30/60 分钟档位，超出档位的我们会标出来但不隐藏）",
-                        style = WeftType.Body,
-                        color = WeftColors.TextDisabled,
-                    )
-                }
-
-                Spacer(Modifier.height(14.dp))
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(WeftDimen.PosterWidth + 12.dp),
-                    state = gridState,
-                    modifier = Modifier
-                        .weight(1f)
-                        .onPreviewKeyEvent { event ->
-                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                            // 只有在第一行按"上"才回筛选条；往下翻过之后应该逐行往回走，
-                            // 所以这里要知道"当前焦点是不是第一行的卡"——列数是自适应的，靠布局算出来
-                            if (event.key == Key.DirectionUp) {
-                                val info = gridState.layoutInfo
-                                val rowTop = info.visibleItemsInfo.minByOrNull { it.index }?.offset?.y ?: 0
-                                val columns = info.visibleItemsInfo.count { it.offset.y == rowTop }
-                                val inFirstRow = focusedIndex in 0 until columns
-                                if (gridState.firstVisibleItemIndex == 0 && inFirstRow) {
-                                    runCatching { durationRequester.requestFocus() }.isSuccess
-                                } else {
-                                    false
-                                }
-                            } else {
-                                false
-                            }
-                        },
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
-                ) {
-                    gridItems(state.visible, key = { it.id.toString() }) { item ->
-                        val index = state.visible.indexOf(item)
-                        PosterCard(
-                            item = item,
-                            onClick = { onOpen(item) },
-                            onFocused = { if (it) focusedIndex = index },
-                            focusRequester = if (index == 0) gridRequester else null,
-                        )
-                    }
-                    if (state.hasMore || state.loadingMore) {
-                        // 跨一整行放按钮：各源条数不同步，下一页只能手动触发，不猜
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
-                                if (state.loadingMore) {
-                                    Text("正在加载更多…", style = WeftType.Body, color = WeftColors.TextSecondary)
-                                } else {
-                                    WeftButton(text = "加载更多", onClick = vm::loadMore)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            state.results.isNotEmpty() -> ResultsBlock(
+                vm = vm,
+                state = state,
+                onOpen = onOpen,
+                gridState = gridState,
+                gridRequester = gridRequester,
+                catRequester = catRequester,
+                sortRequester = sortRequester,
+                durationRequester = durationRequester,
+            )
 
             state.searched -> Column {
                 EmptyPane(
@@ -672,4 +500,284 @@ private fun FilterRowLabel(text: String) {
         color = WeftColors.TextDisabled,
         modifier = Modifier.padding(bottom = 6.dp),
     )
+}
+
+/**
+ * 结果区。
+ *
+ * 三组筛选曾经常驻在结果上方，把结果墙压成一条缝——用户原话是「这也太难用了」。
+ * 电视应用的标准做法是给一个「筛选」入口：默认只占一行，点开才展开条件，收起后结果墙独占整屏。
+ * 已生效的条件会写回按钮标题（「筛选 · 番剧 · 最多播放」），用户随时知道自己看的是什么条件下的结果。
+ */
+@Composable
+private fun ResultsBlock(
+    vm: SearchViewModel,
+    state: SearchViewModel.UiState,
+    onOpen: (MediaItem) -> Unit,
+    gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
+    gridRequester: FocusRequester,
+    catRequester: FocusRequester,
+    sortRequester: FocusRequester,
+    durationRequester: FocusRequester,
+) {
+    var panelOpen by remember { mutableStateOf(false) }
+    var focusedIndex by remember { mutableStateOf(-1) }
+    val scope = rememberCoroutineScope()
+    val filterBtnRequester = remember { FocusRequester() }
+
+    val summary = buildList {
+        state.filter.categoryId?.let { id ->
+            CATEGORY_CHOICES.firstOrNull { it.first == id }?.second?.let(::add)
+        }
+        if (state.filter.sort != SearchSort.entries.first()) add(state.filter.sort.label)
+        state.filter.maxDurationSec?.let { sec ->
+            DURATION_CHOICES.firstOrNull { it.first == sec }?.second?.let(::add)
+        }
+    }.joinToString(" · ")
+
+    fun closePanel() {
+        panelOpen = false
+        runCatching { filterBtnRequester.requestFocus() }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "${state.results.size} 个结果",
+                    style = WeftType.Title.copy(fontSize = 20.sp),
+                    color = WeftColors.TextPrimary,
+                )
+                Spacer(Modifier.width(12.dp))
+                MetaChip(text = "来自 ${state.sourceCount} 个源")
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = "关键词「${state.effectiveQuery.ifBlank { state.query.trim() }}」",
+                    style = WeftType.Body,
+                    color = WeftColors.TextDisabled,
+                )
+                Spacer(Modifier.weight(1f))
+                WeftButton(
+                    text = if (summary.isBlank()) "筛选" else "筛选 · $summary",
+                    icon = Icons.Rounded.Tune,
+                    tone = ButtonTone.Ghost,
+                    focusRequester = filterBtnRequester,
+                    onClick = {
+                        panelOpen = true
+                        // 面板刚进组合，requester 还没绑上；等一帧再要焦点，遥控器用户不用再找一次入口
+                        scope.launch {
+                            kotlinx.coroutines.delay(60)
+                            runCatching { catRequester.requestFocus() }
+                        }
+                    },
+                )
+            }
+
+            // 每个源各命中多少，一眼能看出「这个源到底有没有」；只有多源时才有意义
+            if (state.facets.size > 1) {
+                Spacer(Modifier.height(10.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    item {
+                        KeywordChip(
+                            text = "全部 ${state.results.size}",
+                            onClick = { vm.setSourceFilter(null) },
+                            forceFocused = state.sourceFilter == null,
+                        )
+                    }
+                    items(state.facets, key = { "facet-${it.first}" }) { (providerId, count) ->
+                        KeywordChip(
+                            text = "${state.sourceNames[providerId] ?: providerId} $count",
+                            onClick = { vm.setSourceFilter(providerId) },
+                            forceFocused = state.sourceFilter == providerId,
+                        )
+                    }
+                }
+            }
+
+            if (state.filter.maxDurationSec != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "本页 ${state.results.size} 条里有 ${state.withinDuration} 条满足「${state.durationLabel}」" +
+                        "（上游只有 10/30/60 分钟档位，超出档位的我们会标出来但不隐藏）",
+                    style = WeftType.Body,
+                    color = WeftColors.TextDisabled,
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(WeftDimen.PosterWidth + 12.dp),
+                state = gridState,
+                modifier = Modifier
+                    .weight(1f)
+                    .onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        // 第一行按「上」回到结果头，而不是被左侧导航抢走；往下翻过之后应该逐行往回走
+                        if (event.key == Key.DirectionUp) {
+                            val info = gridState.layoutInfo
+                            val rowTop = info.visibleItemsInfo.minByOrNull { it.index }?.offset?.y ?: 0
+                            val columns = info.visibleItemsInfo.count { it.offset.y == rowTop }
+                            if (gridState.firstVisibleItemIndex == 0 && focusedIndex in 0 until columns) {
+                                runCatching { filterBtnRequester.requestFocus() }.isSuccess
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                    },
+                contentPadding = PaddingValues(bottom = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                gridItems(state.visible, key = { it.id.toString() }) { item ->
+                    val index = state.visible.indexOf(item)
+                    PosterCard(
+                        item = item,
+                        onClick = { onOpen(item) },
+                        onFocused = { if (it) focusedIndex = index },
+                        focusRequester = if (index == 0) gridRequester else null,
+                    )
+                }
+                if (state.hasMore || state.loadingMore) {
+                    // 跨一整行放按钮：各源条数不同步，下一页只能手动触发，不猜
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+                            if (state.loadingMore) {
+                                Text("正在加载更多…", style = WeftType.Body, color = WeftColors.TextSecondary)
+                            } else {
+                                WeftButton(text = "加载更多", onClick = vm::loadMore)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (panelOpen) {
+            FilterPanel(
+                state = state,
+                vm = vm,
+                catRequester = catRequester,
+                sortRequester = sortRequester,
+                durationRequester = durationRequester,
+                onClose = ::closePanel,
+            )
+        }
+    }
+}
+
+/**
+ * 筛选面板：分区 / 排序 / 时长三行，改一项立刻重搜。
+ *
+ * 方向键在这里是"行间移动"：↑ 回上一行、最后一行 ↓ 收起面板并回到「筛选」按钮。
+ * 打开时焦点自动落到第一行第一项，遥控器用户不用再摸方向。
+ */
+@Composable
+private fun FilterPanel(
+    state: SearchViewModel.UiState,
+    vm: SearchViewModel,
+    catRequester: FocusRequester,
+    sortRequester: FocusRequester,
+    durationRequester: FocusRequester,
+    onClose: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(WeftColors.Void.copy(alpha = 0.74f))
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                onClick = onClose,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        GlassPanel(modifier = Modifier.fillMaxWidth(0.80f)) {
+            Column(Modifier.padding(horizontal = 28.dp, vertical = 22.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("筛选", style = WeftType.Headline.copy(fontSize = 24.sp), color = WeftColors.TextPrimary)
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        "改一项立刻重搜；↓ 收起",
+                        style = WeftType.Body,
+                        color = WeftColors.TextDisabled,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    KeywordChip(text = "收起", onClick = onClose)
+                }
+                Spacer(Modifier.height(16.dp))
+                FilterRow(
+                    label = "分区",
+                    labels = CATEGORY_CHOICES.map { it.second to (state.filter.categoryId == it.first) },
+                    rowRequester = catRequester,
+                    onUp = null,
+                    onDown = { runCatching { sortRequester.requestFocus() } },
+                    onPick = { index -> vm.setCategory(CATEGORY_CHOICES[index].first) },
+                )
+                Spacer(Modifier.height(14.dp))
+                FilterRow(
+                    label = "排序",
+                    labels = SearchSort.entries.map { it.label to (state.filter.sort == it) },
+                    rowRequester = sortRequester,
+                    onUp = catRequester,
+                    onDown = { runCatching { durationRequester.requestFocus() } },
+                    onPick = { index -> vm.setSort(SearchSort.entries[index]) },
+                )
+                Spacer(Modifier.height(14.dp))
+                FilterRow(
+                    label = "时长",
+                    labels = buildList {
+                        add("不限时长" to (state.filter.maxDurationSec == null))
+                        DURATION_CHOICES.forEach { add(it.second to (state.filter.maxDurationSec == it.first)) }
+                    },
+                    rowRequester = durationRequester,
+                    onUp = sortRequester,
+                    onDown = { onClose() },
+                    onPick = { index ->
+                        vm.setDuration(if (index == 0) null else DURATION_CHOICES[index - 1].first)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterRow(
+    label: String,
+    labels: List<Pair<String, Boolean>>,
+    rowRequester: FocusRequester,
+    onUp: FocusRequester?,
+    onDown: (() -> Unit)?,
+    onPick: (Int) -> Unit,
+) {
+    Column(
+        modifier = Modifier.onPreviewKeyEvent { event ->
+            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            when (event.key) {
+                Key.DirectionUp -> onUp?.let { runCatching { it.requestFocus() }.isSuccess } ?: false
+                Key.DirectionDown -> {
+                    onDown?.invoke()
+                    onDown != null
+                }
+                else -> false
+            }
+        },
+    ) {
+        FilterRowLabel(text = label)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            labels.forEachIndexed { index, (text, selected) ->
+                KeywordChip(
+                    text = text,
+                    onClick = { onPick(index) },
+                    focusRequester = if (index == 0) rowRequester else null,
+                    forceFocused = selected,
+                )
+            }
+        }
+    }
 }
