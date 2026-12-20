@@ -101,6 +101,8 @@ internal data class BiliStream(
  */
 internal class BiliApi(private val http: WeftHttp) {
 
+    private val log = co.touchlab.kermit.Logger.withTag("WeftAuth")
+
     private var mixinKey: String? = null
     private var mixinKeyAt: Long = 0
 
@@ -141,16 +143,27 @@ internal class BiliApi(private val http: WeftHttp) {
     }
 
     suspend fun qrPoll(key: String): BiliQrState {
-        val body = http.getText(
+        val response = http.getTextWithHeaders(
             "$PASSPORT/x/passport-login/web/qrcode/poll?qrcode_key=$key",
             passportHeaders(frozen = true),
         )
-        val node = root(body)
+        val node = root(response.body)
         val data = node["data"] as? JsonObject ?: return BiliQrState.Unknown(node.int("code") ?: -1)
         return when (val code = data.int("code") ?: -1) {
-            0 -> cookieFromCrossDomain(data.string("url"))
-                ?.let { BiliQrState.Confirmed(it) }
-                ?: BiliQrState.ConfirmedWithoutCookie
+            0 -> {
+                val url = data.string("url").orEmpty()
+                val setCookie = response.header("set-cookie").orEmpty()
+                val refreshToken = data.string("refresh_token").orEmpty()
+                val cookie = BiliLoginCookie.fromCrossDomain(url)
+                    ?: BiliLoginCookie.fromSetCookie(setCookie)
+                    ?: refreshTokenCookie(refreshToken)
+                // 一条原样日志就能定位「凭证去哪了」：url 有没有、Set-Cookie 有没有、refresh_token 有没有
+                log.w {
+                    "poll 确认 code=0 urlLen=${url.length} setCookieLen=${setCookie.length} " +
+                        "refreshTokenLen=${refreshToken.length} 取到凭证=${cookie != null}"
+                }
+                cookie?.let { BiliQrState.Confirmed(it) } ?: BiliQrState.ConfirmedWithoutCookie
+            }
             // 86101 未扫码；个别版本用 86091 表示「已扫码待确认」
             86101 -> BiliQrState.Waiting
             86090, 86091 -> BiliQrState.Scanned
@@ -656,40 +669,39 @@ internal class BiliApi(private val http: WeftHttp) {
         return mixin
     }
 
-    /** 登录成功时 B 站把 cookie 放在 crossDomain 回调 URL 的 query 里，解码后拼成 Cookie 头。 */
-    private fun cookieFromCrossDomain(raw: String?): String? {
-        if (raw.isNullOrBlank()) return null
-        val query = raw.substringAfter('?', "")
-        if (query.isBlank()) return null
-        val pairs = query.split('&').mapNotNull { part ->
-            val index = part.indexOf('=')
-            if (index <= 0) null else part.substring(0, index) to percentDecode(part.substring(index + 1))
-        }.toMap()
-        val sess = pairs["SESSDATA"]?.takeIf { it.isNotBlank() } ?: return null
-        return buildString {
-            append("SESSDATA=").append(sess)
-            pairs["bili_jct"]?.takeIf { it.isNotBlank() }?.let { append("; bili_jct=").append(it) }
-            pairs["DedeUserID"]?.takeIf { it.isNotBlank() }?.let { append("; DedeUserID=").append(it) }
-        }
-    }
-
-    private fun percentDecode(raw: String): String {
-        val out = StringBuilder(raw.length)
-        var i = 0
-        while (i < raw.length) {
-            val c = raw[i]
-            if (c == '%' && i + 2 < raw.length) {
-                val hex = raw.substring(i + 1, i + 3).toIntOrNull(16)
-                if (hex != null) {
-                    out.append(hex.toChar())
-                    i += 3
-                    continue
-                }
+    /**
+     * `refresh_token` → cookie。
+     *
+     * 新接口在成功时只给 refresh_token 的场景，用官方 oauth2 refresh 换回 cookie_info.cookies。
+     * 走的是 B 站自己的授权端点，不解密、不伪造。
+     */
+    private suspend fun refreshTokenCookie(refreshToken: String): String? {
+        if (refreshToken.isBlank()) return null
+        return runCatching {
+            val body = http.postForm(
+                "$PASSPORT/api/v2/oauth2/refresh_token",
+                body = "client_id=$WEB_CLIENT_ID&grant_type=refresh_token&refresh_token=" +
+                    Wbi.encode(refreshToken),
+                headers = passportHeaders(frozen = true),
+            )
+            val root = root(body)
+            if ((root.int("code") ?: -1) != 0) {
+                log.w { "refresh_token 换取失败 code=${root.int("code")} ${root.string("message")}" }
+                return@runCatching null
             }
-            out.append(c)
-            i++
-        }
-        return out.toString()
+            val cookies = (root["data"] as? JsonObject)
+                ?.get("cookie_info")?.jsonObject
+                ?.get("cookies") as? JsonArray
+                ?: return@runCatching null
+            val pairs = cookies.mapNotNull { element ->
+                val node = element as? JsonObject ?: return@mapNotNull null
+                val name = node.string("name") ?: return@mapNotNull null
+                val value = node.string("value") ?: return@mapNotNull null
+                name to value
+            }
+            log.w { "refresh_token 换到 cookie 条数=${pairs.size}" }
+            BiliLoginCookie.fromCookieList(pairs)
+        }.getOrNull()
     }
 
     private fun root(body: String): JsonObject = runCatching {
@@ -786,6 +798,9 @@ internal class BiliApi(private val http: WeftHttp) {
         private const val PASSPORT = "https://passport.bilibili.com"
         private const val LIVE_API = "https://api.live.bilibili.com"
         private const val KEY_TTL_MS = 6 * 60 * 60 * 1000L
+
+        /** 网页端 appkey，只用于 oauth2 refresh_token 换 cookie，不做签名用途。 */
+        private const val WEB_CLIENT_ID = "783bbb7264451d82"
 
         /** 弹幕分段：每段 6 分钟，最多拉 20 段（两小时）。 */
         private const val SEGMENT_SECONDS = 360

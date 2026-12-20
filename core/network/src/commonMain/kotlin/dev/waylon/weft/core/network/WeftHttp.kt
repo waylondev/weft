@@ -6,6 +6,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 
+/** 文本响应 + 响应头。[header] 大小写不敏感，因为各引擎对头名的规范化并不统一。 */
+data class TextResponse(val body: String, val headers: Map<String, String> = emptyMap()) {
+    fun header(name: String): String? = headers[name]
+        ?: headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+}
+
 /**
  * 唯一出网点。provider 不允许自己 new HttpClient。
  *
@@ -27,6 +33,20 @@ class WeftHttp(
         timeoutMs: Long = 8_000,
         retries: Int = 1,
     ): String = fetch(url, headers, timeoutMs, retries).decodeToString()
+
+    /**
+     * 需要响应头的 GET（扫码登录：登录凭证既可能出现在 body 的 url 里，也可能在 Set-Cookie 里）。
+     * body 与 headers 一起返回，状态码翻译与重试规则与 [getText] 完全一致。
+     */
+    suspend fun getTextWithHeaders(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Long = 8_000,
+        retries: Int = 1,
+    ): TextResponse {
+        val response = execute(url, headers, timeoutMs, retries)
+        return TextResponse(body = response.bytes.decodeToString(), headers = response.headers)
+    }
 
     /**
      * 二进制响应（弹幕分段这类 protobuf 接口）。
@@ -73,12 +93,41 @@ class WeftHttp(
         return response.bytes.decodeToString()
     }
 
+    /** 表单 POST（`application/x-www-form-urlencoded`）：换登录凭证这类 OAuth 端点只吃这一种。 */
+    suspend fun postForm(
+        url: String,
+        body: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Long = 8_000,
+    ): String {
+        val response = transport.execute(
+            TransportRequest(
+                url = url,
+                headers = headers + ("Content-Type" to "application/x-www-form-urlencoded"),
+                timeoutMs = timeoutMs,
+                method = "POST",
+                body = body.encodeToByteArray(),
+            ),
+        )
+        if (response.status !in 200..204) {
+            throw ProviderError.Network("HTTP ${response.status} $url")
+        }
+        return response.body
+    }
+
     private suspend fun fetch(
         url: String,
         headers: Map<String, String>,
         timeoutMs: Long,
         retries: Int,
-    ): ByteArray {
+    ): ByteArray = execute(url, headers, timeoutMs, retries).bytes
+
+    private suspend fun execute(
+        url: String,
+        headers: Map<String, String>,
+        timeoutMs: Long,
+        retries: Int,
+    ): TransportResponse {
         var attempt = 0
         var lastError: Throwable? = null
         while (attempt <= retries) {
@@ -86,7 +135,7 @@ class WeftHttp(
                 val response = transport.execute(TransportRequest(url, headers, timeoutMs))
                 val status = response.status
                 when {
-                    status in 200..204 -> return response.bytes
+                    status in 200..204 -> return response
                     status == 401 || status == 403 ->
                         throw ProviderError.AuthRequired("HTTP $status $url")
                     status == 404 -> throw ProviderError.NotFound("HTTP 404 $url")
