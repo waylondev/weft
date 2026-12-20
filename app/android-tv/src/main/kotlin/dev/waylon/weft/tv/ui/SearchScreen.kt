@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.provider.SearchFilter
 import dev.waylon.weft.core.provider.SearchSort
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
@@ -310,6 +311,21 @@ fun SearchScreen(
                 if (state.aiIntent != null) {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         WeftButton(text = "按我原话重搜", tone = ButtonTone.Ghost, onClick = vm::retryWithoutAi)
+                    }
+                }
+                // 筛得一条不剩时结果头整块不渲染，用户会卡在"没有找到"这一屏，退不回条件
+                if (state.filter != SearchFilter.Default) {
+                    Spacer(Modifier.height(16.dp))
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        WeftButton(
+                            text = "当前筛选条件下没有结果，清除筛选重搜",
+                            tone = ButtonTone.Ghost,
+                            onClick = {
+                                vm.setCategory(null)
+                                vm.setSort(SearchSort.entries.first())
+                                vm.setDuration(null)
+                            },
+                        )
                     }
                 }
             }
