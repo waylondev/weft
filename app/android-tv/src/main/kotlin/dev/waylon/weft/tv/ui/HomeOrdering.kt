@@ -52,6 +52,25 @@ object HomeOrdering {
             ?: demo.firstNotNullOfOrNull { it.items.firstOrNull() }
     }
 
+    /**
+     * 首屏推荐位（多条轮播）。
+     *
+     * 只给一条「精选」是错的：一条大图占掉半屏，用户却没有任何可换的选择，
+     * 那条恰好不合口味时整个首屏就废了。这里按分区轮流各取一张有图的，
+     * 保证轮播里既有热门也有排行，题材不重复。
+     */
+    fun heroes(all: List<FeedSection>, limit: Int = 5, demoProvider: String = DEMO_PROVIDER): List<MediaItem> {
+        if (limit <= 0) return emptyList()
+        val ordered = sections(all, demoProvider)
+        val pool = ordered.filter { !isDemo(it, demoProvider) && !isLive(it) } +
+            ordered.filter { !isDemo(it, demoProvider) && isLive(it) }
+        val picked = LinkedHashSet<MediaItem>()
+        // 第一轮：每个分区一张有图的；第二轮：还没凑够就按顺序补每区第一条。
+        pool.forEach { section -> section.firstWithArt()?.let { picked += it } }
+        if (picked.size < limit) pool.forEach { section -> section.items.firstOrNull()?.let { picked += it } }
+        return picked.take(limit)
+    }
+
     fun providerOf(section: FeedSection): String = section.key.substringBefore('/')
 
     fun isDemo(section: FeedSection, demoProvider: String = DEMO_PROVIDER): Boolean =

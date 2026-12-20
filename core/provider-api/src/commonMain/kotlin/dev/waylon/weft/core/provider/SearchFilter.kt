@@ -21,8 +21,16 @@ enum class SearchSort(val label: String) {
 data class SearchFilter(
     val maxDurationSec: Int? = null,
     val sort: SearchSort = SearchSort.Relevance,
+    /**
+     * 分区（B 站的 tids）。null = 全站。
+     *
+     * 用裸 id 而不是自带枚举：分区表是平台自己的，写死一份枚举只会随上游调整而腐坏；
+     * 界面拿 [CategoryChoices] 这类常量喂它，源自己决定认不认。
+     */
+    val categoryId: Int? = null,
 ) {
-    val isDefault: Boolean get() = maxDurationSec == null && sort == SearchSort.Relevance
+    val isDefault: Boolean
+        get() = maxDurationSec == null && sort == SearchSort.Relevance && categoryId == null
 
     companion object {
         val Default = SearchFilter()

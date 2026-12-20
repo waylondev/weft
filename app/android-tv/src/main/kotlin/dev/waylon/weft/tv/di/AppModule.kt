@@ -12,8 +12,6 @@ import dev.waylon.weft.core.provider.VideoProvider
 import dev.waylon.weft.core.store.WeftStore
 import dev.waylon.weft.provider.archive.ArchiveProvider
 import dev.waylon.weft.provider.bilibili.BiliProvider
-import dev.waylon.weft.provider.demo.DemoProvider
-import dev.waylon.weft.provider.peertube.PeerTubeProvider
 import dev.waylon.weft.provider.playlist.PlaylistProvider
 import dev.waylon.weft.provider.playlist.PlaylistRef
 import okio.Path.Companion.toPath
@@ -48,11 +46,7 @@ val appModule = module {
         }
     }
 
-    single { DemoProvider() }
-
     single { ArchiveProvider(http = get()) }
-
-    single { PeerTubeProvider(http = get()) }
 
     single { BiliProvider(http = get()) }
 
@@ -71,10 +65,11 @@ val appModule = module {
         val store: WeftStore = get()
         ProviderHub(
             providers = listOf<VideoProvider>(
-                get<DemoProvider>(),
+                // 只有 B 站与自建播单进源列表：B 站内容全、画质与弹幕可用；
+                // 播单是用户自己的 IPTV 源。演示源与第三方 PeerTube 实例实测不稳定、
+                // 画质参差，留着只会拉低体验，模块保留但不再装配（需要时可一行加回）。
                 get<BiliProvider>(),
                 get<ArchiveProvider>(),
-                get<PeerTubeProvider>(),
                 get<PlaylistProvider>(),
             ),
             enabledIds = { store.settings.value.enabledProviderIds },

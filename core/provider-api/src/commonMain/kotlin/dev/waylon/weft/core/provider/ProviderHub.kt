@@ -61,8 +61,10 @@ class ProviderHub(
     /** 首页分区续页：超时/失败都当成「没有下一页」，界面滑到底就停，不弹错误。 */
     suspend fun sectionPage(providerId: String, sectionKey: String, page: Int): FeedPage? {
         val target = provider(providerId) ?: return null
+        // 首页给界面的 key 带源前缀（`bili/popular`），回到源里要还原成它自己的分区名。
+        val key = sectionKey.substringAfter("$providerId/", sectionKey)
         return runCatching {
-            withTimeoutOrNull(homeTimeoutMs) { target.sectionPage(sectionKey, page) }
+            withTimeoutOrNull(homeTimeoutMs) { target.sectionPage(key, page) }
         }.getOrNull()
     }
 

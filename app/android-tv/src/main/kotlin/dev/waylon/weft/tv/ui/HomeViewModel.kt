@@ -11,6 +11,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -31,6 +34,23 @@ class HomeViewModel(
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
+
+    init {
+        // 在「源管理」里关掉某个源之后，首页必须立刻只剩其余源的内容。
+        // 之前只在进首页时刷一次，用户关掉 B 站再退回来，看到的仍是缓存里的 B 站分区。
+        viewModelScope.launch {
+            store.settings
+                .map { it.enabledProviderIds }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { ids ->
+                    Log.d("WeftHome", "sources changed -> $ids")
+                    pageOf.clear()
+                    hasMore.clear()
+                    refresh()
+                }
+        }
+    }
 
     /** 每个分区已经翻到第几页，以及它还有没有下一页。滑到底才有意义，别提前打满。 */
     private val pageOf = mutableMapOf<String, Int>()

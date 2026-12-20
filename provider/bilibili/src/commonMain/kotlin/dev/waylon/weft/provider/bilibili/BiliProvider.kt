@@ -151,14 +151,26 @@ class BiliProvider(
      */
     override suspend fun sectionPage(sectionKey: String, page: Int): FeedPage {
         if (page < 2) return FeedPage(emptyList())
+        // 兼容两种写法：`popular`（源内）与 `bili/popular`（聚合层加了前缀）。
+        val key = sectionKey.substringAfterLast('/')
         val offset = (page - 1) * PAGE_SIZE
-        return when (sectionKey) {
+        return when (key) {
             "popular" -> {
-                val videos = runCatching { api.popular(ps = PAGE_SIZE, pn = page) }.getOrElse { emptyList() }
-                FeedPage(videos.map(::toItem), nextPage = if (videos.size >= PAGE_SIZE) page + 1 else null)
+                val direct = runCatching { api.popular(ps = PAGE_SIZE, pn = page) }
+                    .onFailure { log.w { "popular pn=$page failed: ${it::class.simpleName} ${it.message}" } }
+                    .getOrDefault(emptyList())
+                if (direct.isNotEmpty()) {
+                    log.v { "popular pn=$page -> ${direct.size}" }
+                    FeedPage(direct.map(::toItem), nextPage = page + 1)
+                } else {
+                    // 热门分页被风控时不能就此断流：退到各榜单切片，滑到底仍有内容。
+                    // 榜单接口没有页码，只能在本地切，所以一次取够长。
+                    log.w { "popular pn=$page 空，回落榜单切片" }
+                    rankingSlice(offset)
+                }
             }
             else -> {
-                val rid = RANK_RIDS[sectionKey] ?: return FeedPage(emptyList())
+                val rid = RANK_RIDS[key] ?: return FeedPage(emptyList())
                 val all = runCatching { api.ranking(rid = rid, ps = RANK_DEPTH) }.getOrElse { emptyList() }
                 val slice = all.drop(offset).take(PAGE_SIZE)
                 FeedPage(
@@ -167,6 +179,16 @@ class BiliProvider(
                 )
             }
         }
+    }
+
+    /** 热门翻页不可用时的兜底：按偏移量从四个榜里凑一页，凑不出就自然停住。 */
+    private suspend fun rankingSlice(offset: Int): FeedPage {
+        for (rid in listOf(0, 1, 4, 36)) {
+            val all = runCatching { api.ranking(rid = rid, ps = RANK_DEPTH) }.getOrElse { emptyList() }
+            val slice = all.drop(offset).take(PAGE_SIZE)
+            if (slice.isNotEmpty()) return FeedPage(slice.map(::toItem), nextPage = null)
+        }
+        return FeedPage(emptyList())
     }
 
     override suspend fun search(query: String, page: Int): FeedPage {

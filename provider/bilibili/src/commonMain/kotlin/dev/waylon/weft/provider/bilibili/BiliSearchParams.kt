@@ -42,5 +42,7 @@ internal object BiliSearchParams {
     fun extraParams(filter: SearchFilter): Map<String, String> = buildMap {
         durationBucket(filter.maxDurationSec)?.let { put("duration", it.toString()) }
         order(filter.sort)?.let { put("order", it) }
+        // tids 是 B 站的分区过滤参数；不传就是全站。
+        filter.categoryId?.let { put("tids", it.toString()) }
     }
 }

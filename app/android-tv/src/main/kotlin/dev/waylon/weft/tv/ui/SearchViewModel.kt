@@ -228,6 +228,13 @@ class SearchViewModel(
         resubmit()
     }
 
+    fun setCategory(categoryId: Int?) {
+        val next = _state.value.filter.copy(categoryId = categoryId)
+        if (next == _state.value.filter) return
+        _state.update { it.copy(filter = next) }
+        resubmit()
+    }
+
     fun setSort(sort: SearchSort) {
         val next = _state.value.filter.copy(sort = sort)
         if (next == _state.value.filter) return

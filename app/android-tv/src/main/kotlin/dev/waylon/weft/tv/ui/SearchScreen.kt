@@ -259,8 +259,32 @@ fun SearchScreen(
                         }
                     }
                 }
-                // 服务端筛选：时长与排序。B 站支持，别的源不认这些参数（会照常返回结果）。
-                Spacer(Modifier.height(10.dp))
+                // 筛选条：分区 / 排序 / 时长，三段各自一行，点一下立刻重搜。
+                // 原来把时长和排序挤在同一行、还埋在结果头部，用户根本发现不了。
+                Spacer(Modifier.height(12.dp))
+                FilterRowLabel(text = "分区")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(CATEGORY_CHOICES, key = { "cat-${it.first ?: 0}" }) { (id, label) ->
+                        KeywordChip(
+                            text = label,
+                            onClick = { vm.setCategory(id) },
+                            forceFocused = state.filter.categoryId == id,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                FilterRowLabel(text = "排序")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(SearchSort.entries.toList(), key = { "sort-${it.name}" }) { sort ->
+                        KeywordChip(
+                            text = sort.label,
+                            onClick = { vm.setSort(sort) },
+                            forceFocused = state.filter.sort == sort,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                FilterRowLabel(text = "时长")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         KeywordChip(
@@ -274,21 +298,6 @@ fun SearchScreen(
                             text = label,
                             onClick = { vm.setDuration(sec) },
                             forceFocused = state.filter.maxDurationSec == sec,
-                        )
-                    }
-                    item {
-                        Text(
-                            text = "  |  ",
-                            style = WeftType.Body,
-                            color = WeftColors.TextDisabled,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
-                    }
-                    items(SearchSort.entries.toList(), key = { "sort-${it.name}" }) { sort ->
-                        KeywordChip(
-                            text = sort.label,
-                            onClick = { vm.setSort(sort) },
-                            forceFocused = state.filter.sort == sort,
                         )
                     }
                 }
@@ -507,4 +516,26 @@ private fun HotKeywordRow(rank: Int, keyword: String, onClick: () -> Unit) {
             )
         }
     }
+}
+
+/** 分区候选：只放最常用的几个，全部走 B 站 tids。 */
+private val CATEGORY_CHOICES: List<Pair<Int?, String>> = listOf(
+    null to "全部分区",
+    1 to "动画",
+    13 to "番剧",
+    4 to "游戏",
+    36 to "知识",
+    3 to "音乐",
+    181 to "影视",
+    160 to "生活",
+)
+
+@Composable
+private fun FilterRowLabel(text: String) {
+    Text(
+        text = text,
+        style = WeftType.Mono,
+        color = WeftColors.TextDisabled,
+        modifier = Modifier.padding(bottom = 6.dp),
+    )
 }

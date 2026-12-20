@@ -1,5 +1,6 @@
 package dev.waylon.weft.tv.ui
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -18,12 +19,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Info
@@ -32,7 +35,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,6 +58,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.waylon.weft.core.model.FeedSection
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
@@ -60,6 +66,7 @@ import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.AmbientBackdrop
 import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.ErrorPane
+import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.MetaChip
 import dev.waylon.weft.ui.tv.PosterArt
 import dev.waylon.weft.ui.tv.SectionRow
@@ -95,7 +102,9 @@ fun HomeScreen(
     // 手机上按 0.60 取：0.44 时 Hero 只有约 150dp 视觉高度，眉行/徽章/简介三档全部被挤掉，
     // 首屏只剩一行标题加两个按钮，像一张没做完的横幅。0.60 能放下「眉行+两行标题+徽章+按钮」，
     // 下面「继续观看」仍然露得出标题行。
-    val visualHero = viewportHeight * if (shortViewport) 0.60f else 0.47f
+    // 高度只留「眉行 + 两行标题 + 一排按钮」：大图再高也只是背景，
+    // 首屏必须看得见下面第一排内容，否则用户以为整个首页就这一条。
+    val visualHero = viewportHeight * if (shortViewport) 0.50f else 0.42f
     val heroHeight = (visualHero / uiScale).coerceIn(176.dp, 480.dp)
     val heroVisualHeight = heroHeight * uiScale
     val heroTitleSize = (heroVisualHeight.value * 0.115f).coerceIn(24f, 54f).sp
@@ -110,16 +119,16 @@ fun HomeScreen(
             contentPadding = PaddingValues(bottom = 72.dp),
         ) {
             item {
-                // 门面优先挑真实内容里有封面的一条，演示源排在最后（HomeOrdering 有单测）
-                val featured = HomeOrdering.hero(state.sections)
-                if (featured != null) {
-                    Hero(
-                        item = featured,
+                // 多条轮播：一条精选不合口味时，用户可以左右换一张，而不是整屏废掉。
+                val heroes = HomeOrdering.heroes(state.sections, limit = 5)
+                if (heroes.isNotEmpty()) {
+                    HeroCarousel(
+                        items = heroes,
                         height = heroHeight,
                         visualHeight = heroVisualHeight,
                         titleSize = heroTitleSize,
-                        onPlay = { onResume(featured) },
-                        onDetail = { onOpen(featured) },
+                        onPlay = onResume,
+                        onDetail = onOpen,
                     )
                 } else {
                     Spacer(Modifier.height(WeftDimen.ScreenPadding))
@@ -135,9 +144,24 @@ fun HomeScreen(
                 }
             }
 
+            if (state.error != null) {
+                item {
+                    Box(Modifier.padding(horizontal = WeftDimen.ScreenPadding)) {
+                        state.error?.let { ErrorPane(message = it, onRetry = vm::refresh) }
+                    }
+                }
+            }
+
+            val ordered = HomeOrdering.sections(state.sections)
+            // 「继续观看」不再占首屏第二块：电视端用户先看内容、再回自己的进度，
+            // 而且这行卡片比内容卡矮一截，夹在两排大图之间会把节奏切断。
+            items(ordered.take(2), key = { it.key }) { section ->
+                SectionRowBlock(section = section, onOpen = onOpen, vm = vm)
+            }
+
             if (state.continueWatching.isNotEmpty()) {
                 item {
-                    Spacer(Modifier.height(if (shortViewport) 26.dp else WeftDimen.SectionGap))
+                    Spacer(Modifier.height(WeftDimen.SectionGap))
                     Column(Modifier.padding(horizontal = WeftDimen.ScreenPadding)) {
                         SectionHeader(title = "继续观看", count = state.continueWatching.size)
                         Spacer(Modifier.height(if (shortViewport) 12.dp else 18.dp))
@@ -158,24 +182,8 @@ fun HomeScreen(
                 }
             }
 
-            if (state.error != null) {
-                item {
-                    Box(Modifier.padding(horizontal = WeftDimen.ScreenPadding)) {
-                        state.error?.let { ErrorPane(message = it, onRetry = vm::refresh) }
-                    }
-                }
-            }
-
-            items(HomeOrdering.sections(state.sections), key = { it.key }) { section ->
-                Spacer(Modifier.height(WeftDimen.SectionGap))
-                SectionRow(
-                    title = section.title,
-                    items = section.items,
-                    onItemClick = onOpen,
-                    listState = rememberLazyListState(),
-                    modifier = Modifier.padding(horizontal = WeftDimen.ScreenPadding),
-                    onReachEnd = { vm.loadMore(section.key) },
-                )
+            items(ordered.drop(2), key = { it.key }) { section ->
+                SectionRowBlock(section = section, onOpen = onOpen, vm = vm)
             }
 
             item {
@@ -509,5 +517,87 @@ private fun HomeSkeleton() {
         dev.waylon.weft.ui.tv.SkeletonRow()
         Spacer(Modifier.height(44.dp))
         dev.waylon.weft.ui.tv.SkeletonRow(wide = true)
+    }
+}
+
+/** 一行内容区（标题 + 横向卡片），首页分两段渲染，中间夹「继续观看」。 */
+@Composable
+private fun SectionRowBlock(
+    section: FeedSection,
+    onOpen: (MediaItem) -> Unit,
+    vm: HomeViewModel,
+) {
+    Spacer(Modifier.height(WeftDimen.SectionGap))
+    SectionRow(
+        title = section.title,
+        items = section.items,
+        onItemClick = onOpen,
+        listState = rememberLazyListState(),
+        modifier = Modifier.padding(horizontal = WeftDimen.ScreenPadding),
+        onReachEnd = { vm.loadMore(section.key) },
+    )
+}
+
+/**
+ * 首屏推荐位轮播。
+ *
+ * 不做自动轮播：电视端焦点就在这一屏，自动切图会把用户正在读的标题换掉，
+ * 也会让「立即播放」按到另一条上。换成明确的左右切换 + 计数，行为可预测。
+ */
+@Composable
+private fun HeroCarousel(
+    items: List<MediaItem>,
+    height: Dp,
+    visualHeight: Dp,
+    titleSize: TextUnit,
+    onPlay: (MediaItem) -> Unit,
+    onDetail: (MediaItem) -> Unit,
+) {
+    var index by remember(items) { mutableIntStateOf(0) }
+    val safeIndex = index.coerceIn(0, items.lastIndex)
+    val current = items[safeIndex]
+    Box(Modifier.fillMaxWidth()) {
+        Crossfade(targetState = current, animationSpec = tween(320), label = "heroFade") { item ->
+            Hero(
+                item = item,
+                height = height,
+                visualHeight = visualHeight,
+                titleSize = titleSize,
+                onPlay = { onPlay(item) },
+                onDetail = { onDetail(item) },
+            )
+        }
+        if (items.size > 1) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = WeftDimen.ScreenPadding, bottom = 26.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                HeroStepButton(text = "‹") { index = (safeIndex - 1 + items.size) % items.size }
+                Text(
+                    text = "${safeIndex + 1}/${items.size}",
+                    style = WeftType.Mono,
+                    color = WeftColors.TextPrimary,
+                )
+                HeroStepButton(text = "›") { index = (safeIndex + 1) % items.size }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroStepButton(text: String, onClick: () -> Unit) {
+    FocusableSurface(
+        onClick = onClick,
+        shape = CircleShape,
+        focusScale = 1.08f,
+        glow = false,
+        modifier = Modifier.size(44.dp),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(text = text, style = WeftType.Title, color = WeftColors.TextPrimary)
+        }
     }
 }
