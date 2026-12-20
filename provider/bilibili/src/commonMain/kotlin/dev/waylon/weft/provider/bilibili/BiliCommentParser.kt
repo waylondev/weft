@@ -39,7 +39,7 @@ internal object BiliCommentParser {
             BiliComment(
                 id = node.long("rpid") ?: 0L,
                 user = member?.string("uname").orEmpty().ifBlank { "匿名" },
-                avatar = member?.string("avatar").orEmpty().replace("http://", "https://"),
+                avatar = member?.string("avatar").normalizeImageUrl(),
                 content = content,
                 likes = node.int("like") ?: 0,
                 replies = node.int("rcount") ?: 0,

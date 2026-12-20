@@ -206,7 +206,7 @@ internal class BiliApi(private val http: WeftHttp) {
         BiliMe(
             mid = mid,
             name = data.string("uname").orEmpty().ifBlank { "已登录" },
-            face = data.string("face").orEmpty().replace("http://", "https://"),
+            face = data.string("face").normalizeImageUrl(),
         )
     }.getOrNull()
 
@@ -381,7 +381,7 @@ internal class BiliApi(private val http: WeftHttp) {
                 bvid = bvid,
                 aid = node.long("aid"),
                 title = title,
-                cover = cover.orEmpty().replace("http://", "https://"),
+                cover = cover.normalizeImageUrl(),
                 owner = owner.orEmpty(),
                 durationSec = node.int("duration") ?: 0,
                 views = null,
@@ -566,7 +566,7 @@ internal class BiliApi(private val http: WeftHttp) {
                 bvid = bvid,
                 aid = node.long("id"),
                 title = title,
-                cover = node.string("cover").orEmpty().replace("http://", "https://"),
+                cover = node.string("cover").normalizeImageUrl(),
                 owner = (node["upper"] as? JsonObject)?.string("name").orEmpty(),
                 durationSec = node.int("duration") ?: 0,
                 views = (node["cnt_info"] as? JsonObject)?.long("play"),
@@ -688,7 +688,7 @@ internal class BiliApi(private val http: WeftHttp) {
             BiliVideo(
                 bvid = itemBvid,
                 title = node.string("title").orEmpty(),
-                cover = node.string("pic").orEmpty().replace("http://", "https://"),
+                cover = node.string("pic").normalizeImageUrl(),
                 owner = (node["owner"] as? JsonObject)?.string("name").orEmpty(),
                 durationSec = node.int("duration") ?: 0,
                 views = (node["stat"] as? JsonObject)?.long("view"),
@@ -750,7 +750,7 @@ internal class BiliApi(private val http: WeftHttp) {
             bvid = bvid,
             aid = data.long("aid"),
             title = data.string("title").orEmpty(),
-            cover = data.string("pic").orEmpty().replace("http://", "https://"),
+            cover = data.string("pic").normalizeImageUrl(),
             owner = (data["owner"] as? JsonObject)?.string("name").orEmpty(),
             durationSec = data.long("duration")?.toInt() ?: 0,
             views = stat?.long("view"),
@@ -971,7 +971,7 @@ internal class BiliApi(private val http: WeftHttp) {
                 bvid = bvid,
                 aid = node.long("aid"),
                 title = node.string("title").orEmpty().replace("<em class=\"keyword\">", "").replace("</em>", ""),
-                cover = node.string("pic").orEmpty().replace("http://", "https://"),
+                cover = node.string("pic").normalizeImageUrl(),
                 owner = (node["owner"] as? JsonObject)?.string("name").orEmpty(),
                 durationSec = parseDuration(node.string("duration")),
                 views = (node["stat"] as? JsonObject)?.long("view"),

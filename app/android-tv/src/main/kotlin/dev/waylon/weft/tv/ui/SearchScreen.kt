@@ -1,6 +1,7 @@
 package dev.waylon.weft.tv.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -57,6 +59,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
@@ -155,7 +158,7 @@ fun SearchScreen(
                 "跨源同时搜索，也可以直接点下面的词",
                 style = WeftType.Body,
                 color = WeftColors.TextDisabled,
-                modifier = Modifier.padding(bottom = 6.dp),
+                modifier = Modifier.padding(bottom = 4.dp),
             )
         }
         Spacer(Modifier.height(22.dp))
@@ -487,16 +490,19 @@ private fun HotKeywordRow(
     }
 }
 
-/** 分区候选：只放最常用的几个，全部走 B 站 tids。 */
+/**
+ * 分区候选：只放最常用的几个，全部走 B 站 tids。
+ *
+ * 控制在 6 个是为了在电视上排成一行——多一行就要多 56dp，面板会顶到屏幕边。
+ * 见过太多电视应用把筛选项铺成八宫格，结果是"能用但每次都要找"。
+ */
 private val CATEGORY_CHOICES: List<Pair<Int?, String>> = listOf(
     null to "全部分区",
     1 to "动画",
     13 to "番剧",
     4 to "游戏",
     36 to "知识",
-    3 to "音乐",
     181 to "影视",
-    160 to "生活",
 )
 
 @Composable
@@ -505,7 +511,7 @@ private fun FilterRowLabel(text: String) {
         text = text,
         style = WeftType.Mono,
         color = WeftColors.TextDisabled,
-        modifier = Modifier.padding(bottom = 6.dp),
+        modifier = Modifier.padding(bottom = 4.dp),
     )
 }
 
@@ -690,41 +696,42 @@ private fun FilterPanel(
     onClose: () -> Unit,
 ) {
     val collapseRequester = remember { FocusRequester() }
+    // 返回键先收面板，而不是直接退出搜索页
+    androidx.activity.compose.BackHandler(enabled = true) { onClose() }
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(WeftColors.Void.copy(alpha = 0.74f))
-            .clickable(
-                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                indication = null,
-                onClick = onClose,
-            ),
+            .padding(horizontal = 40.dp, vertical = 12.dp)
+            // 只吃触摸：clickable 默认可获焦，遥控器按确认键会落到这层遮罩上把面板关掉。
+            .pointerInput(Unit) { detectTapGestures { onClose() } },
         contentAlignment = Alignment.Center,
     ) {
-        GlassPanel(modifier = Modifier.fillMaxWidth(0.80f).fillMaxHeight(0.88f)) {
+        // 高度写死：真机上"内容自适应"量出的高度会塌成 0，内容向下溢出、被屏幕下沿裁掉
+        // （手机横屏可用高度只有 ~300dp，靠 wrap 赌不赢）。给定高度 + 内部滚动最稳。
+        GlassPanel(modifier = Modifier.fillMaxWidth(0.88f).height(244.dp)) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 28.dp, vertical = 22.dp),
+                    .padding(horizontal = 26.dp, vertical = 14.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("筛选", style = WeftType.Headline.copy(fontSize = 24.sp), color = WeftColors.TextPrimary)
-                    Spacer(Modifier.width(12.dp))
+                    Text("筛选", style = WeftType.Title.copy(fontSize = 20.sp), color = WeftColors.TextPrimary)
+                    Spacer(Modifier.width(10.dp))
                     Text(
-                        "改一项立刻重搜；↓ 收起",
+                        "改一项立刻重搜 · ↓ 收起",
                         style = WeftType.Body,
                         color = WeftColors.TextDisabled,
                     )
                     Spacer(Modifier.weight(1f))
-                    WeftButton(
+                    KeywordChip(
                         text = "收起",
-                        tone = ButtonTone.Ghost,
-                        focusRequester = collapseRequester,
                         onClick = onClose,
+                        focusRequester = collapseRequester,
                     )
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(8.dp))
                 FilterRow(
                     label = "分区",
                     labels = CATEGORY_CHOICES.map { it.second to (state.filter.categoryId == it.first) },
@@ -733,7 +740,7 @@ private fun FilterPanel(
                     onDown = { runCatching { sortRequester.requestFocus() } },
                     onPick = { index -> vm.setCategory(CATEGORY_CHOICES[index].first) },
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(6.dp))
                 FilterRow(
                     label = "排序",
                     labels = SearchSort.entries.map { it.label to (state.filter.sort == it) },
@@ -742,7 +749,7 @@ private fun FilterPanel(
                     onDown = { runCatching { durationRequester.requestFocus() } },
                     onPick = { index -> vm.setSort(SearchSort.entries[index]) },
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(6.dp))
                 FilterRow(
                     label = "时长",
                     labels = buildList {
@@ -770,7 +777,8 @@ private fun FilterRow(
     onDown: (() -> Unit)?,
     onPick: (Int) -> Unit,
 ) {
-    Column(
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.onPreviewKeyEvent { event ->
             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
             when (event.key) {
@@ -783,12 +791,17 @@ private fun FilterRow(
             }
         },
     ) {
-        FilterRowLabel(text = label)
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            labels.forEachIndexed { index, (text, selected) ->
+        // 标签放左边而不是上方：三行筛选因此只占三个 chip 的高度，
+        // 手机横屏那点垂直空间才够用（这也是电视跟手机同一套布局的代价）。
+        Text(
+            text = label,
+            style = WeftType.Mono,
+            color = WeftColors.TextDisabled,
+            modifier = Modifier.width(42.dp),
+        )
+        // 单行横向排列：每一项固定高度，面板高度因此可预测，不会像 FlowRow 那样换行顶出屏幕。
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(labels) { index, (text, selected) ->
                 KeywordChip(
                     text = text,
                     onClick = { onPick(index) },

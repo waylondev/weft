@@ -71,7 +71,7 @@ internal object BiliLiveParser {
                     roomId = roomId,
                     title = title,
                     anchor = node.string("uname").orEmpty(),
-                    cover = node.string("cover").orEmpty().replace("http://", "https://"),
+                    cover = node.string("cover").normalizeImageUrl(),
                     area = node.string("area_v2_name")?.takeIf { it.isNotBlank() },
                     online = node.long("online") ?: 0,
                     live = true,
