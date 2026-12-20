@@ -25,6 +25,10 @@ import dev.waylon.weft.ui.tv.InputMode
 import dev.waylon.weft.ui.tv.LocalInputMode
 import androidx.compose.runtime.CompositionLocalProvider
 
+private fun KeyEvent.isSoftKeyboard(): Boolean =
+    (flags and KeyEvent.FLAG_SOFT_KEYBOARD) != 0 ||
+        deviceId == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD
+
 class MainActivity : ComponentActivity() {
 
     /** 外部直达的原始串与触发序号（序号变化才会重新定位，重复同一条命令也能生效）。 */
@@ -46,7 +50,12 @@ class MainActivity : ComponentActivity() {
     // 这里属于误报，且电视端必须在这一层拦遥控器按键（Compose 焦点树会漏掉未聚焦时的键）。
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN) inputMode.value = InputMode.Key
+        // 只有"真按键"才算遥控器输入。软键盘打的字（Gboard 候选条、拼音上屏）也会走
+        // dispatchKeyEvent，但那种情况下用户明明在用手指——之前正是在搜索框里打字时
+        // 焦点视觉又冒出来，「清除」按钮突然反白成一块白药丸。
+        if (event.action == KeyEvent.ACTION_DOWN && !event.isSoftKeyboard()) {
+            inputMode.value = InputMode.Key
+        }
         val consumed = TvKeyBus.handler?.invoke(event.keyCode, event.action) ?: false
         return consumed || super.dispatchKeyEvent(event)
     }
