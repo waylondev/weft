@@ -91,7 +91,10 @@ fun HomeScreen(
     // 视觉上只剩三分之一屏——像一条被切掉的横幅。这里按「视觉高度」反算布局高度：
     // 布局 = 目标视觉高度 / 缩放系数，电视系数为 1 时行为不变。
     val uiScale = LocalUiScale.current
-    val visualHero = viewportHeight * if (shortViewport) 0.44f else 0.47f
+    // 手机上按 0.60 取：0.44 时 Hero 只有约 150dp 视觉高度，眉行/徽章/简介三档全部被挤掉，
+    // 首屏只剩一行标题加两个按钮，像一张没做完的横幅。0.60 能放下「眉行+两行标题+徽章+按钮」，
+    // 下面「继续观看」仍然露得出标题行。
+    val visualHero = viewportHeight * if (shortViewport) 0.60f else 0.47f
     val heroHeight = (visualHero / uiScale).coerceIn(176.dp, 480.dp)
     val heroVisualHeight = heroHeight * uiScale
     val heroTitleSize = (heroVisualHeight.value * 0.115f).coerceIn(24f, 54f).sp
@@ -236,9 +239,11 @@ private fun Hero(
     val compact = visualHeight < 300.dp
     // 阈值按「视觉高度」判：手机上布局高度被放大过（见 HomeScreen 里的反算），
     // 直接用布局高度会误判。三档分别是：眉行 ~195dp、徽章 ~160dp、副标题 ~235dp。
-    val showEyebrow = visualHeight >= 195.dp
-    val showBadges = visualHeight >= 160.dp
-    val showSubtitle = visualHeight >= 235.dp
+    // 三档按「内容能不能放下」定，而不是按电视的经验值定：
+    // 眉行约需 150dp、徽章约需 150dp、简介要再往上到 230dp 才不挤。
+    val showEyebrow = visualHeight >= 150.dp
+    val showBadges = visualHeight >= 150.dp
+    val showSubtitle = visualHeight >= 230.dp
     val tight = !showBadges
     // 刻意不自动抢焦点：首页初始焦点交给左侧导航，
     // 否则 LazyColumn 会为了「让按钮可见」整页滚动，首屏 Hero 被切掉。
@@ -318,7 +323,7 @@ private fun Hero(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth(0.60f)
-                .padding(start = WeftDimen.ScreenPadding, bottom = if (tight) 18.dp else if (compact) 26.dp else 44.dp),
+                .padding(start = WeftDimen.ScreenPadding, bottom = if (tight) 14.dp else if (compact) 20.dp else 44.dp),
         ) {
             if (showEyebrow) {
                 Row(
