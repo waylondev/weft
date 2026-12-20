@@ -60,8 +60,27 @@ class WeftStore(
         fs.createDirectories(root)
         _history.value = readList<HistoryEntry>(FILE_HISTORY).filter { it.isDisplayable }
         _favorites.value = readList<FavoriteEntry>(FILE_FAVORITES)
-        _settings.value = read<AppSettings>(FILE_SETTINGS) ?: AppSettings()
+        val loadedSettings = read<AppSettings>(FILE_SETTINGS) ?: AppSettings()
+        val migrated = migrate(loadedSettings)
+        _settings.value = migrated
+        if (migrated != loadedSettings) write(FILE_SETTINGS, migrated)
         loaded.value = true
+    }
+
+    /**
+     * 设置迁移。只在「语义变了」的时候动手，版本号不单独记——用 AppSettings 里的
+     * 一次性标记字段代替，省掉一套 schema 版本表。
+     *
+     * 0.50：老版本把 demo 演示源写在默认启用集里，所以老用户的设置文件里存着
+     * providerEnabled["demo"]=true。改了默认值不会覆盖已存值，演示片会继续赖在首页。
+     * 这里一次性把它关掉；用户若真要用（断网查播放链路），在源管理里一键再开。
+     */
+    private fun migrate(settings: AppSettings): AppSettings {
+        if (settings.demoSourcePurged) return settings
+        return settings.copy(
+            providerEnabled = settings.providerEnabled + ("demo" to false),
+            demoSourcePurged = true,
+        )
     }
 
     /** 记录进度；同一内容的旧记录会被覆盖并顶到最前。 */

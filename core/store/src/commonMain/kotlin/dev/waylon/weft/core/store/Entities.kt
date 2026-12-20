@@ -107,6 +107,8 @@ data class AppSettings(
     val recentSearches: List<String> = emptyList(),
     /** AI 入口。关闭时所有相关 UI 都不出现，搜索照旧按关键词工作。 */
     val ai: AiSettings = AiSettings(),
+    /** 一次性迁移标记：0.50 之前 demo 源是默认开着的，升级时要主动关掉一次。 */
+    val demoSourcePurged: Boolean = false,
 ) {
     /**
      * 启用判定只有这一处：装完即可播（内置演示源默认开），
