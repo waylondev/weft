@@ -58,8 +58,10 @@ fun WeftButton(
         targetValue = when (tone) {
             ButtonTone.Primary ->
                 if (focused) WeftColors.Accent else WeftColors.Accent.copy(alpha = 0.14f)
+            // Ghost 聚焦态不整块翻白：大屏上白药丸太刺眼，而且浅字压在白底上会糊成一片。
+            // 改成「深底提亮 + 白色描边」，焦点感交给描边和 FocusableSurface 的抬升。
             ButtonTone.Ghost ->
-                if (focused) Color.White.copy(alpha = 0.94f) else Color.White.copy(alpha = 0.07f)
+                if (focused) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.07f)
         },
         animationSpec = WeftMotion.enter(),
         label = "btnFill",
@@ -69,14 +71,15 @@ fun WeftButton(
             ButtonTone.Primary ->
                 if (focused) Color.Transparent else WeftColors.Accent.copy(alpha = 0.42f)
             ButtonTone.Ghost ->
-                if (focused) Color.Transparent else Color.White.copy(alpha = 0.18f)
+                if (focused) Color.White.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.18f)
         },
         animationSpec = WeftMotion.enter(),
         label = "btnOutline",
     )
     val contentColor by animateColorAsState(
         targetValue = when {
-            focused -> WeftColors.Void
+            // 只有 Primary 聚焦时底色变成亮渐变，字才需要翻深；Ghost 始终浅字压深底
+            focused && tone == ButtonTone.Primary -> WeftColors.Void
             tone == ButtonTone.Primary -> WeftColors.Accent
             else -> WeftColors.TextPrimary
         },

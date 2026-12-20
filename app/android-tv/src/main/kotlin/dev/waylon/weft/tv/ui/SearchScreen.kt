@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -688,6 +689,7 @@ private fun FilterPanel(
     durationRequester: FocusRequester,
     onClose: () -> Unit,
 ) {
+    val collapseRequester = remember { FocusRequester() }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -699,8 +701,13 @@ private fun FilterPanel(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        GlassPanel(modifier = Modifier.fillMaxWidth(0.80f)) {
-            Column(Modifier.padding(horizontal = 28.dp, vertical = 22.dp)) {
+        GlassPanel(modifier = Modifier.fillMaxWidth(0.80f).fillMaxHeight(0.88f)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 28.dp, vertical = 22.dp),
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("筛选", style = WeftType.Headline.copy(fontSize = 24.sp), color = WeftColors.TextPrimary)
                     Spacer(Modifier.width(12.dp))
@@ -710,14 +717,19 @@ private fun FilterPanel(
                         color = WeftColors.TextDisabled,
                     )
                     Spacer(Modifier.weight(1f))
-                    KeywordChip(text = "收起", onClick = onClose)
+                    WeftButton(
+                        text = "收起",
+                        tone = ButtonTone.Ghost,
+                        focusRequester = collapseRequester,
+                        onClick = onClose,
+                    )
                 }
                 Spacer(Modifier.height(16.dp))
                 FilterRow(
                     label = "分区",
                     labels = CATEGORY_CHOICES.map { it.second to (state.filter.categoryId == it.first) },
                     rowRequester = catRequester,
-                    onUp = null,
+                    onUp = collapseRequester,
                     onDown = { runCatching { sortRequester.requestFocus() } },
                     onPick = { index -> vm.setCategory(CATEGORY_CHOICES[index].first) },
                 )
