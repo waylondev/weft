@@ -521,10 +521,12 @@ fun PlayerScreen(
         if (next.isNotBlank()) shownTitle = next
     }
 
-    // 播放中：2.6s 后自动收起；暂停中：一直留着，方便逐帧定位
-    LaunchedEffect(hudKey, playWhenReady) {
-        if (hudText != null && playWhenReady) {
-            delay(2600)
+    // 快进/音量提示 1.4s 后一律收掉。
+    // 以前只在播放中才收：暂停着拖一次进度，那个「+11 秒」会一直钉在画面中央，
+    // 真机上看起来像卡死了。暂停时该留的是控制条，不是这枚一次性提示。
+    LaunchedEffect(hudKey) {
+        if (hudText != null) {
+            delay(1400)
             hudText = null
         }
     }

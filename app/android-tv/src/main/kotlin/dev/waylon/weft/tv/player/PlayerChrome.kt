@@ -494,7 +494,9 @@ internal fun PanelOverlay(
                             focusScale = 1.02f,
                             glow = false,
                             focusBorderColor = Color.White,
-                            forceFocused = picked,
+                            // 触摸态下"选中"用左侧竖条 + 对勾表达就够了；
+                            // 再套一圈白描边会跟遥控器焦点混成一回事（真机截图里那圈白框很扎眼）
+                            forceFocused = picked && !touch,
                         ) {
                             Row(
                                 modifier = Modifier
