@@ -47,15 +47,28 @@ class BiliProvider(
 
     private val api = BiliApi(http)
 
+    /**
+     * 首页分区。
+     *
+     * 顺序就是首页从上到下的顺序：**热门在最前**（它最像"今天有什么好看"），
+     * 之后按题材排（动画/影视/游戏/知识/音乐/生活/全站），直播放最后——
+     * 直播封面是塞满弹幕截图和贴纸的图，拉成首屏横幅既糊又乱（见 HomeOrdering 注释）。
+     *
+     * 行数给到 8 行：云视听那类应用首页之所以"有东西可看"，靠的就是行数够，
+     * 三行以内滑两下就到底，用户会觉得这个应用没内容。
+     */
     private val sections: List<Triple<String, String, suspend () -> List<MediaItem>>> = listOf(
-        Triple("live", "哔哩哔哩 · 正在直播", { api.liveRooms(limit = 12).map(::toLiveItem) }),
         // 首屏一行只要 PAGE_SIZE 条：滑到底时由 sectionPage 接着补，
         // 一次性抓 30–40 条只会让首屏更慢、内存更胖，而用户通常只看前十条。
         Triple("popular", "哔哩哔哩 · 热门", { api.popular(ps = PAGE_SIZE, pn = 1).map(::toItem) }),
-        Triple("rank_all", "全站排行", { api.ranking(rid = 0, ps = PAGE_SIZE).map(::toItem) }),
         Triple("rank_anime", "动画排行", { api.ranking(rid = 1, ps = PAGE_SIZE).map(::toItem) }),
+        Triple("rank_film", "影视排行", { api.ranking(rid = 181, ps = PAGE_SIZE).map(::toItem) }),
         Triple("rank_game", "游戏排行", { api.ranking(rid = 4, ps = PAGE_SIZE).map(::toItem) }),
         Triple("rank_knowledge", "知识排行", { api.ranking(rid = 36, ps = PAGE_SIZE).map(::toItem) }),
+        Triple("rank_music", "音乐排行", { api.ranking(rid = 3, ps = PAGE_SIZE).map(::toItem) }),
+        Triple("rank_life", "生活排行", { api.ranking(rid = 160, ps = PAGE_SIZE).map(::toItem) }),
+        Triple("rank_all", "全站排行", { api.ranking(rid = 0, ps = PAGE_SIZE).map(::toItem) }),
+        Triple("live", "正在直播", { api.liveRooms(limit = 12).map(::toLiveItem) }),
     )
 
     /** 列表页已经拿到的元信息，详情页直接复用，省一次必然 412 的 view 请求。 */
@@ -593,7 +606,9 @@ class BiliProvider(
         private const val HOME_TTL_MS = 180_000L
         private const val SECTION_TIMEOUT_MS = 9_000L
         private const val HOT_TTL_MS = 30 * 60 * 1000L
-        private const val HOME_BUDGET_MS = 16_000L
+        // 必须小于 ProviderHub.homeTimeoutMs：外层一超时会把**已经抓到的分区一起丢掉**，
+        // 之前 16s 对 9s，等于弱网下首页永远是空的。
+        private const val HOME_BUDGET_MS = 7_000L
 
         /** 首屏每行条数；续页也从这一页起算，改它就同时改了分页步长。 */
         const val PAGE_SIZE = 16
@@ -606,6 +621,9 @@ class BiliProvider(
             "rank_anime" to 1,
             "rank_game" to 4,
             "rank_knowledge" to 36,
+            "rank_music" to 3,
+            "rank_film" to 181,
+            "rank_life" to 160,
         )
     }
 }

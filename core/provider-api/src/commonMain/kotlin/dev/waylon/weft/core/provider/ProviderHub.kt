@@ -33,7 +33,7 @@ class ProviderHub(
     private val enabledIds: () -> Set<String>,
     // 首页是首屏，等不起：单个源超过这个时间就这轮不出现，
     // 上层还有渐进式重试（拿到的分区已经渲染，缺的下一轮补）。
-    private val homeTimeoutMs: Long = 9_000,
+    private val homeTimeoutMs: Long = 12_000,
     private val searchTimeoutMs: Long = 10_000,
     private val resolveTimeoutMs: Long = 8_000,
     private val danmakuTimeoutMs: Long = 8_000,

@@ -53,6 +53,12 @@ class SearchViewModel(
         val sourceNames: Map<String, String> = emptyMap(),
         /** null = 全部源。 */
         val sourceFilter: String? = null,
+        /**
+         * 筛选面板是否展开。放在 UiState 而不是 Composable 的 remember 里：
+         * 结果区整块会随 loading/结果变化重建，remember 的状态会跟着丢，
+         * 面板就会"自己关掉"、焦点同时掉到左侧导航（真机复现）。
+         */
+        val filterPanelOpen: Boolean = false,
         /** AI 解析出的结构约束。null 表示这次是关键词搜索，没有 AI 参与。 */
         val aiIntent: SearchIntent? = null,
         /** AI 参与了但没解析成功，已回退成按原句搜索。 */
@@ -97,6 +103,12 @@ class SearchViewModel(
         val names = hub.descriptors().associate { it.id to it.displayName }
         _state.update { it.copy(sourceNames = names) }
         refreshSuggestions()
+    }
+
+    /** 筛选面板开合。状态放在 VM 里，重建结果区不会丢。 */
+    fun setFilterPanelOpen(open: Boolean) {
+        android.util.Log.d("WeftSearch", "panelOpen=$open")
+        _state.update { it.copy(filterPanelOpen = open) }
     }
 
     /** 只看某个源；传 null 回到全部。筛选只影响展示，不重新请求。 */
@@ -222,6 +234,7 @@ class SearchViewModel(
      * 而服务端能给出整整一页符合条件的。
      */
     fun setDuration(maxSec: Int?) {
+        android.util.Log.d("WeftSearch", "setDuration=$maxSec")
         val next = _state.value.filter.copy(maxDurationSec = maxSec)
         if (next == _state.value.filter) return
         _state.update { it.copy(filter = next) }
@@ -229,6 +242,7 @@ class SearchViewModel(
     }
 
     fun setCategory(categoryId: Int?) {
+        android.util.Log.d("WeftSearch", "setCategory=$categoryId")
         val next = _state.value.filter.copy(categoryId = categoryId)
         if (next == _state.value.filter) return
         _state.update { it.copy(filter = next) }
@@ -236,6 +250,7 @@ class SearchViewModel(
     }
 
     fun setSort(sort: SearchSort) {
+        android.util.Log.d("WeftSearch", "setSort=$sort")
         val next = _state.value.filter.copy(sort = sort)
         if (next == _state.value.filter) return
         _state.update { it.copy(filter = next) }

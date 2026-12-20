@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.shape.CircleShape
@@ -42,6 +43,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -113,6 +119,9 @@ fun HomeScreen(
     val continueCardHeight = if (shortViewport) WeftDimen.WideCardHeight * 0.80f
     else WeftDimen.WideCardHeight
 
+    // 首屏大图 → 第一排内容 的焦点链：遥控器按 ↓ 必须掉进内容，不能被几何导航送到左侧栏。
+    val firstRowRequester = remember { FocusRequester() }
+
     AmbientBackdrop(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -129,6 +138,7 @@ fun HomeScreen(
                         titleSize = heroTitleSize,
                         onPlay = onResume,
                         onDetail = onOpen,
+                        onDown = { runCatching { firstRowRequester.requestFocus() } },
                     )
                 } else {
                     Spacer(Modifier.height(WeftDimen.ScreenPadding))
@@ -155,8 +165,13 @@ fun HomeScreen(
             val ordered = HomeOrdering.sections(state.sections)
             // 「继续观看」不再占首屏第二块：电视端用户先看内容、再回自己的进度，
             // 而且这行卡片比内容卡矮一截，夹在两排大图之间会把节奏切断。
-            items(ordered.take(2), key = { it.key }) { section ->
-                SectionRowBlock(section = section, onOpen = onOpen, vm = vm)
+            itemsIndexed(ordered.take(2), key = { _, s -> s.key }) { index, section ->
+                SectionRowBlock(
+                    section = section,
+                    onOpen = onOpen,
+                    vm = vm,
+                    firstCardRequester = if (index == 0) firstRowRequester else null,
+                )
             }
 
             if (state.continueWatching.isNotEmpty()) {
@@ -253,6 +268,7 @@ private fun Hero(
     titleSize: TextUnit,
     onPlay: () -> Unit,
     onDetail: () -> Unit,
+    onDown: () -> Unit = {},
 ) {
     val compact = visualHeight < 300.dp
     // 阈值按「视觉高度」判：手机上布局高度被放大过（见 HomeScreen 里的反算），
@@ -417,7 +433,18 @@ private fun Hero(
                 }
                 Spacer(Modifier.height(if (compact) 12.dp else 16.dp))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.onPreviewKeyEvent { event ->
+                    // 遥控器从首屏大图按 ↓ 应该掉进第一排内容，而不是被几何导航送到左侧导航栏
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
+                        onDown()
+                        true
+                    } else {
+                        false
+                    }
+                },
+            ) {
                 WeftButton(
                     text = "立即播放",
                     icon = Icons.Rounded.PlayArrow,
@@ -524,6 +551,7 @@ private fun HomeSkeleton() {
 @Composable
 private fun SectionRowBlock(
     section: FeedSection,
+    firstCardRequester: FocusRequester? = null,
     onOpen: (MediaItem) -> Unit,
     vm: HomeViewModel,
 ) {
@@ -535,6 +563,7 @@ private fun SectionRowBlock(
         listState = rememberLazyListState(),
         modifier = Modifier.padding(horizontal = WeftDimen.ScreenPadding),
         onReachEnd = { vm.loadMore(section.key) },
+        firstCardRequester = firstCardRequester,
     )
 }
 
@@ -552,6 +581,7 @@ private fun HeroCarousel(
     titleSize: TextUnit,
     onPlay: (MediaItem) -> Unit,
     onDetail: (MediaItem) -> Unit,
+    onDown: () -> Unit = {},
 ) {
     var index by remember(items) { mutableIntStateOf(0) }
     val safeIndex = index.coerceIn(0, items.lastIndex)
@@ -565,6 +595,7 @@ private fun HeroCarousel(
                 titleSize = titleSize,
                 onPlay = { onPlay(item) },
                 onDetail = { onDetail(item) },
+                onDown = onDown,
             )
         }
         if (items.size > 1) {

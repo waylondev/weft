@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -136,9 +137,11 @@ fun WideCard(
     // 手机横屏整屏只有电视的 3/4 高，卡片保持电视尺寸时首屏放不下一整行，
     // 露半张卡的观感就是"没做完"。高度可调，宽度按比例跟着收。
     height: Dp = WeftDimen.WideCardHeight,
+    focusRequester: FocusRequester? = null,
 ) {
     FocusableSurface(
         onClick = onClick,
+        focusRequester = focusRequester,
         modifier = modifier
             .width(WeftDimen.WideCardWidth * (height.value / WeftDimen.WideCardHeight.value))
             .height(height),

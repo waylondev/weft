@@ -116,6 +116,18 @@ fun SearchScreen(
     val sortRequester = remember { FocusRequester() }
     val durationRequester = remember { FocusRequester() }
     val gridRequester = remember { FocusRequester() }
+    // 「筛选」按钮的 requester 放在这一层：结果区会随 loading 重建，放在里面会连带丢掉焦点恢复。
+    val filterRequester = remember { FocusRequester() }
+    var panelWasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(state.filterPanelOpen, state.loading) {
+        if (state.filterPanelOpen) {
+            panelWasOpen = true
+        } else if (panelWasOpen && !state.loading) {
+            panelWasOpen = false
+            kotlinx.coroutines.delay(120)
+            runCatching { filterRequester.requestFocus() }
+        }
+    }
     // 输入框为空时按"下"应该落到发现区第一个词，而不是一个还不存在的筛选条。
     // 最近搜索和热搜是两个不同的词区，必须各用一个 requester：同一个 FocusRequester 不能同时绑两个节点。
     val recentRequester = remember { FocusRequester() }
@@ -284,9 +296,15 @@ fun SearchScreen(
         Spacer(Modifier.height(24.dp))
 
         when {
-            state.loading -> LoadingPane(label = "正在搜索所有源…")
+            // 改筛选后不要把已有结果墙整块换成转圈：整块被替换会把「筛选」按钮的可聚焦节点一起
+            // 销毁，焦点就落到左侧导航上（真机复现：选完分区焦点跑到"首页"图标）。
+            // 有旧结果就留着，标题旁边用一行"正在刷新"提示，焦点始终留在原地。
+            state.loading && state.results.isEmpty() -> LoadingPane(label = "正在搜索所有源…")
 
-            state.error != null -> state.error?.let { ErrorPane(message = it, onRetry = vm::submitQuery) }
+            state.error != null && state.results.isEmpty() ->
+                state.error?.let { ErrorPane(message = it, onRetry = vm::submitQuery) }
+
+            state.loading -> LoadingPane(label = "正在搜索所有源…")
 
             state.results.isNotEmpty() -> ResultsBlock(
                 vm = vm,
@@ -294,6 +312,7 @@ fun SearchScreen(
                 onOpen = onOpen,
                 gridState = gridState,
                 gridRequester = gridRequester,
+                filterRequester = filterRequester,
                 catRequester = catRequester,
                 sortRequester = sortRequester,
                 durationRequester = durationRequester,
@@ -545,14 +564,14 @@ private fun ResultsBlock(
     onOpen: (MediaItem) -> Unit,
     gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
     gridRequester: FocusRequester,
+    filterRequester: FocusRequester,
     catRequester: FocusRequester,
     sortRequester: FocusRequester,
     durationRequester: FocusRequester,
 ) {
-    var panelOpen by remember { mutableStateOf(false) }
     var focusedIndex by remember { mutableStateOf(-1) }
     val scope = rememberCoroutineScope()
-    val filterBtnRequester = remember { FocusRequester() }
+    val panelOpen = state.filterPanelOpen
 
     val summary = buildList {
         state.filter.categoryId?.let { id ->
@@ -564,9 +583,9 @@ private fun ResultsBlock(
         }
     }.joinToString(" · ")
 
+    // 收起只管关；焦点回「筛选」由上层 SearchScreen 统一处理（它比结果区活得久）
     fun closePanel() {
-        panelOpen = false
-        runCatching { filterBtnRequester.requestFocus() }
+        vm.setFilterPanelOpen(false)
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -585,14 +604,18 @@ private fun ResultsBlock(
                     style = WeftType.Body,
                     color = WeftColors.TextDisabled,
                 )
+                if (state.loading) {
+                    Spacer(Modifier.width(12.dp))
+                    Text("正在刷新…", style = WeftType.Body, color = WeftColors.Accent)
+                }
                 Spacer(Modifier.weight(1f))
                 WeftButton(
                     text = if (summary.isBlank()) "筛选" else "筛选 · $summary",
                     icon = Icons.Rounded.Tune,
                     tone = ButtonTone.Ghost,
-                    focusRequester = filterBtnRequester,
+                    focusRequester = filterRequester,
                     onClick = {
-                        panelOpen = true
+                        vm.setFilterPanelOpen(true)
                         // 面板刚进组合，requester 还没绑上；等一帧再要焦点，遥控器用户不用再找一次入口
                         scope.launch {
                             kotlinx.coroutines.delay(60)
@@ -647,7 +670,7 @@ private fun ResultsBlock(
                             val rowTop = info.visibleItemsInfo.minByOrNull { it.index }?.offset?.y ?: 0
                             val columns = info.visibleItemsInfo.count { it.offset.y == rowTop }
                             if (gridState.firstVisibleItemIndex == 0 && focusedIndex in 0 until columns) {
-                                runCatching { filterBtnRequester.requestFocus() }.isSuccess
+                                runCatching { filterRequester.requestFocus() }.isSuccess
                             } else {
                                 false
                             }

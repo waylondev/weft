@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.dp
@@ -51,6 +53,8 @@ fun SectionRow(
     wide: Boolean = false,
     /** 滑到尾部时回调：外层据此续页，用户一直往右按也一直有内容。 */
     onReachEnd: (() -> Unit)? = null,
+    /** 首页要把焦点从上面那张大图「按 ↓」直接送进第一张卡时用得上。 */
+    firstCardRequester: FocusRequester? = null,
 ) {
     if (items.isEmpty()) return
 
@@ -101,11 +105,17 @@ fun SectionRow(
             horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
         ) {
-            items(items, key = { it.id.toString() }) { item ->
+            itemsIndexed(items, key = { _, item -> item.id.toString() }) { index, item ->
+                val requester = if (index == 0) firstCardRequester else null
                 if (wide) {
-                    WideCard(item = item, onClick = { onItemClick(item) })
+                    WideCard(item = item, onClick = { onItemClick(item) }, focusRequester = requester)
                 } else {
-                    PosterCard(item = item, onClick = { onItemClick(item) }, showBadge = showBadges)
+                    PosterCard(
+                        item = item,
+                        onClick = { onItemClick(item) },
+                        showBadge = showBadges,
+                        focusRequester = requester,
+                    )
                 }
             }
         }
