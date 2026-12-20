@@ -10,7 +10,6 @@ import dev.waylon.weft.core.network.WeftHttp
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.provider.VideoProvider
 import dev.waylon.weft.core.store.WeftStore
-import dev.waylon.weft.provider.archive.ArchiveProvider
 import dev.waylon.weft.provider.bilibili.BiliProvider
 import dev.waylon.weft.provider.playlist.PlaylistProvider
 import dev.waylon.weft.provider.playlist.PlaylistRef
@@ -46,8 +45,6 @@ val appModule = module {
         }
     }
 
-    single { ArchiveProvider(http = get()) }
-
     single { BiliProvider(http = get()) }
 
     single {
@@ -65,11 +62,11 @@ val appModule = module {
         val store: WeftStore = get()
         ProviderHub(
             providers = listOf<VideoProvider>(
-                // 只有 B 站与自建播单进源列表：B 站内容全、画质与弹幕可用；
-                // 播单是用户自己的 IPTV 源。演示源与第三方 PeerTube 实例实测不稳定、
-                // 画质参差，留着只会拉低体验，模块保留但不再装配（需要时可一行加回）。
+                // 源列表只留两个：B 站（内容全、画质/弹幕/评论可用）与用户自建播单。
+                // 演示源、PeerTube 实例、Internet Archive 实测都不合格：
+                // 前两者不稳定，archive 单次检索常要十几秒并把首屏一起拖慢，画质多为 480p。
+                // 模块都还在，需要时一行装配即可加回。
                 get<BiliProvider>(),
-                get<ArchiveProvider>(),
                 get<PlaylistProvider>(),
             ),
             enabledIds = { store.settings.value.enabledProviderIds },
