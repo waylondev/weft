@@ -338,12 +338,18 @@ internal class BiliApi(private val http: WeftHttp) {
         if (code == -101) throw ProviderError.AuthRequired("登录已过期，请重新扫码")
         val items = parseHistoryItems(root)
         log.w { "history v2 page=$page code=$code items=${items.size}" }
-        // 封面字段各版本不一致：缺封面时把首条的 key 与候选字段打出来，按真实字段修
+        // 封面字段各版本不一致：缺封面时把首条原样打出来（含 key 与候选字段），按真实字段修
         if (items.any { it.cover.isBlank() }) {
-            val first = ((root["data"] as? JsonObject)?.get("list") as? JsonArray)?.firstOrNull() as? JsonObject
+            val data = root["data"]
+            val raw = when (data) {
+                is JsonArray -> data.firstOrNull()
+                is JsonObject -> (data["list"] as? JsonArray)?.firstOrNull()
+                else -> null
+            }
+            val first = raw as? JsonObject
             log.w {
                 "history v2 首条 keys=${first?.keys} cover=${first?.string("cover")} " +
-                    "covers=${(first?.get("covers") as? JsonArray)?.size} pic=${first?.string("pic")}"
+                    "pic=${first?.string("pic")} raw=${first?.toString()?.take(320)}"
             }
         }
         // v2 用页码分页：满 ps 条就还有下一页（把下一页页码借 cursorMax 传出去）
