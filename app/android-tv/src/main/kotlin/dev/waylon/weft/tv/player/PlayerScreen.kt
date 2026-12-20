@@ -18,7 +18,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -106,8 +106,12 @@ import dev.waylon.weft.ui.tv.ErrorPane
 import dev.waylon.weft.ui.tv.WeftButton
 import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.GlassPanel
+import dev.waylon.weft.ui.tv.InputMode
 import dev.waylon.weft.ui.tv.LoadingPane
+import dev.waylon.weft.ui.tv.LocalInputMode
 import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
@@ -152,6 +156,9 @@ fun PlayerScreen(
     var lastInteraction by remember { mutableLongStateOf(0L) }
     // 快进/快退时中央浮出的进度提示，1.4s 后自动消失
     var hudText by remember { mutableStateOf<String?>(null) }
+    // 提示左侧那行大字：快进时是「+15 秒」，调亮度/音量时是百分比——
+    // 早先固定写死成「±N 秒」，竖划调音量就会冒出「+0 秒 / 68%」这种自相矛盾的提示。
+    var hudHeadline by remember { mutableStateOf("") }
     var hudLastText by remember { mutableStateOf("--:--") }
     var hudDelta by remember { mutableIntStateOf(0) }
     var hudKey by remember { mutableIntStateOf(0) }
@@ -161,6 +168,10 @@ fun PlayerScreen(
     // 注意不能用 videoFormat.height 判断——轨道一就绪就有高度，但解码器可能还没吐出第一帧，
     // 那段时间屏幕是全黑的，必须继续显示居中进度，而不是角落里一枚小胶囊。
     var hasFrame by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose { context.findActivityOrNull()?.restoreSystemBrightness() }
+    }
 
     fun togglePlay() {
         if (playWhenReady) player?.pause() else player?.play()
@@ -177,6 +188,8 @@ fun PlayerScreen(
 
     fun saveAndExit() {
         vm.saveProgress(positionMs, durationMs)
+        // 手势调过亮度的话，离开播放页要交还给系统，否则整个 App 会带着手调的亮度
+        context.findActivityOrNull()?.restoreSystemBrightness()
         onExit()
     }
 
@@ -188,6 +201,7 @@ fun PlayerScreen(
     fun seekBy(deltaMs: Long) {
         seekTo(PlayerMath.seekTarget(positionMs, deltaMs, durationMs))
         hudDelta = (deltaMs / 1000).toInt()
+        hudHeadline = "${if (hudDelta >= 0) "+" else ""}$hudDelta 秒"
         hudLastText = "${formatTime(positionMs)}  /  ${if (durationMs > 0) formatTime(durationMs) else "--:--"}"
         hudText = hudLastText
         hudKey++
@@ -539,6 +553,13 @@ fun PlayerScreen(
     // 触屏手势：这个 APK 也能装手机。遥控器走 TvKeyBus，触摸走这里，互不干扰。
     var dragAccum by remember { mutableFloatStateOf(0f) }
     var dragStartPosition by remember { mutableLongStateOf(0L) }
+    // 一次拖动只认一个方向：先动的是横还是竖，之后不再改。
+    // 否则手指斜着划会把"调音量"和"调进度"同时改掉，两个 HUD 互相打架。
+    var dragAxis by remember { mutableIntStateOf(0) }
+    var vertAccum by remember { mutableFloatStateOf(0f) }
+    var vertStart by remember { mutableFloatStateOf(0f) }
+    var vertIsVolume by remember { mutableStateOf(false) }
+    val touchControls = remember(context) { TouchMediaControls(context) }
     // 底栏展开时，落在底栏那块区域的横拖属于「拖进度条」，不该再触发视频层的横扫快进：
     // 实测两者同时生效，手指按在轨道上滑动，画面却在跳「+53 秒」，进度条纹丝不动。
     var dragInBottomBar by remember { mutableStateOf(false) }
@@ -563,39 +584,82 @@ fun PlayerScreen(
             )
         }
         .pointerInput(Unit) {
-            detectHorizontalDragGestures(
+            // 横划 = 进度，竖划（左半屏）= 亮度、竖划（右半屏）= 音量。
+            // 手机上这三条都是肌肉记忆，缺了竖划就得退出播放器去系统设置。
+            detectDragGestures(
                 onDragStart = { offset ->
                     dragAccum = 0f
+                    vertAccum = 0f
+                    dragAxis = 0
                     dragStartPosition = positionMs
+                    vertIsVolume = offset.x > size.width / 2f
+                    vertStart = if (vertIsVolume) {
+                        touchControls.volumeFraction()
+                    } else {
+                        touchControls.brightness()
+                    }
                     // 底栏高度约 190dp（进度条 + 一行按钮 + 内边距），留 200dp 的保守边界
                     dragInBottomBar = controlsVisible && offset.y > size.height - 200.dp.toPx()
                 },
-                onHorizontalDrag = { change, amount ->
-                    if (dragInBottomBar) return@detectHorizontalDragGestures
+                onDrag = { change, amount ->
+                    if (dragInBottomBar) return@detectDragGestures
+                    if (dragAxis == 0) {
+                        val horizontal = abs(amount.x) > abs(amount.y)
+                        if (abs(amount.x) + abs(amount.y) > 4f) dragAxis = if (horizontal) 1 else 2
+                    }
                     change.consume()
-                    dragAccum += amount
-                    // 横扫整个屏幕宽 = 前后各 2 分钟，和电视端"连按快进"一个量级
-                    val deltaMs = PlayerMath.dragSeekMs(dragAccum, size.width.toFloat())
-                    hudDelta = (deltaMs / 1000).toInt()
-                    val hudTarget = PlayerMath.seekTarget(dragStartPosition, deltaMs, durationMs)
-                    hudLastText = "${formatTime(hudTarget)}  /  ${if (durationMs > 0) formatTime(durationMs) else "--:--"}"
-                    hudText = hudLastText
-                    hudKey++
+                    when (dragAxis) {
+                        1 -> {
+                            dragAccum += amount.x
+                            val deltaMs = PlayerMath.dragSeekMs(dragAccum, size.width.toFloat(), durationMs)
+                            hudDelta = (deltaMs / 1000).toInt()
+                            val hudTarget = PlayerMath.seekTarget(dragStartPosition, deltaMs, durationMs)
+                            hudHeadline = "${if (hudDelta >= 0) "+" else ""}$hudDelta 秒"
+                            hudLastText =
+                                "${formatTime(hudTarget)}  /  ${if (durationMs > 0) formatTime(durationMs) else "--:--"}"
+                            hudText = hudLastText
+                            hudKey++
+                        }
+
+                        2 -> {
+                            // 竖划朝上是加：屏幕坐标向下为正，所以这里要取反
+                            vertAccum -= amount.y
+                            val fraction = (vertStart + vertAccum / size.height).coerceIn(0f, 1f)
+                            if (vertIsVolume) {
+                                touchControls.setVolumeFraction(fraction)
+                            } else {
+                                touchControls.setBrightness(fraction)
+                            }
+                            val percent = (fraction * 100).roundToInt()
+                            hudDelta = 0
+                            hudHeadline = "$percent%"
+                            hudLastText = if (vertIsVolume) "音量" else "亮度"
+                            hudText = hudLastText
+                            hudKey++
+                        }
+                    }
                     lastInteraction = System.currentTimeMillis()
                 },
                 onDragEnd = {
                     if (dragInBottomBar) {
                         dragInBottomBar = false
                         dragAccum = 0f
-                        return@detectHorizontalDragGestures
+                        dragAxis = 0
+                        return@detectDragGestures
                     }
-                    if (dragAccum != 0f) {
-                        val deltaMs = PlayerMath.dragSeekMs(dragAccum, size.width.toFloat())
+                    if (dragAxis == 1 && dragAccum != 0f) {
+                        val deltaMs = PlayerMath.dragSeekMs(dragAccum, size.width.toFloat(), durationMs)
                         seekTo(PlayerMath.seekTarget(dragStartPosition, deltaMs, durationMs))
                     }
                     dragAccum = 0f
+                    vertAccum = 0f
+                    dragAxis = 0
                 },
-                onDragCancel = { dragAccum = 0f },
+                onDragCancel = {
+                    dragAccum = 0f
+                    vertAccum = 0f
+                    dragAxis = 0
+                },
             )
         }
 
@@ -810,7 +874,7 @@ fun PlayerScreen(
                             .background(if (hudDelta >= 0) WeftColors.Accent else WeftColors.Violet),
                     )
                     Text(
-                        text = "${if (hudDelta >= 0) "+" else ""}$hudDelta 秒",
+                        text = hudHeadline,
                         style = WeftType.Title.copy(fontSize = 26.sp, letterSpacing = 0.sp),
                         color = WeftColors.TextPrimary,
                     )
@@ -834,6 +898,11 @@ fun PlayerScreen(
                 panel = current,
                 entries = panelEntries,
                 selectedIndex = panelIndex,
+                touch = LocalInputMode.current == InputMode.Touch,
+                onDismiss = {
+                    panel = null
+                    lastInteraction = System.currentTimeMillis()
+                },
             )
         }
 

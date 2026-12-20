@@ -26,6 +26,19 @@ class PlayerMathTest {
     }
 
     @Test
+    fun dragScalesWithDuration() {
+        // 2 分钟的片子：整屏宽 ≈ 43 秒（片长 35%），不再是固定 2 分钟
+        assertEquals(PlayerMath.dragSpanMs(124_000).toLong(), PlayerMath.dragSeekMs(1_000f, 1_000f, 124_000))
+        // 十分之一的屏宽 ≈ 4 秒
+        assertEquals(4_340L, PlayerMath.dragSeekMs(100f, 1_000f, 124_000))
+        // 长片封顶 4 分钟，短视频保底 20 秒
+        assertEquals(240_000L, PlayerMath.dragSpanMs(7_200_000).toLong())
+        assertEquals(20_000L, PlayerMath.dragSpanMs(10_000).toLong())
+        // 时长未知时退回固定 2 分钟
+        assertEquals(120_000L, PlayerMath.dragSpanMs(0).toLong())
+    }
+
+    @Test
     fun dragWithZeroWidthIsSafe() {
         assertEquals(0L, PlayerMath.dragSeekMs(500f, 0f))
         assertEquals(0L, PlayerMath.dragSeekMs(0f, 1_000f))

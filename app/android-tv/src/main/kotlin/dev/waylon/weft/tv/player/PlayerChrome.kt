@@ -20,6 +20,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.border
@@ -421,6 +423,8 @@ internal fun PanelOverlay(
     panel: Panel,
     entries: List<PanelEntry>,
     selectedIndex: Int,
+    touch: Boolean = false,
+    onDismiss: () -> Unit = {},
 ) {
     val visibleState = remember { MutableTransitionState(false).apply { targetState = true } }
 
@@ -432,13 +436,24 @@ internal fun PanelOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.35f)),
+                .background(Color.Black.copy(alpha = 0.35f))
+                // 手指点面板外面应该是"关掉"，而不是像遥控器那样只能按返回键
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
         ) {
             GlassPanel(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 48.dp, bottom = 132.dp)
-                    .width(380.dp),
+                    // 遥控器从右侧推入，面板贴右更像抽屉；手指操作时居中最省事，
+                    // 贴右上角在手机横屏上会顶到标题栏，看起来像浮窗糊在界面上。
+                    .align(if (touch) Alignment.Center else Alignment.CenterEnd)
+                    .padding(
+                        end = if (touch) 0.dp else 48.dp,
+                        bottom = if (touch) 0.dp else 132.dp,
+                    )
+                    .width(if (touch) 440.dp else 380.dp),
                 tint = Color(0xE60A0D12),
             ) {
                 Column(Modifier.padding(24.dp)) {
@@ -522,7 +537,7 @@ internal fun PanelOverlay(
 
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "确认键选择 · 返回键关闭",
+                        text = if (touch) "点一下选择 · 点空白处关闭" else "确认键选择 · 返回键关闭",
                         style = WeftType.Mono.copy(fontSize = 11.sp),
                         color = WeftColors.TextDisabled,
                     )

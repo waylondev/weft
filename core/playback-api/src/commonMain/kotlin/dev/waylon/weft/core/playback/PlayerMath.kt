@@ -13,15 +13,27 @@ object PlayerMath {
     }
 
     /**
-     * 触屏横拖换算成时间：横扫整屏宽 = [DRAG_FULL_WIDTH_MS]。
-     * 与电视端"连按快进每次 10 秒"保持同一量级，避免两种输入手感差太多。
+     * 触屏横拖换算成时间。
+     *
+     * 以前是固定「横扫整屏 = 2 分钟」，在 2 分钟的短视频上等于一滑就到底（真机实测
+     * 600ms 的一次滑动直接跳了 +63 秒，整段片子只差 20 秒就结束了）。
+     * 现在按片长缩放：整屏宽 = 片长的 35%，并夹在 20 秒到 4 分钟之间——
+     * 短视频不会一滑到底，长片也不用滑十几次。片长未知（直播）才退回固定值。
      */
-    fun dragSeekMs(accumulatedPx: Float, widthPx: Float): Long {
+    fun dragSeekMs(accumulatedPx: Float, widthPx: Float, durationMs: Long = 0L): Long {
         if (widthPx <= 0f || accumulatedPx == 0f) return 0
-        return (accumulatedPx / widthPx * DRAG_FULL_WIDTH_MS).toLong()
+        return (accumulatedPx / widthPx * dragSpanMs(durationMs)).toLong()
+    }
+
+    /** 横扫整屏对应的时长跨度，带上下限；时长未知时用固定值。 */
+    fun dragSpanMs(durationMs: Long): Float {
+        if (durationMs <= 0L) return DRAG_FULL_WIDTH_MS
+        return (durationMs * 0.35f).coerceIn(DRAG_MIN_SPAN_MS, DRAG_MAX_SPAN_MS)
     }
 
     const val DRAG_FULL_WIDTH_MS: Float = 120_000f
+    const val DRAG_MIN_SPAN_MS: Float = 20_000f
+    const val DRAG_MAX_SPAN_MS: Float = 240_000f
 
     /**
      * 播放时间格式化。放在 core 里是因为它出现在控制条、HUD、历史卡片三处，
