@@ -499,6 +499,14 @@ fun PlayerScreen(
         }
     }
 
+    // 标题兜底：从 intent 直达 / 重试 / 换集进来时，state.title 可能短暂为空，
+    // 顶栏就会只剩一个「| 720p」，像拼装漏了一块。记住最近一次非空标题，不用空的覆盖。
+    var shownTitle by remember { mutableStateOf("") }
+    LaunchedEffect(state.title, request.title) {
+        val next = state.title.ifBlank { request.title }
+        if (next.isNotBlank()) shownTitle = next
+    }
+
     // 播放中：2.6s 后自动收起；暂停中：一直留着，方便逐帧定位
     LaunchedEffect(hudKey, playWhenReady) {
         if (hudText != null && playWhenReady) {
@@ -659,7 +667,9 @@ fun PlayerScreen(
                 BufferingPill(
                     Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 48.dp, bottom = 108.dp),
+                        // 108dp 时正好压在进度条左侧的时间码上，「01:03」和「缓冲中」叠成一团。
+                        // 抬到 210dp：落在底栏之上、画面之内，靠左下角，不遮挡任何控件。
+                        .padding(start = 48.dp, bottom = 210.dp),
                 )
             }
         }
@@ -729,7 +739,7 @@ fun PlayerScreen(
             exit = fadeOut() + slideOutVertically { -it / 4 },
         ) {
             TopBar(
-                title = state.title.ifBlank { request.title },
+                title = shownTitle,
                 qualityLabel = qualityText,
                 isLive = state.isLive,
                 onExit = { saveAndExit() },

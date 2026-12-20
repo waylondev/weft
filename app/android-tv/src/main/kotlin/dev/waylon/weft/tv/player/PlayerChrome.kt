@@ -206,20 +206,23 @@ internal fun TopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = title,
-                    style = WeftType.Title.copy(fontSize = 20.sp),
-                    color = WeftColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 720.dp),
-                )
-                Box(
-                    Modifier
-                        .width(1.dp)
-                        .height(16.dp)
-                        .background(Color.White.copy(alpha = 0.16f)),
-                )
+                // 标题为空时不画那根分隔线：只剩「| 720p」比什么都不显示更难看
+                if (title.isNotBlank()) {
+                    Text(
+                        text = title,
+                        style = WeftType.Title.copy(fontSize = 20.sp),
+                        color = WeftColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 720.dp),
+                    )
+                    Box(
+                        Modifier
+                            .width(1.dp)
+                            .height(16.dp)
+                            .background(Color.White.copy(alpha = 0.16f)),
+                    )
+                }
                 Text(
                     text = qualityLabel,
                     style = WeftType.Mono.copy(fontSize = 12.sp, letterSpacing = 0.8.sp),
