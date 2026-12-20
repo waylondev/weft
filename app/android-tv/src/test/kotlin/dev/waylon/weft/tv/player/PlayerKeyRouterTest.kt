@@ -51,15 +51,15 @@ class PlayerKeyRouterTest {
     }
 
     @Test
-    fun `back retreats one layer at a time`() {
+    fun `back closes the panel and otherwise leaves the page`() {
         val fromPanel = route(RemoteKey.Back, panel)
         assertTrue(fromPanel.consumed)
         assertFalse(fromPanel.state.panelOpen)
         assertTrue(fromPanel.state.controlsVisible, "只该关面板，控制条留着")
 
+        // 控制条亮着也要直接退出：电视用户把"按返回只收控制条"当成返回键坏了
         val fromControls = route(RemoteKey.Back, controls)
-        assertTrue(fromControls.consumed)
-        assertFalse(fromControls.state.controlsVisible)
+        assertFalse(fromControls.consumed, "控制条可见时返回键要交给系统退出播放")
 
         val atRoot = route(RemoteKey.Back, idle)
         assertFalse(atRoot.consumed, "什么都没开的时候要交回系统，用户才能退出播放页")

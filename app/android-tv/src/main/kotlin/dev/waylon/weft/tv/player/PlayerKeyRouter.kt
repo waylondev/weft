@@ -76,10 +76,14 @@ object PlayerKeyRouter {
                 command = PlayerCommand.TogglePlay,
             )
 
-            RemoteKey.Back -> when {
-                state.panelOpen -> PlayerKeyResult(true, state.copy(panelOpen = false))
-                state.controlsVisible -> PlayerKeyResult(true, state.copy(controlsVisible = false))
-                else -> PlayerKeyResult(consumed = false, state = state)
+            // 返回键只关面板，其余情况一律交回系统退出播放。
+            // 早先的实现会在"控制条可见"时只把控制条收起来，用户在电视上按一下返回、
+            // 画面还在放，就断定"返回键坏了"——这正是反复被投诉的那条。
+            // 控制条本来就会 5 秒自动收起，不需要返回键替它做这件事。
+            RemoteKey.Back -> if (state.panelOpen) {
+                PlayerKeyResult(true, state.copy(panelOpen = false))
+            } else {
+                PlayerKeyResult(consumed = false, state = state)
             }
 
             RemoteKey.Right -> if (state.panelOpen) {

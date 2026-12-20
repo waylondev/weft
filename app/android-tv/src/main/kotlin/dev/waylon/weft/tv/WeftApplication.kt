@@ -52,6 +52,13 @@ class WeftApplication : Application(), SingletonImageLoader.Factory {
                     GlobalContext.get().get<BiliProvider>().setSession(session)
                     Diag.log("auth", "启动时恢复 B 站登录态")
                 }
+                // csrf 被 provider 内部补全后必须落盘，否则下次冷启动又用回旧的一次
+                GlobalContext.get().get<BiliProvider>().onSessionRefreshed { fresh ->
+                    CoroutineScope(Dispatchers.IO).launch {
+                        runCatching { store.setProviderSession("bili", fresh) }
+                        Diag.log("auth", "csrf 补全已落盘")
+                    }
+                }
             }
         }
     }

@@ -58,6 +58,13 @@ internal object BiliLoginCookie {
         }
     }
 
+    /** 从一整串 Cookie / Set-Cookie 里取某个字段的值（补 bili_jct 时用）。 */
+    fun valueOf(raw: String?, name: String): String? {
+        if (raw.isNullOrBlank()) return null
+        val match = Regex("(?:^|[;,\\s])${Regex.escape(name)}=([^;,\\s]+)").find(raw) ?: return null
+        return match.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() }?.let(::percentDecode)
+    }
+
     fun percentDecode(raw: String): String {
         if (!raw.contains('%')) return raw
         val out = StringBuilder(raw.length)

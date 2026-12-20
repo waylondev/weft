@@ -129,6 +129,13 @@ internal class BiliApi(private val http: WeftHttp) {
     /** 二维码生命周期内冻结的指纹 cookie，保证 generate 与 poll 是同一个会话。 */
     private var qrFingerprint: String? = null
 
+    /**
+     * session 被内部补全（比如从 nav 的 Set-Cookie 里补到新的 bili_jct）时回调上层落盘。
+     *
+     * 不落盘的话，冷启动又会用回登录时那串可能早就失效的 csrf，点赞就一直 -111。
+     */
+    var onSessionRefreshed: ((String) -> Unit)? = null
+
     fun setSession(value: String?) {
         session = value?.takeIf { it.isNotBlank() }
     }
@@ -468,6 +475,37 @@ internal class BiliApi(private val http: WeftHttp) {
         ?.takeIf { it.isNotBlank() && it != "0" }
 
     /** 从 Cookie 里取 bili_jct，它就是网页端的 csrf。 */
+    /**
+     * 写接口需要的 csrf（就是 cookie 里的 bili_jct）。
+     *
+     * 新扫码接口返回的 crossDomain 通常只有 SESSDATA + DedeUserID，**没有 bili_jct**；
+     * 网页端是在访问 bilibili.com 时由 Set-Cookie 下发的。这里照做一次并补进内存会话，
+     * 否则点赞/收藏会静默返回 false——用户看到的就是"点了没反应"。
+     */
+    suspend fun ensureCsrf(force: Boolean = false): String? {
+        if (!force) csrfToken()?.let { return it }
+        val current = session
+        if (current == null || !current.contains("SESSDATA=")) {
+            log.w { "csrf 缺失且没有登录态 session=${if (current == null) "null" else "无SESSDATA"}" }
+            return null
+        }
+        val setCookie = runCatching {
+            http.getTextWithHeaders("$API/x/web-interface/nav", headers(), timeoutMs = 6_000)
+                .header("set-cookie")
+        }.getOrNull()
+        val jct = BiliLoginCookie.valueOf(setCookie, "bili_jct")
+        log.w { "csrf 补齐 setCookieLen=${setCookie?.length ?: 0} 取到=${jct != null}" }
+        if (jct.isNullOrBlank()) return null
+        val merged = if (current.contains("bili_jct=")) {
+            current.replace(Regex("bili_jct=[^;]*"), "bili_jct=$jct")
+        } else {
+            "$current; bili_jct=$jct"
+        }
+        session = merged
+        runCatching { onSessionRefreshed?.invoke(merged) }
+        return jct
+    }
+
     private fun csrfToken(): String? = session
         ?.split(";")
         ?.map { it.trim() }
@@ -482,25 +520,42 @@ internal class BiliApi(private val http: WeftHttp) {
      * 并且要把 Origin/Referer 指到视频页，否则 Web 端接口一律 -400。
      */
     suspend fun like(aid: Long, liked: Boolean): Boolean {
-        val csrf = csrfToken() ?: return false
-        val body = http.postForm(
-            "$API/x/v2/view/like",
-            body = "aid=$aid&like=" + (if (liked) "1" else "2") + "&csrf=$csrf",
-            headers = headers() + mapOf(
-                "Origin" to "https://www.bilibili.com",
-                "Referer" to "https://www.bilibili.com/video/av$aid",
-            ),
-            timeoutMs = 10_000,
-        )
-        val root = root(body)
-        val code = root.int("code") ?: -1
-        log.w { "like aid=$aid liked=$liked code=$code" }
-        return code == 0
+        var code = -1
+        repeat(2) { attempt ->
+            val csrf = ensureCsrf(force = attempt > 0) ?: run {
+                log.w { "like 中止：没有 csrf（登录态可能已失效）" }
+                return false
+            }
+            // 网页端点赞接口是 /x/web-interface/archive/like；旧的 /x/v2/view/like 是 APP 端签名接口，
+            // 直接 GET/POST 会 404，真机上表现就是"点了完全没反应"。
+            val body = http.postForm(
+                "$API/x/web-interface/archive/like",
+                body = "aid=$aid&like=" + (if (liked) "1" else "2") + "&csrf=$csrf",
+                headers = headers() + mapOf(
+                    "Origin" to "https://www.bilibili.com",
+                    "Referer" to "https://www.bilibili.com/video/av$aid",
+                ),
+                timeoutMs = 10_000,
+            )
+            code = root(body).int("code") ?: -1
+            log.w { "like aid=$aid liked=$liked attempt=$attempt code=$code" }
+            if (code == 0) return true
+            // -111 是 csrf 校验失败：扫码拿到的那串 bili_jct 常和新的 SESSDATA 不配套。
+            // 拿当前 SESSDATA 再走一次 nav，服务端会下发配套的 csrf，然后重试一次。
+            if (code != -111 && code != -352) return false
+        }
+        return false
     }
 
     /** 当前用户是否已点赞这条视频；未登录直接 null。 */
     suspend fun liked(aid: Long): Boolean? {
-        val mid = me()?.mid ?: return null
+        // has/like 是轻接口，不吃风控；/x/v2/view?aid= 在未登录和高峰时段常 412。
+        runCatching {
+            val quick = root(http.getText("$API/x/web-interface/archive/has/like?aid=$aid", headers()))
+            val flag = (quick["data"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull()
+            if (quick.int("code") == 0 && flag != null) return flag == 1
+        }
+        me()?.mid ?: return null
         val body = http.getText("$API/x/v2/view?aid=$aid", headers())
         val root = root(body)
         val data = root["data"] as? JsonObject ?: return null

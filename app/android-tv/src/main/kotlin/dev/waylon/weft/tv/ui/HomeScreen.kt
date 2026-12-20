@@ -122,6 +122,17 @@ fun HomeScreen(
     // 首屏大图 → 第一排内容 的焦点链：遥控器按 ↓ 必须掉进内容，不能被几何导航送到左侧栏。
     val firstRowRequester = remember { FocusRequester() }
 
+    // 冷启动焦点：落在首屏「立即播放」，而不是左侧导航。
+    // 电视用户的第一个动作几乎总是"看点东西"；焦点停在栏目图标上，按确定就跳去别的页面，
+    // 这是"打开就能用"和"打开还要先摸方向键"的区别。等首屏数据到位再要，避免 requester 还没绑上。
+    val heroPlayFocus = remember { FocusRequester() }
+    val heroReady = HomeOrdering.heroes(state.sections, limit = 1).isNotEmpty()
+    LaunchedEffect(heroReady) {
+        if (!heroReady) return@LaunchedEffect
+        kotlinx.coroutines.delay(700)
+        runCatching { heroPlayFocus.requestFocus() }
+    }
+
     AmbientBackdrop(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -139,6 +150,7 @@ fun HomeScreen(
                         onPlay = onResume,
                         onDetail = onOpen,
                         onDown = { runCatching { firstRowRequester.requestFocus() } },
+                        playFocus = heroPlayFocus,
                     )
                 } else {
                     Spacer(Modifier.height(WeftDimen.ScreenPadding))
@@ -269,6 +281,8 @@ private fun Hero(
     onPlay: () -> Unit,
     onDetail: () -> Unit,
     onDown: () -> Unit = {},
+    /** 冷启动焦点用：由 HomeScreen 统一持有，Hero 会随轮播重建，requester 不能放在这一层。 */
+    playFocus: FocusRequester? = null,
 ) {
     val compact = visualHeight < 300.dp
     // 阈值按「视觉高度」判：手机上布局高度被放大过（见 HomeScreen 里的反算），
@@ -279,9 +293,10 @@ private fun Hero(
     val showBadges = visualHeight >= 150.dp
     val showSubtitle = visualHeight >= 230.dp
     val tight = !showBadges
-    // 刻意不自动抢焦点：首页初始焦点交给左侧导航，
-    // 否则 LazyColumn 会为了「让按钮可见」整页滚动，首屏 Hero 被切掉。
-    val playFocus = remember { FocusRequester() }
+    // 焦点由 HomeScreen 持有（playFocus）：Hero 在 Crossfade 里会随轮播重建，
+    // requester 放在这里会随之换实例，外面的"冷启动聚焦"就再也追不上它。
+    val localPlayFocus = remember { FocusRequester() }
+    val buttonFocus = playFocus ?: localPlayFocus
     // 极慢推镜：20s 一个来回，静止时几乎察觉不到，但画面不会「钉死」
     val kenBurns by rememberInfiniteTransition(label = "hero").animateFloat(
         initialValue = 1f,
@@ -449,7 +464,7 @@ private fun Hero(
                     text = "立即播放",
                     icon = Icons.Rounded.PlayArrow,
                     onClick = onPlay,
-                    focusRequester = playFocus,
+                    focusRequester = buttonFocus,
                 )
                 WeftButton(text = "详情", icon = Icons.Rounded.Info, onClick = onDetail, tone = ButtonTone.Ghost)
             }
@@ -582,6 +597,7 @@ private fun HeroCarousel(
     onPlay: (MediaItem) -> Unit,
     onDetail: (MediaItem) -> Unit,
     onDown: () -> Unit = {},
+    playFocus: FocusRequester? = null,
 ) {
     var index by remember(items) { mutableIntStateOf(0) }
     val safeIndex = index.coerceIn(0, items.lastIndex)
@@ -596,6 +612,7 @@ private fun HeroCarousel(
                 onPlay = { onPlay(item) },
                 onDetail = { onDetail(item) },
                 onDown = onDown,
+                playFocus = playFocus,
             )
         }
         if (items.size > 1) {

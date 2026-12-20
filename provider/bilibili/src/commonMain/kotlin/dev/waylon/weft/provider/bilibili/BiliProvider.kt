@@ -1,6 +1,7 @@
 package dev.waylon.weft.provider.bilibili
 
 import co.touchlab.kermit.Logger
+import java.util.concurrent.ConcurrentHashMap
 import dev.waylon.weft.core.model.Capability
 import dev.waylon.weft.core.model.CommentPage
 import dev.waylon.weft.core.model.MediaComment
@@ -71,11 +72,17 @@ class BiliProvider(
         Triple("live", "正在直播", { api.liveRooms(limit = 12).map(::toLiveItem) }),
     )
 
-    /** 列表页已经拿到的元信息，详情页直接复用，省一次必然 412 的 view 请求。 */
-    private val meta = LinkedHashMap<String, BiliVideo>()
+    /**
+     * 列表页已经拿到的元信息，详情页直接复用，省一次必然 412 的 view 请求。
+     *
+     * 必须是并发容器：首页 9 个分区 + 续页协程在写，详情页点赞在读，用 LinkedHashMap
+     * 会在真机上偶发 ConcurrentModificationException，外层 runCatching 一吞就变成
+     * "点了没反应、日志里什么都没有"。
+     */
+    private val meta = ConcurrentHashMap<String, BiliVideo>()
 
     /** 直播间元信息同样来自列表页：取流接口不给标题，二次请求又要吃 -352。 */
-    private val liveCache = LinkedHashMap<Long, BiliLiveRoom>()
+    private val liveCache = ConcurrentHashMap<Long, BiliLiveRoom>()
 
     /** 分区级缓存：命中的分区直接返回，只补抓缺失的分区，供上层渐进式刷新。 */
     private val sectionCache = LinkedHashMap<String, Pair<Long, FeedSection>>()
@@ -91,6 +98,11 @@ class BiliProvider(
 
     /** 注入 / 清除登录态。上层从本地存档恢复时也走这里，Provider 自己不碰存储。 */
     fun setSession(cookie: String?) = api.setSession(cookie)
+
+    /** csrf 被内部补全后，把最新 cookie 交回上层落盘。 */
+    fun onSessionRefreshed(callback: (String) -> Unit) {
+        api.onSessionRefreshed = callback
+    }
 
     val hasSession: Boolean get() = api.hasSession
 
@@ -386,7 +398,7 @@ class BiliProvider(
         api.liked(aid)
     }.getOrNull()
 
-    override suspend fun setLiked(id: MediaId, liked: Boolean): Boolean = runCatching {
+    override suspend fun setLiked(id: MediaId, liked: Boolean): Boolean = try {
         val bvid = bvidOf(id.value)
         // aid 优先用列表页已经拿到的：`/x/web-interface/view` 在风控时段经常 412，
         // 为了点个赞先赌一次详情请求，结果就是"点了没反应、日志里什么都没有"。
@@ -395,10 +407,15 @@ class BiliProvider(
             ?: 0L
         if (aid <= 0L) {
             log.w { "like skipped bvid=$bvid aid 未知" }
-            return@runCatching false
+            false
+        } else {
+            api.like(aid, liked)
         }
-        api.like(aid, liked)
-    }.getOrDefault(false)
+    } catch (t: Throwable) {
+        // 吞异常但不吞原因：真机排查时"什么都没有"是最贵的
+        log.w { "setLiked 抛异常 bvid=${id.value} ${t::class.simpleName}: ${t.message}" }
+        false
+    }
 
     override suspend fun reportProgress(
         mediaId: MediaId,
@@ -544,7 +561,7 @@ class BiliProvider(
 
     private fun toItem(video: BiliVideo): MediaItem {
         meta[video.bvid] = video
-        if (meta.size > 240) meta.remove(meta.keys.first())
+        if (meta.size > 240) meta.keys.firstOrNull()?.let { meta.remove(it) }
         return MediaItem(
             id = MediaId(this.id, video.bvid),
             title = video.title,

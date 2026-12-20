@@ -97,6 +97,15 @@ class DetailViewModel(
             _state.update { it.copy(likePending = true) }
             val ok = runCatching { reactions.setLiked(mediaId, target) }.getOrNull() ?: false
             Log.i("WeftLike", "setLiked target=$target result=$ok")
+            if (!ok) {
+                // 点赞失败必须说出来：静默失败在电视上就是"按了没反应"，用户只会以为遥控器坏了
+                runCatching {
+                    val ctx = org.koin.core.context.GlobalContext.get().get<android.content.Context>()
+                    android.widget.Toast
+                        .makeText(ctx, "点赞没成功：登录已失效，请到「我的 · 账号」重新扫码登录", android.widget.Toast.LENGTH_SHORT)
+                        .show()
+                }
+            }
             _state.update {
                 it.copy(
                     likePending = false,

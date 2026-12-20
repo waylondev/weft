@@ -42,12 +42,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -60,6 +60,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
@@ -134,6 +135,13 @@ fun SearchScreen(
     val hotRequester = remember { FocusRequester() }
     var focusResultsAfterSubmit by remember { mutableStateOf(false) }
 
+    // 进搜索页第一件事就是打字：默认焦点必须落在输入框。
+    // 交给系统按几何位置猜的话会落在左侧导航（首页图标亮着，用户以为按错了页）。
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(220)
+        runCatching { inputRequester.requestFocus() }
+    }
+
     // 提交搜索后把焦点直接交给结果墙：电视端用户按完"搜索"就到选片这一步，
     // 再让他按一次方向键才进得去，等于每次搜索多一步。
     LaunchedEffect(focusResultsAfterSubmit, state.loading, state.results.size) {
@@ -163,23 +171,32 @@ fun SearchScreen(
             .background(WeftColors.Void)
             .padding(horizontal = WeftDimen.ScreenPadding),
     ) {
-        Spacer(Modifier.height(40.dp))
+        // 有结果时把标题区压到最小：横屏可用高度只有 ~300dp，42sp 的大标题
+        // 加两道 24dp 间隔会把结果墙挤成"只露一行"。搜索页的正文是结果，不是标题。
+        val compact = state.results.isNotEmpty()
+        Spacer(Modifier.height(if (compact) 14.dp else 40.dp))
         Row(verticalAlignment = Alignment.Bottom) {
-            Text("搜索", style = WeftType.Display.copy(fontSize = 42.sp), color = WeftColors.TextPrimary)
-            Spacer(Modifier.width(16.dp))
             Text(
-                "跨源同时搜索，也可以直接点下面的词",
-                style = WeftType.Body,
-                color = WeftColors.TextDisabled,
-                modifier = Modifier.padding(bottom = 4.dp),
+                "搜索",
+                style = WeftType.Display.copy(fontSize = if (compact) 24.sp else 42.sp),
+                color = WeftColors.TextPrimary,
             )
+            Spacer(Modifier.width(16.dp))
+            if (!compact) {
+                Text(
+                    "跨源同时搜索，也可以直接点下面的词",
+                    style = WeftType.Body,
+                    color = WeftColors.TextDisabled,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
         }
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(if (compact) 10.dp else 22.dp))
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(62.dp)
+                .height(if (state.results.isNotEmpty()) 52.dp else 62.dp)
                 .border(
                     width = if (inputFocused) 2.dp else 1.dp,
                     color = if (inputFocused) WeftColors.Accent else WeftColors.Outline,
@@ -293,7 +310,7 @@ fun SearchScreen(
             )
         }
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(if (state.results.isNotEmpty()) 12.dp else 24.dp))
 
         when {
             // 改筛选后不要把已有结果墙整块换成转圈：整块被替换会把「筛选」按钮的可聚焦节点一起
@@ -657,6 +674,7 @@ private fun ResultsBlock(
             }
 
             Spacer(Modifier.height(14.dp))
+            // 滚到底自动续页：电视上让人为了"看更多"再去按一次按钮是反的，
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(WeftDimen.PosterWidth + 12.dp),
                 state = gridState,
@@ -678,7 +696,8 @@ private fun ResultsBlock(
                             false
                         }
                     },
-                contentPadding = PaddingValues(bottom = 24.dp),
+                // start 留 10dp：卡片聚焦会放大约 1.04 倍并上浮，不留余量时第一列会被屏幕左缘裁掉
+                contentPadding = PaddingValues(start = 10.dp, bottom = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
