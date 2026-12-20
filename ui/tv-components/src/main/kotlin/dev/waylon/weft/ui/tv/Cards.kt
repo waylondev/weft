@@ -67,11 +67,12 @@ fun PosterCard(
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f))))
                 .padding(start = 12.dp, end = 12.dp, top = 28.dp, bottom = 10.dp),
         ) {
-            Text(
+            FittedTitle(
                 text = item.title,
-                style = WeftType.Label.copy(fontSize = 15.sp, color = WeftColors.TextPrimary),
+                baseSize = 15.sp,
+                style = WeftType.Label,
+                color = WeftColors.TextPrimary,
                 maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
             val subtitle = listOfNotNull(
                 item.year?.toString(),

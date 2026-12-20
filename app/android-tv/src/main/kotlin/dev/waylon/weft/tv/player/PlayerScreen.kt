@@ -742,6 +742,10 @@ fun PlayerScreen(
                     seekTo(target)
                     controlsVisible = true
                 },
+                onSeek = { target ->
+                    seekTo(target)
+                    lastInteraction = System.currentTimeMillis()
+                },
             )
         }
 

@@ -23,6 +23,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -291,6 +293,7 @@ internal fun BottomBar(
     live: Boolean,
     hotMoments: List<HotMoment> = emptyList(),
     onJumpTo: (Long) -> Unit = {},
+    onSeek: ((Long) -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -368,6 +371,7 @@ internal fun BottomBar(
                     durationMs = durationMs,
                     bufferedMs = bufferedMs,
                     live = live,
+                    onSeek = onSeek,
                 )
             }
             Text(
@@ -526,7 +530,13 @@ internal fun PanelOverlay(
 }
 
 @Composable
-internal fun ProgressBar(positionMs: Long, durationMs: Long, bufferedMs: Long, live: Boolean) {
+internal fun ProgressBar(
+    positionMs: Long,
+    durationMs: Long,
+    bufferedMs: Long,
+    live: Boolean,
+    onSeek: ((Long) -> Unit)? = null,
+) {
     val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val bufferedFraction = if (durationMs > 0) (bufferedMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val animatedFraction by animateFloatAsState(
@@ -536,31 +546,67 @@ internal fun ProgressBar(positionMs: Long, durationMs: Long, bufferedMs: Long, l
     )
     val trackColor = Color.White.copy(alpha = 0.26f)
 
+    // 触摸屏上进度条是"唯一的定位手段"（遥控器可以按左右键），必须能拖、能点。
+    // 拖动期间用 dragFraction 顶替动画值，松手才真正 seek —— 否则每一帧都在跳，
+    // 解码器会被 seek 淹没，画面卡住不动。
+    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    val seekable = onSeek != null && durationMs > 0 && !live
+    val shownFraction = dragFraction ?: animatedFraction
+    val dragging = dragFraction != null
+    // 触摸命中区比视觉轨道高得多：18dp 的轨道用手指点不中，这里给到 34dp
+    val hitHeight = if (seekable) 34.dp else 18.dp
+    val barHeight = if (dragging) 6.dp else 4.dp
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(18.dp),
+            .height(hitHeight)
+            .then(
+                if (!seekable) Modifier else Modifier
+                    .pointerInput(durationMs) {
+                        detectTapGestures { offset ->
+                            val f = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            onSeek?.invoke((f * durationMs).toLong())
+                        }
+                    }
+                    .pointerInput(durationMs) {
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                dragFraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                dragFraction = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            },
+                            onDragEnd = {
+                                dragFraction?.let { f -> onSeek?.invoke((f * durationMs).toLong()) }
+                                dragFraction = null
+                            },
+                            onDragCancel = { dragFraction = null },
+                        )
+                    },
+            ),
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(4.dp)
+                .height(barHeight)
                 .clip(RoundedCornerShape(50))
                 .background(trackColor),
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth(bufferedFraction)
-                .height(4.dp)
+                .height(barHeight)
                 .clip(RoundedCornerShape(50))
                 .background(Color.White.copy(alpha = 0.40f)),
         )
-        if (animatedFraction > 0f) {
+        if (shownFraction > 0f) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(animatedFraction)
-                    .height(4.dp)
+                    .fillMaxWidth(shownFraction)
+                    .height(barHeight)
                     .clip(RoundedCornerShape(50))
                     .background(
                         if (live) {
@@ -570,15 +616,18 @@ internal fun ProgressBar(positionMs: Long, durationMs: Long, bufferedMs: Long, l
                         },
                     ),
             )
+        }
+        // 拖动时把「已播部分」的尾巴收起来，避免缩略图的圆点跟着缩略图宽度抖动
+        if (shownFraction > 0f) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(animatedFraction)
-                    .height(18.dp),
+                    .fillMaxWidth(shownFraction)
+                    .height(hitHeight),
                 contentAlignment = Alignment.CenterEnd,
             ) {
                 Box(
                     Modifier
-                        .size(15.dp)
+                        .size(if (dragging) 19.dp else 15.dp)
                         .drawBehind {
                             drawCircle(
                                 brush = Brush.radialGradient(
@@ -590,6 +639,32 @@ internal fun ProgressBar(positionMs: Long, durationMs: Long, bufferedMs: Long, l
                         .clip(RoundedCornerShape(50))
                         .background(Color.White),
                 )
+            }
+        }
+        // 拖动中的时间气泡：手指挡住轨道，时间得抬到上面去
+        dragFraction?.let { f ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(f)
+                    .height(hitHeight),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .offset(x = 22.dp, y = (-30).dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xF20B0E13))
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = formatTime((f * durationMs).toLong()),
+                        style = WeftType.Mono.copy(fontSize = 14.sp),
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
         }
     }
@@ -604,12 +679,14 @@ internal fun ControlButton(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(50)
+    // 手机（密度被压到 0.78）上 50dp 的按钮只剩 39dp，手指按不稳；给到 58dp 回到 45dp。
+    val btnHeight = if (dev.waylon.weft.tv.ui.LocalUiScale.current < 0.95f) 58.dp else 50.dp
     val bg = if (primary) WeftColors.Accent else Color.White.copy(alpha = 0.10f)
     val fg = if (primary) WeftColors.Void else WeftColors.TextPrimary
 
     FocusableSurface(
         onClick = onClick,
-        modifier = Modifier.height(50.dp),
+        modifier = Modifier.height(btnHeight),
         shape = shape,
         focusScale = 1.05f,
         glow = false,
@@ -621,7 +698,7 @@ internal fun ControlButton(
                 .clip(shape)
                 .background(bg)
                 .padding(horizontal = 18.dp)
-                .height(50.dp),
+                .height(btnHeight),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
