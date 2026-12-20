@@ -318,7 +318,7 @@ fun SearchScreen(
                     hint = if (state.aiIntent != null) {
                         "AI 改写过的词可能搜不到东西：可以按你原话再搜一次。"
                     } else {
-                        "换个说法，或者去「源管理」多启用一个源——每次搜索都会问遍所有已启用的源。"
+                        "换个说法试试，或到「源管理」多启用几个源——搜索会同时问遍所有已启用的源。"
                     },
                 )
                 if (state.aiIntent != null) {

@@ -89,13 +89,24 @@ fun CommentsScreen(
                         style = WeftType.Headline,
                         color = WeftColors.TextPrimary,
                     )
-                    Text(
-                        text = if (state.total > 0) "$title · 共 ${formatCount(state.total)} 条" else title,
-                        style = WeftType.Label,
-                        color = WeftColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    // 标题已经是「评论」，副标题就别再重复一遍；有片名时带上片名，
+                    // 让人一眼知道正在看哪条视频的评论。
+                    val hasName = title.isNotBlank() && title != "评论"
+                    val subtitle = when {
+                        state.total > 0 && hasName -> "共 ${formatCount(state.total)} 条 · $title"
+                        state.total > 0 -> "共 ${formatCount(state.total)} 条"
+                        hasName -> title
+                        else -> null
+                    }
+                    if (subtitle != null) {
+                        Text(
+                            text = subtitle,
+                            style = WeftType.Label,
+                            color = WeftColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(24.dp))
