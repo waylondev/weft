@@ -531,6 +531,9 @@ fun PlayerScreen(
     // 触屏手势：这个 APK 也能装手机。遥控器走 TvKeyBus，触摸走这里，互不干扰。
     var dragAccum by remember { mutableFloatStateOf(0f) }
     var dragStartPosition by remember { mutableLongStateOf(0L) }
+    // 底栏展开时，落在底栏那块区域的横拖属于「拖进度条」，不该再触发视频层的横扫快进：
+    // 实测两者同时生效，手指按在轨道上滑动，画面却在跳「+53 秒」，进度条纹丝不动。
+    var dragInBottomBar by remember { mutableStateOf(false) }
     val gestureModifier = Modifier
         .pointerInput(Unit) {
             detectTapGestures(
@@ -553,22 +556,31 @@ fun PlayerScreen(
         }
         .pointerInput(Unit) {
             detectHorizontalDragGestures(
-                onDragStart = {
+                onDragStart = { offset ->
                     dragAccum = 0f
                     dragStartPosition = positionMs
+                    // 底栏高度约 190dp（进度条 + 一行按钮 + 内边距），留 200dp 的保守边界
+                    dragInBottomBar = controlsVisible && offset.y > size.height - 200.dp.toPx()
                 },
                 onHorizontalDrag = { change, amount ->
+                    if (dragInBottomBar) return@detectHorizontalDragGestures
                     change.consume()
                     dragAccum += amount
                     // 横扫整个屏幕宽 = 前后各 2 分钟，和电视端"连按快进"一个量级
                     val deltaMs = PlayerMath.dragSeekMs(dragAccum, size.width.toFloat())
                     hudDelta = (deltaMs / 1000).toInt()
-                    hudLastText = "${formatTime((dragStartPosition + deltaMs).coerceAtLeast(0))}  /  ${if (durationMs > 0) formatTime(durationMs) else "--:--"}"
+                    val hudTarget = PlayerMath.seekTarget(dragStartPosition, deltaMs, durationMs)
+                    hudLastText = "${formatTime(hudTarget)}  /  ${if (durationMs > 0) formatTime(durationMs) else "--:--"}"
                     hudText = hudLastText
                     hudKey++
                     lastInteraction = System.currentTimeMillis()
                 },
                 onDragEnd = {
+                    if (dragInBottomBar) {
+                        dragInBottomBar = false
+                        dragAccum = 0f
+                        return@detectHorizontalDragGestures
+                    }
                     if (dragAccum != 0f) {
                         val deltaMs = PlayerMath.dragSeekMs(dragAccum, size.width.toFloat())
                         seekTo(PlayerMath.seekTarget(dragStartPosition, deltaMs, durationMs))
