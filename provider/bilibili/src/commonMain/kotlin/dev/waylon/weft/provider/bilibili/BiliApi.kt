@@ -303,6 +303,10 @@ internal class BiliApi(private val http: WeftHttp) {
         cursorViewAt: Long?,
         cursorBusiness: String?,
     ): BiliHistoryPage {
+        // 实测：网页登录态下 cursor 端点会回 code=0 但列表为空（它服务另一种登录态），
+        // 旧的 /x/v2/history 反而稳定给数据。所以 v2 当主路，cursor 当兜底。
+        val legacy = legacyHistoryPage(ps, page)
+        if (legacy.videos.isNotEmpty()) return legacy
         val query = buildString {
             append("?search_type=archive&ps=").append(ps)
             append("&max=").append(cursorMax ?: 0L)
@@ -313,35 +317,37 @@ internal class BiliApi(private val http: WeftHttp) {
         val root = root(body)
         val code = root.int("code") ?: -1
         if (code == -101) throw ProviderError.AuthRequired("登录已过期，请重新扫码")
-        // 老端点兜底：新版端点偶发返回空列表，直接用 v2 再试一次
         val items = if (code == 0) parseHistoryItems(root) else emptyList()
         val cursor = (root["data"] as? JsonObject)?.get("cursor") as? JsonObject
-        val nextMax = cursor?.long("max")
-        val nextViewAt = cursor?.long("view_at")
-        val nextBusiness = cursor?.string("business")
-        log.w {
-            "history page=$page code=$code items=${items.size} nextMax=$nextMax/cursor=$cursorMax"
-        }
-        if (items.isEmpty() && page == 1) {
-            return legacyHistoryPage(ps)
-        }
+        log.w { "history cursor 兜底 page=$page code=$code items=${items.size}" }
         return BiliHistoryPage(
             videos = items,
-            cursorMax = nextMax,
-            cursorViewAt = nextViewAt,
-            cursorBusiness = nextBusiness,
+            cursorMax = cursor?.long("max"),
+            cursorViewAt = cursor?.long("view_at"),
+            cursorBusiness = cursor?.string("business"),
         )
     }
 
-    /** 旧端点：页码分页，没有 cursor；只在 cursor 端点给空时兜底一次。 */
-    private suspend fun legacyHistoryPage(ps: Int): BiliHistoryPage {
-        val body = runCatching { http.getText("$API/x/v2/history?pn=1&ps=$ps", headers()) }.getOrNull()
+    /** 旧端点：页码分页，没有 cursor。 */
+    private suspend fun legacyHistoryPage(ps: Int, page: Int): BiliHistoryPage {
+        val body = runCatching { http.getText("$API/x/v2/history?pn=$page&ps=$ps", headers()) }.getOrNull()
             ?: return BiliHistoryPage(emptyList(), null, null, null)
         val root = runCatching { root(body) }.getOrNull()
             ?: return BiliHistoryPage(emptyList(), null, null, null)
+        val code = root.int("code") ?: -1
+        if (code == -101) throw ProviderError.AuthRequired("登录已过期，请重新扫码")
         val items = parseHistoryItems(root)
-        log.w { "history 旧端点兜底 items=${items.size}" }
-        return BiliHistoryPage(items, null, null, null)
+        log.w { "history v2 page=$page code=$code items=${items.size}" }
+        // 封面字段各版本不一致：缺封面时把首条的 key 与候选字段打出来，按真实字段修
+        if (items.any { it.cover.isBlank() }) {
+            val first = ((root["data"] as? JsonObject)?.get("list") as? JsonArray)?.firstOrNull() as? JsonObject
+            log.w {
+                "history v2 首条 keys=${first?.keys} cover=${first?.string("cover")} " +
+                    "covers=${(first?.get("covers") as? JsonArray)?.size} pic=${first?.string("pic")}"
+            }
+        }
+        // v2 用页码分页：满 ps 条就还有下一页（把下一页页码借 cursorMax 传出去）
+        return BiliHistoryPage(items, if (items.size >= ps) page + 1L else null, null, null)
     }
 
     private fun parseHistoryItems(root: JsonObject): List<BiliVideo> {
