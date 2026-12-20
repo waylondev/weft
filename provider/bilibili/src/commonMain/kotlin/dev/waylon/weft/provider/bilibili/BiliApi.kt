@@ -368,7 +368,9 @@ internal class BiliApi(private val http: WeftHttp) {
             val bvid = node.string("bvid")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val title = node.string("title").orEmpty().ifBlank { node.string("long_title").orEmpty() }
             if (title.isBlank()) return@mapNotNull null
+            // 实测 v2/history 的封面字段叫 `pic`（不是 cover），UP 主在 `owner.name` 里
             val cover = node.string("cover")?.takeIf { it.isNotBlank() }
+                ?: node.string("pic")?.takeIf { it.isNotBlank() }
                 ?: (node["covers"] as? JsonArray)?.firstOrNull()?.jsonPrimitive?.content
             val history = node["history"] as? JsonObject
             val owner = node.string("author_name")?.takeIf { it.isNotBlank() }
