@@ -68,6 +68,13 @@ fun SettingsScreen(
         )
         Spacer(Modifier.height(14.dp))
         SettingRow(
+            title = "弹幕",
+            description = "总开关：关掉后进任何视频都不显示弹幕，播放页里还能临时打开",
+            value = if (settings.danmakuEnabled) "开" else "关",
+            onClick = vm::toggleDanmaku,
+        )
+        Spacer(Modifier.height(14.dp))
+        SettingRow(
             title = "分批候选策略",
             description = "首选 HLS、丢弃 AV1（电视盒子对 AV1 支持参差）",
             value = "默认",

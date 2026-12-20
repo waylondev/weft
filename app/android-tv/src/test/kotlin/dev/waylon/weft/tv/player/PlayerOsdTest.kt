@@ -27,11 +27,10 @@ class PlayerOsdTest {
         assertEquals(
             listOf(
                 OsdSlot.PlayPause,
-                OsdSlot.SeekBack,
-                OsdSlot.SeekForward,
                 OsdSlot.Quality,
                 OsdSlot.Speed,
                 OsdSlot.Aspect,
+                OsdSlot.DanmakuToggle,
                 OsdSlot.Exit,
             ),
             slots,
@@ -42,8 +41,8 @@ class PlayerOsdTest {
     @Test
     fun `subtitle slot appears between speed and aspect`() {
         val slots = PlayerOsd.slots(flags(hasSubtitles = true))
-        assertEquals(OsdSlot.Subtitle, slots[5], "字幕是仅次于画质/倍速的常用项，别藏到末尾")
-        assertEquals(OsdSlot.Aspect, slots[6])
+        assertEquals(OsdSlot.Subtitle, slots[3], "字幕是仅次于画质/倍速的常用项，别藏到末尾")
+        assertEquals(OsdSlot.Aspect, slots[4])
     }
 
     @Test
@@ -64,10 +63,16 @@ class PlayerOsdTest {
     }
 
     @Test
-    fun `no danmaku source means no danmaku entry at all`() {
-        val slots = PlayerOsd.slots(flags(hasDanmaku = false, danmakuEnabled = true))
-        assertFalse(OsdSlot.DanmakuToggle in slots)
-        assertFalse(OsdSlot.DanmakuStyle in slots)
+    fun `danmaku toggle stays even before the list is fetched`() {
+        // 弹幕还没加载时按钮消失，用户会以为这一版没有弹幕开关
+        assertTrue(OsdSlot.DanmakuToggle in PlayerOsd.slots(flags(hasDanmaku = false)))
+    }
+
+    @Test
+    fun `seek buttons are gone, keyboard and progress bar own seeking`() {
+        val labels = PlayerOsd.slots(flags(hasSubtitles = true, danmakuEnabled = true))
+            .map { PlayerOsd.label(it, flags(hasSubtitles = true, danmakuEnabled = true), "720p", "1x", "适应") }
+        assertFalse(labels.any { it.contains("10 秒") }, "进度条 + 左右双击/方向键已经覆盖快进快退")
     }
 
     @Test

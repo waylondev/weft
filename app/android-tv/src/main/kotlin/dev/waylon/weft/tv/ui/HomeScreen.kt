@@ -174,6 +174,7 @@ fun HomeScreen(
                     onItemClick = onOpen,
                     listState = rememberLazyListState(),
                     modifier = Modifier.padding(horizontal = WeftDimen.ScreenPadding),
+                    onReachEnd = { vm.loadMore(section.key) },
                 )
             }
 

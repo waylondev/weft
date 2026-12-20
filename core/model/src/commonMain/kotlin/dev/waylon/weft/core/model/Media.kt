@@ -41,6 +41,8 @@ data class FeedSection(
     val key: String,
     val title: String,
     val items: List<MediaItem>,
+    /** 出自哪个源：续页要带着它回去问同一个源。空串表示这一行不参与分页。 */
+    val providerId: String = "",
 )
 
 data class FeedPage(

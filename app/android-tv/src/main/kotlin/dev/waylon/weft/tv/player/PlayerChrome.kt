@@ -163,45 +163,23 @@ internal fun TopBar(
     title: String,
     qualityLabel: String,
     isLive: Boolean,
-    onExit: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            // 左侧 92dp 是常驻返回胶囊的位置：返回键不再随控制条一起隐藏，
+            // 否则「左上角返回」在收起状态下点不到，用户会以为按钮坏了。
             .background(
                 Brush.verticalGradient(
                     0f to Color.Black.copy(alpha = 0.55f),
                     1f to Color.Transparent,
                 ),
             )
-            .padding(start = 40.dp, end = 48.dp, top = 26.dp, bottom = 34.dp),
+            .padding(start = 92.dp, end = 48.dp, top = 26.dp, bottom = 34.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        FocusableSurface(
-            onClick = onExit,
-            modifier = Modifier.size(48.dp),
-            shape = RoundedCornerShape(50),
-            focusScale = 1.08f,
-            glow = false,
-            focusBorderColor = Color.White,
-        ) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ArrowBack,
-                    contentDescription = "返回",
-                    tint = WeftColors.TextPrimary,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-        }
-
-        // 标题承载在一枚玻璃胶囊里，画面再亮也不会糊字
+// 标题承载在一枚玻璃胶囊里，画面再亮也不会糊字
         GlassPanel(shape = RoundedCornerShape(50), tint = Color(0x99080A0E)) {
             Row(
                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 13.dp),

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -24,6 +25,8 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Comment
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.ThumbUpOffAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,10 +73,14 @@ fun DetailScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val playFocus = remember { FocusRequester() }
+    // 详情页是异步加载的，内容到位后焦点必须落到「播放」上：
+    // 只试一次常常打在还没挂载的节点上（runCatching 静默吞掉），于是遥控器第一下
+    // 方向键把焦点送去了别处。这里重试到成功为止，最多约 1 秒。
     LaunchedEffect(state.detail?.id) {
-        if (state.detail != null) {
-            delay(160)
-            runCatching { playFocus.requestFocus() }
+        if (state.detail == null) return@LaunchedEffect
+        repeat(12) {
+            if (runCatching { playFocus.requestFocus() }.isSuccess) return@LaunchedEffect
+            delay(80)
         }
     }
 
@@ -121,32 +129,6 @@ fun DetailScreen(
                         ),
                 )
 
-                // 返回：全屏详情没有侧栏可以点，左上角留一个明确的圆钮
-                FocusableSurface(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(start = WeftDimen.ScreenPadding, top = 36.dp)
-                        .size(48.dp),
-                    shape = RoundedCornerShape(50),
-                    focusScale = 1.08f,
-                    glow = false,
-                    focusBorderColor = Color.White,
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.45f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowBack,
-                            contentDescription = "返回",
-                            tint = WeftColors.TextPrimary,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
 
                 Column(
                     modifier = Modifier
@@ -160,9 +142,14 @@ fun DetailScreen(
                     verticalAlignment = Alignment.Top,
                   ) {
                     Column(Modifier.width(WeftDimen.PosterWidth)) {
-                        FocusableSurface(
-                            onClick = { onPlay(detail.episodes.firstOrNull()) },
-                            modifier = Modifier.width(POSTER_W).height(POSTER_H),
+                        // 海报同样只吃触摸：遥控器上"播放"就是海报的等价物，
+                        // 多一个可聚焦节点只会让方向键多绕一步。
+                        Box(
+                            modifier = Modifier
+                                .width(POSTER_W)
+                                .height(POSTER_H)
+                                .clip(RoundedCornerShape(WeftDimen.RadiusCard))
+                                .pointerInput(Unit) { detectTapGestures { onPlay(detail.episodes.firstOrNull()) } },
                         ) {
                             Box(Modifier.fillMaxSize()) {
                                 PosterArt(
@@ -238,6 +225,16 @@ fun DetailScreen(
                                 tone = ButtonTone.Ghost,
                                 onClick = vm::toggleFavorite,
                             )
+                            // 点赞：只给真正的登录态源出现。动作顺序照"播放 → 点赞 → 收藏 → 评论"，
+                            // 点赞是比收藏更轻、更常按的动作，放在最靠近主按钮的位置。
+                            if (state.likedSupported) {
+                                WeftButton(
+                                    text = if (state.liked) "已点赞" else "点赞",
+                                    icon = if (state.liked) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt,
+                                    tone = ButtonTone.Ghost,
+                                    onClick = vm::toggleLike,
+                                )
+                            }
                             if (state.commentsSupported) {
                                 WeftButton(
                                     text = "评论",
@@ -318,6 +315,26 @@ fun DetailScreen(
                             }
                         }
                     }
+                }
+
+                // 返回圆钮必须排在滚动内容**之后**：Compose 的命中测试按绘制顺序取最上面那个节点，
+                // 排在前面时它会被整页的 verticalScroll 盖住——点了没反应，就是这个原因。
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = WeftDimen.ScreenPadding, top = 30.dp)
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.5f))
+                        .pointerInput(Unit) { detectTapGestures { onBack() } },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowBack,
+                        contentDescription = "返回",
+                        tint = WeftColors.TextPrimary,
+                        modifier = Modifier.size(24.dp),
+                    )
                 }
             }
         }

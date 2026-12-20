@@ -1,5 +1,7 @@
 package dev.waylon.weft.tv.ui
 
+import android.util.Log
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.waylon.weft.core.model.Capability
@@ -8,6 +10,7 @@ import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.provider.ProviderHub
+import dev.waylon.weft.core.provider.ReactionProvider
 import dev.waylon.weft.core.store.FavoriteEntry
 import dev.waylon.weft.core.store.WeftStore
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +33,10 @@ class DetailViewModel(
         val resumeMs: Long = 0,
         /** 该源是否声明了评论能力，决定详情页显不显示「评论」入口。 */
         val commentsSupported: Boolean = false,
+        /** 源支持点赞（登录态的源才有），false 时界面不出现点赞按钮。 */
+        val likedSupported: Boolean = false,
+        val liked: Boolean = false,
+        val likePending: Boolean = false,
         /** 相关推荐。空表示该源不给或暂时取不到——不显示这一块，而不是显示"暂无"。 */
         val related: List<MediaItem> = emptyList(),
     )
@@ -60,11 +67,42 @@ class DetailViewModel(
                 .onFailure { error ->
                     _state.update { it.copy(loading = false, error = error.toUserMessage()) }
                 }
+            // 点赞态单独问一次：它是写操作的前置，失败就当不支持，不挡详情渲染
+            val reactions = hub.provider(mediaId.providerId) as? ReactionProvider
+            if (reactions != null) {
+                val liked = runCatching { reactions.isLiked(mediaId) }.getOrNull()
+                _state.update { it.copy(likedSupported = true, liked = liked == true) }
+            }
             // 相关推荐独立加载：它是"锦上添花"，慢或失败都不能拖住详情页主体
             runCatching { hub.related(mediaId) }
                 .onSuccess { items ->
                     _state.update { it.copy(related = items.filterNot { it.id == mediaId }) }
                 }
+        }
+    }
+
+    /** 点赞 / 取消点赞。失败就静默保持原状——点赞失败不该弹一页错误。 */
+    fun toggleLike() {
+        val current = _state.value
+        val reactions = hub.provider(mediaId.providerId) as? ReactionProvider
+        // 这条日志是给真机验收用的：点了没反应时先分清「没点到按钮」还是「点到但源不支持」。
+        Log.i("WeftLike", "tap mediaId=${mediaId} provider=${mediaId.providerId} supported=${reactions != null} pending=${current.likePending}")
+        if (reactions == null) {
+            Log.w("WeftLike", "provider ${mediaId.providerId} 没有 ReactionProvider 能力")
+            return
+        }
+        if (current.likePending) return
+        val target = !current.liked
+        viewModelScope.launch {
+            _state.update { it.copy(likePending = true) }
+            val ok = runCatching { reactions.setLiked(mediaId, target) }.getOrNull() ?: false
+            Log.i("WeftLike", "setLiked target=$target result=$ok")
+            _state.update {
+                it.copy(
+                    likePending = false,
+                    liked = if (ok) target else it.liked,
+                )
+            }
         }
     }
 

@@ -26,6 +26,15 @@ interface VideoProvider {
     /** 首页分区。允许返回空列表（例如播单尚未导入）。 */
     suspend fun home(): List<FeedSection>
 
+    /**
+     * 首页某个分区的续页：page 从 2 开始（第 1 页由 [home] 给出）。
+     *
+     * 默认返回空页：没有分页能力的源，滑到底自然停住，不需要每个 provider 都写一遍。
+     * 首页横排要的是「滑到底自动接上下一批」，不是把首屏一口气塞到几十条——
+     * 一次要 40 条既慢又白占内存，用户往往只看前十条。
+     */
+    suspend fun sectionPage(sectionKey: String, page: Int): FeedPage = FeedPage(emptyList())
+
     suspend fun search(query: String, page: Int): FeedPage
 
     suspend fun detail(id: MediaId): MediaDetail

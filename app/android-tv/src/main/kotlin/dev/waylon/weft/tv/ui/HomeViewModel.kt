@@ -25,10 +25,16 @@ class HomeViewModel(
         val continueWatching: List<MediaItem> = emptyList(),
         val activeSources: Int = 0,
         val error: String? = null,
+        /** 正在续页的分区 key，横排尾部状态条用得到。 */
+        val loadingMore: Set<String> = emptySet(),
     )
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
+
+    /** 每个分区已经翻到第几页，以及它还有没有下一页。滑到底才有意义，别提前打满。 */
+    private val pageOf = mutableMapOf<String, Int>()
+    private val hasMore = mutableMapOf<String, Boolean>()
 
     fun refresh() {
         viewModelScope.launch {
@@ -46,6 +52,7 @@ class HomeViewModel(
                 Log.d("WeftHome", "pass$pass sections=" + sections.map { it.key + "(" + it.items.size + ")" })
                 val grew = sections.size > best.size
                 if (grew) {
+                    sections.forEach { pageOf.putIfAbsent(it.key, 1); hasMore.putIfAbsent(it.key, true) }
                     best = sections
                     val history = store.history.value.take(12).map { it.toMediaItem() }
                     _state.update {
@@ -72,6 +79,42 @@ class HomeViewModel(
                         best.isNotEmpty() || history.isNotEmpty() -> null
                         hub.active().isEmpty() -> "还没有启用任何内容源（或播单为空）。去「源管理」打开一个，或在「演示源」里先看片。"
                         else -> "内容源暂时没有响应，检查网络后重试。"
+                    },
+                )
+            }
+        }
+    }
+
+    /**
+     * 横排滑到尾部时续上下一页。
+     *
+     * 这不是"把首屏容量做大"——首屏仍然只有一页，用户真滑到头才去要下一批，
+     * 这样首屏快、内存省，而且能一直滑下去。
+     */
+    fun loadMore(sectionKey: String) {
+        val section = _state.value.sections.firstOrNull { it.key == sectionKey } ?: return
+        val providerId = section.providerId.ifEmpty { return }
+        if (hasMore[sectionKey] == false) return
+        if (sectionKey in _state.value.loadingMore) return
+        val next = (pageOf[sectionKey] ?: 1) + 1
+        _state.update { it.copy(loadingMore = it.loadingMore + sectionKey) }
+        viewModelScope.launch {
+            val page = runCatching { hub.sectionPage(providerId, sectionKey, next) }.getOrNull()
+            val fresh = page?.items.orEmpty()
+            val merged = if (fresh.isEmpty()) {
+                emptyList()
+            } else {
+                val seen = section.items.map { it.id.toString() }.toHashSet()
+                fresh.filter { seen.add(it.id.toString()) }
+            }
+            pageOf[sectionKey] = next
+            hasMore[sectionKey] = page?.nextPage != null && merged.isNotEmpty()
+            Log.d("WeftHome", "more $sectionKey page=$next +${merged.size} next=${page?.nextPage}")
+            _state.update { st ->
+                st.copy(
+                    loadingMore = st.loadingMore - sectionKey,
+                    sections = st.sections.map {
+                        if (it.key == sectionKey) it.copy(items = it.items + merged) else it
                     },
                 )
             }

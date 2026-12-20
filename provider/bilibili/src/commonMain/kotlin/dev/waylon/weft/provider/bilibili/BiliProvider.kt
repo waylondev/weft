@@ -22,11 +22,13 @@ import dev.waylon.weft.core.provider.DanmakuProvider
 import dev.waylon.weft.core.provider.FilterableSearch
 import dev.waylon.weft.core.provider.LibraryFolder
 import dev.waylon.weft.core.provider.LibraryProvider
+import dev.waylon.weft.core.provider.ReactionProvider
 import dev.waylon.weft.core.provider.SearchFilter
 import dev.waylon.weft.core.provider.RelatedProvider
 import dev.waylon.weft.core.provider.SearchDiscovery
 import dev.waylon.weft.core.provider.SubtitleProvider
 import dev.waylon.weft.core.provider.VideoProvider
+import dev.waylon.weft.core.provider.WatchReporter
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -41,17 +43,19 @@ import kotlinx.coroutines.withTimeoutOrNull
 class BiliProvider(
     private val http: WeftHttp = WeftHttp(),
 ) : VideoProvider, SearchDiscovery, FilterableSearch, DanmakuProvider, SubtitleProvider, RelatedProvider,
-    LibraryProvider {
+    LibraryProvider, WatchReporter, ReactionProvider {
 
     private val api = BiliApi(http)
 
     private val sections: List<Triple<String, String, suspend () -> List<MediaItem>>> = listOf(
         Triple("live", "哔哩哔哩 · 正在直播", { api.liveRooms(limit = 12).map(::toLiveItem) }),
-        Triple("popular", "哔哩哔哩 · 热门", { api.popular(ps = 16).map(::toItem) }),
-        Triple("rank_all", "全站排行", { api.ranking(rid = 0, ps = 16).map(::toItem) }),
-        Triple("rank_anime", "动画排行", { api.ranking(rid = 1, ps = 16).map(::toItem) }),
-        Triple("rank_game", "游戏排行", { api.ranking(rid = 4, ps = 16).map(::toItem) }),
-        Triple("rank_knowledge", "知识排行", { api.ranking(rid = 36, ps = 16).map(::toItem) }),
+        // 首屏一行只要 PAGE_SIZE 条：滑到底时由 sectionPage 接着补，
+        // 一次性抓 30–40 条只会让首屏更慢、内存更胖，而用户通常只看前十条。
+        Triple("popular", "哔哩哔哩 · 热门", { api.popular(ps = PAGE_SIZE, pn = 1).map(::toItem) }),
+        Triple("rank_all", "全站排行", { api.ranking(rid = 0, ps = PAGE_SIZE).map(::toItem) }),
+        Triple("rank_anime", "动画排行", { api.ranking(rid = 1, ps = PAGE_SIZE).map(::toItem) }),
+        Triple("rank_game", "游戏排行", { api.ranking(rid = 4, ps = PAGE_SIZE).map(::toItem) }),
+        Triple("rank_knowledge", "知识排行", { api.ranking(rid = 36, ps = PAGE_SIZE).map(::toItem) }),
     )
 
     /** 列表页已经拿到的元信息，详情页直接复用，省一次必然 412 的 view 请求。 */
@@ -127,7 +131,7 @@ class BiliProvider(
                             emptyList()
                         }
                         log.v { "$key -> ${videos.size}" }
-                        if (videos.isEmpty()) null else FeedSection(key, title, videos)
+                        if (videos.isEmpty()) null else FeedSection(key, title, videos, providerId = ID)
                     }
                 }.awaitAll().filterNotNull()
             }
@@ -137,6 +141,32 @@ class BiliProvider(
         hits.forEach { merged[it.key] = it }
         fetched.forEach { merged[it.key] = it }
         return sections.mapNotNull { merged[it.first] }
+    }
+
+    /**
+     * 首页分区续页。
+     *
+     * 热门接口天生带 pn，直接按页要；排行接口一次只能给一整张榜（没有页码），
+     * 所以把它当成一个固定长度的榜，用本地切片翻页——榜本身也就几十条，够了。
+     */
+    override suspend fun sectionPage(sectionKey: String, page: Int): FeedPage {
+        if (page < 2) return FeedPage(emptyList())
+        val offset = (page - 1) * PAGE_SIZE
+        return when (sectionKey) {
+            "popular" -> {
+                val videos = runCatching { api.popular(ps = PAGE_SIZE, pn = page) }.getOrElse { emptyList() }
+                FeedPage(videos.map(::toItem), nextPage = if (videos.size >= PAGE_SIZE) page + 1 else null)
+            }
+            else -> {
+                val rid = RANK_RIDS[sectionKey] ?: return FeedPage(emptyList())
+                val all = runCatching { api.ranking(rid = rid, ps = RANK_DEPTH) }.getOrElse { emptyList() }
+                val slice = all.drop(offset).take(PAGE_SIZE)
+                FeedPage(
+                    slice.map(::toItem),
+                    nextPage = if (offset + slice.size < all.size) page + 1 else null,
+                )
+            }
+        }
     }
 
     override suspend fun search(query: String, page: Int): FeedPage {
@@ -189,17 +219,26 @@ class BiliProvider(
         val bvid = bvidOf(value)
         val cid = cidOf(value)
             ?: value.toLongOrNull()
-            ?: return emptyList()
-        // 分段数按时长算：先问一次分集列表（通常已缓存上游），拿不到时长就退回整段 XML
+            // 外部直达（dest=play:BVxxx）不带 cid：用分集列表补一次，
+            // 少一个参数就整片没弹幕，这不该由用户承担
+            ?: runCatching { api.pages(bvid).firstOrNull()?.cid }.getOrNull()
+            ?: run {
+                log.w { "danmaku 无法确定 cid: $value" }
+                return emptyList()
+            }
         val durationSec = runCatching { api.pages(bvid) }
             .getOrNull()
             ?.firstOrNull { it.cid == cid }
             ?.durationSec
             ?: 0
-        if (durationSec <= SEGMENT_SECONDS_FOR_XML_ONLY) {
-            return runCatching { api.danmaku(cid) }.getOrElse { emptyList() }
-        }
-        return api.danmakuSliced(cid, durationSec)
+        // 只用分段接口（seg.so，protobuf）。老 XML 接口 `list.so` 现在带
+        // `Content-Encoding: deflate`，而 OkHttp 只透明解 gzip——短于 6 分钟的片子
+        // 走那条路拿到的是压缩字节，解析必然失败、弹幕空白。
+        val list = runCatching { api.danmakuSliced(cid, durationSec.coerceAtLeast(1)) }
+            .onFailure { log.w { "danmaku cid=$cid 失败: ${it::class.simpleName} ${it.message}" } }
+            .getOrDefault(emptyList())
+        log.w { "danmaku bvid=$bvid cid=$cid dur=${durationSec}s -> ${list.size} 条" }
+        return list
     }
 
     override suspend fun comments(id: MediaId, page: Int): CommentPage {
@@ -238,7 +277,14 @@ class BiliProvider(
 
     override suspend fun watchLater(page: Int): FeedPage {
         val list = api.toView(page)
-        val items = list.mapNotNull { runCatching { toItem(it) }.getOrNull() }
+        // 稍后再看同样带「看到第几秒」，也要带 cid：点卡片直接续播到正确那 P
+        val items = list.mapNotNull { video ->
+            runCatching {
+                toItem(video).copy(
+                    episodeId = video.cid?.takeIf { it > 0 }?.let { "${video.bvid}|$it" },
+                )
+            }.getOrNull()
+        }
         return FeedPage(items = items, nextPage = if (items.isEmpty()) null else page + 1)
     }
 
@@ -277,9 +323,69 @@ class BiliProvider(
         historyCursor = data.cursorMax
         historyViewAt = data.cursorViewAt
         historyBusiness = data.cursorBusiness
-        val items = data.videos.mapNotNull { runCatching { toItem(it) }.getOrNull() }
+        val items = data.videos.mapNotNull { video ->
+            runCatching {
+                toItem(video).copy(
+                    // 历史卡片上的「年份」是观看时间的年份（2026），对用户毫无意义还占一行；
+                    // 卡片改成只留「UP 主 · 播放量」，信息密度反而更高。
+                    year = null,
+                    // 带上具体那一 P 的 cid，点下去才能续播到正确的那一集
+                    episodeId = video.cid?.takeIf { it > 0 }?.let { "${video.bvid}|$it" },
+                )
+            }.getOrNull()
+        }
         // 上游给不出下一段 cursor 就是到底了；不拿「这一页不足 20 条」猜
         return FeedPage(items = items, nextPage = if (data.hasMore) page + 1 else null)
+    }
+
+    /**
+     * 播放进度回写云端：电视上看一半，手机端历史里就能接着看。
+     *
+     * cid 优先用播放器给的（分 P 视频必须落在正确那 P），退回列表缓存里的；
+     * aid 列表里未必有，缺就回查一次 view 并缓存。任何一步拿不到就放弃，
+     * 上报本身不是播放的前置条件。
+     */
+    override suspend fun isLiked(id: MediaId): Boolean? = runCatching {
+        val bvid = bvidOf(id.value)
+        val aid = api.view(bvid)?.aid ?: return@runCatching null
+        api.liked(aid)
+    }.getOrNull()
+
+    override suspend fun setLiked(id: MediaId, liked: Boolean): Boolean = runCatching {
+        val bvid = bvidOf(id.value)
+        // aid 优先用列表页已经拿到的：`/x/web-interface/view` 在风控时段经常 412，
+        // 为了点个赞先赌一次详情请求，结果就是"点了没反应、日志里什么都没有"。
+        val aid = meta[bvid]?.aid?.takeIf { it > 0 }
+            ?: runCatching { api.view(bvid)?.aid }.getOrNull()
+            ?: 0L
+        if (aid <= 0L) {
+            log.w { "like skipped bvid=$bvid aid 未知" }
+            return@runCatching false
+        }
+        api.like(aid, liked)
+    }.getOrDefault(false)
+
+    override suspend fun reportProgress(
+        mediaId: MediaId,
+        episodeId: String?,
+        positionSec: Int,
+        durationSec: Int,
+    ) {
+        if (!api.hasSession) return
+        val bvid = runCatching { bvidOf(mediaId.value) }.getOrNull() ?: return
+        if (bvid.startsWith(LIVE_PREFIX)) return
+        val cid = episodeId?.substringAfter('|')?.toLongOrNull()
+            ?: meta[bvid]?.cid
+            ?: runCatching { api.pages(bvid).firstOrNull()?.cid }.getOrNull()
+            ?: return
+        val cached = meta[bvid]
+        val aid = cached?.aid
+            ?: runCatching { api.view(bvid) }.getOrNull()
+                ?.also { if (it.title.isNotBlank()) meta[bvid] = it }
+                ?.aid
+            ?: return
+        if (aid <= 0L) return
+        api.heartbeat(bvid, aid, cid, positionSec, durationSec)
     }
 
     override suspend fun detail(id: MediaId): MediaDetail {
@@ -401,9 +507,6 @@ class BiliProvider(
         else -> value.toString()
     }
 
-    /** 6 分钟以内一条 XML 就够，省掉分段请求。 */
-    private val SEGMENT_SECONDS_FOR_XML_ONLY = 360
-
     private fun toItem(video: BiliVideo): MediaItem {
         meta[video.bvid] = video
         if (meta.size > 240) meta.remove(meta.keys.first())
@@ -468,6 +571,19 @@ class BiliProvider(
         private const val HOME_TTL_MS = 180_000L
         private const val SECTION_TIMEOUT_MS = 9_000L
         private const val HOT_TTL_MS = 30 * 60 * 1000L
-    private const val HOME_BUDGET_MS = 16_000L
+        private const val HOME_BUDGET_MS = 16_000L
+
+        /** 首屏每行条数；续页也从这一页起算，改它就同时改了分页步长。 */
+        const val PAGE_SIZE = 16
+
+        /** 排行榜接口没有页码，只能在本地切片，所以先要一份够长的榜。 */
+        const val RANK_DEPTH = 64
+
+        val RANK_RIDS = mapOf(
+            "rank_all" to 0,
+            "rank_anime" to 1,
+            "rank_game" to 4,
+            "rank_knowledge" to 36,
+        )
     }
 }

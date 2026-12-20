@@ -33,8 +33,8 @@ android {
         applicationId = "dev.waylon.weft.tv"
         minSdk = 26
         targetSdk = 37
-        versionCode = 87
-        versionName = "0.53.4"
+        versionCode = 106
+        versionName = "0.55.13"
     }
 
     // 签名口令可用 -PweftStorePassword=... 覆盖；keystore 不入库（会泄漏更新签名），
@@ -56,8 +56,11 @@ android {
             versionNameSuffix = "-debug"
         }
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // 本机云主机只有 4G 内存，R8 全量收缩要 6 分钟以上、会被工具的超时杀掉；
+            // 真机验收用 -PweftFastRelease=true 跳过收缩，正式包仍由 CI 按下面的配置产出。
+            val fastRelease = (findProperty("weftFastRelease") as String?)?.toBoolean() == true
+            isMinifyEnabled = !fastRelease
+            isShrinkResources = !fastRelease
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (releaseKeystore.exists()) {
                 signingConfigs.getByName("release")

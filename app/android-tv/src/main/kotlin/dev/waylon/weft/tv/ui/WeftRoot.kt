@@ -78,6 +78,20 @@ fun WeftRoot(
         push(Destination.Player(request))
     }
 
+    /**
+     * 列表项 → 播放请求。连播与上下换视频共用这一份映射，
+     * 免得两处各写一遍、字段慢慢漂移（以前「继续观看」和详情页就是这么分叉的）。
+     */
+    fun requestOf(item: MediaItem): PlayerRequest = PlayerRequest(
+        mediaId = item.id,
+        episodeId = item.episodeId,
+        title = composeTitle(cleanMediaTitle(item.title), item.subtitle),
+        mediaTitle = cleanMediaTitle(item.title),
+        episodeTitle = item.subtitle?.takeIf { !isGenericEpisodeTitle(it) },
+        coverUrl = item.backdropUrl ?: item.posterUrl,
+        positionMs = ((item.durationMs ?: 0L) * (item.progress ?: 0f)).toLong(),
+    )
+
     BackHandler(enabled = backStack.size > 1) { back() }
 
     if (current is Destination.Player) {
@@ -87,6 +101,10 @@ fun WeftRoot(
             onPlayNext = { next ->
                 // 连播是"换一集"而不是"再开一层"：直接替换栈顶，返回键仍然回到详情页
                 backStack[backStack.lastIndex] = Destination.Player(next)
+            },
+            onSwitch = { item ->
+                // 上下键换视频同理：替换栈顶，不叠层
+                backStack[backStack.lastIndex] = Destination.Player(requestOf(item))
             },
         )
         return
@@ -230,6 +248,21 @@ fun WeftRoot(
                     LibraryScreen(
                         vm = vm,
                         onOpen = { openDetail(it) },
+                        onResume = { item ->
+                            // 带进度的卡片直接续播：历史/稍后再看点一下就接着上次的位置
+                            val position = ((item.durationMs ?: 0L) * (item.progress ?: 0f)).toLong()
+                            play(
+                                PlayerRequest(
+                                    mediaId = item.id,
+                                    episodeId = item.episodeId,
+                                    title = composeTitle(cleanMediaTitle(item.title), item.subtitle),
+                                    mediaTitle = cleanMediaTitle(item.title),
+                                    episodeTitle = item.subtitle?.takeIf { !isGenericEpisodeTitle(it) },
+                                    coverUrl = item.backdropUrl ?: item.posterUrl,
+                                    positionMs = position,
+                                ),
+                            )
+                        },
                         onLogin = {
                             // 登录页挂在设置下：这里直接把整条链路压栈，返回时回到库
                             push(Destination.Account)

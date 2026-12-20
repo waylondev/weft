@@ -31,6 +31,15 @@ sealed interface PlayerCommand {
     data class Seek(val deltaMs: Long) : PlayerCommand
     data class PickPanelItem(val index: Int) : PlayerCommand
     data class ClickControl(val index: Int) : PlayerCommand
+
+    /**
+     * 换一个视频（-1 上一个 / +1 下一个）。
+     *
+     * 电视遥控器只有上下左右，没有"下一个视频"这种专用键。控制条收起时把上下键
+     * 让给换视频，是照电视换台的肌肉记忆来设计的：想看下一个就直接往下按，
+     * 而不是先按出控制条、再用方向键在一排小按钮里找「下一集」。
+     */
+    data class SwitchVideo(val delta: Int) : PlayerCommand
 }
 
 data class PlayerKeyResult(
@@ -91,6 +100,9 @@ object PlayerKeyRouter {
                     consumed = true,
                     state = state.copy(panelIndex = clamp(state.panelIndex + 1, state.panelCount)),
                 )
+            } else if (!state.controlsVisible) {
+                // 控制条收起 = 看片状态，上下键换视频（换台手感）
+                PlayerKeyResult(true, state, PlayerCommand.SwitchVideo(1), interacted = true)
             } else {
                 PlayerKeyResult(
                     consumed = true,
@@ -107,6 +119,8 @@ object PlayerKeyRouter {
                     consumed = true,
                     state = state.copy(panelIndex = (state.panelIndex - 1).coerceAtLeast(0)),
                 )
+            } else if (!state.controlsVisible) {
+                PlayerKeyResult(true, state, PlayerCommand.SwitchVideo(-1), interacted = true)
             } else {
                 PlayerKeyResult(
                     consumed = true,

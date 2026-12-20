@@ -62,6 +62,12 @@ import dev.waylon.weft.ui.tv.WeftButton
 fun LibraryScreen(
     vm: LibraryViewModel,
     onOpen: (MediaItem) -> Unit,
+    /**
+     * 带进度的卡片（稍后再看 / 观看历史）点下去直接续播。
+     * 以前的实现一律先进详情页，用户点「历史」里的东西还得再点一次播放，
+     * 在电视上用遥控器来回找按钮是最难受的一段体验。
+     */
+    onResume: (MediaItem) -> Unit,
     onLogin: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -170,6 +176,7 @@ fun LibraryScreen(
                     else -> "在 B 站 App 里点「稍后再看」，或者看完一半的内容会留在这里"
                 },
                 onOpen = onOpen,
+                onResume = onResume,
                 onLoadMore = vm::loadMore,
             )
 
@@ -203,6 +210,7 @@ private fun ItemsGrid(
     emptyTitle: String,
     emptyHint: String,
     onOpen: (MediaItem) -> Unit,
+    onResume: (MediaItem) -> Unit,
     onLoadMore: () -> Unit,
 ) {
     if (items.isEmpty()) {
@@ -217,7 +225,10 @@ private fun ItemsGrid(
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         gridItems(items, key = { it.id.toString() }) { item ->
-            PosterCard(item = item, onClick = { onOpen(item) })
+            PosterCard(
+                item = item,
+                onClick = { if ((item.progress ?: 0f) > 0f) onResume(item) else onOpen(item) },
+            )
         }
         if (hasMore || loadingMore) {
             item(span = { GridItemSpan(maxLineSpan) }) {

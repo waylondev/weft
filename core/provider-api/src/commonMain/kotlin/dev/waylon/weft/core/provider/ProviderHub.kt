@@ -3,6 +3,7 @@ package dev.waylon.weft.core.provider
 import dev.waylon.weft.core.model.Capability
 import dev.waylon.weft.core.model.CommentPage
 import dev.waylon.weft.core.model.DanmakuComment
+import dev.waylon.weft.core.model.FeedPage
 import dev.waylon.weft.core.model.FeedSection
 import dev.waylon.weft.core.model.MediaDetail
 import dev.waylon.weft.core.model.MediaId
@@ -17,6 +18,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 多源聚合。
@@ -55,6 +57,14 @@ class ProviderHub(
         active().mapNotNull { p -> (p as? LibraryProvider)?.let { p to it } }
 
     fun library(id: String): LibraryProvider? = provider(id) as? LibraryProvider
+
+    /** 首页分区续页：超时/失败都当成「没有下一页」，界面滑到底就停，不弹错误。 */
+    suspend fun sectionPage(providerId: String, sectionKey: String, page: Int): FeedPage? {
+        val target = provider(providerId) ?: return null
+        return runCatching {
+            withTimeoutOrNull(homeTimeoutMs) { target.sectionPage(sectionKey, page) }
+        }.getOrNull()
+    }
 
     /** 界面按能力位决定入口显不显示，不写 provider 特判。 */
     fun supports(providerId: String, capability: Capability): Boolean =

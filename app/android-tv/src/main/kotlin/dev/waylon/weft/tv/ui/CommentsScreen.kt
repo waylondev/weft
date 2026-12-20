@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,6 +70,16 @@ fun CommentsScreen(
     LaunchedEffect(Unit) {
         delay(180)
         runCatching { backFocus.requestFocus() }
+    }
+
+    // 滚到接近底部就自动续一页：手机上没人愿意为了"再看一批"把手指挪到底部按钮上，
+    // 电视端方向键一路按到底部按钮更是折磨。按钮保留，作为自动加载失败时的手动兜底。
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .collect { last ->
+                val snapshot = vm.state.value
+                if (snapshot.canLoadMore && last >= snapshot.items.size - 3) vm.loadMore()
+            }
     }
 
     AmbientBackdrop(Modifier.fillMaxSize()) {

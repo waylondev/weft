@@ -6,6 +6,7 @@ import dev.waylon.weft.core.model.DanmakuComment
 import dev.waylon.weft.core.playback.DanmakuHeat
 import dev.waylon.weft.core.playback.HotMoment
 import dev.waylon.weft.core.model.MediaId
+import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.PlaybackCandidate
 import dev.waylon.weft.core.model.PlaybackPrefs
 import dev.waylon.weft.core.model.Quality
@@ -15,7 +16,9 @@ import dev.waylon.weft.core.playback.PlaybackPlanner
 import dev.waylon.weft.core.playback.PlaybackSession
 import dev.waylon.weft.core.playback.Recovery
 import dev.waylon.weft.core.provider.ProviderHub
+import dev.waylon.weft.core.provider.WatchReporter
 import dev.waylon.weft.core.store.HistoryEntry
+import dev.waylon.weft.tv.diag.Diag
 import dev.waylon.weft.core.store.WeftStore
 import dev.waylon.weft.tv.di.PlayerRequest
 import dev.waylon.weft.tv.ui.toUserMessage
@@ -60,6 +63,14 @@ class PlayerViewModel(
         /** 设置里的"自动播放下一集"，播放结束时用它决定要不要切。 */
         val autoplayNext: Boolean = true,
         val hasNext: Boolean = false,
+        /**
+         * 连播队列：这个视频播完后接着放什么。
+         *
+         * 单集视频没有"下一集"，但用户按完手机就是一直看下去——所以队列取详情页/播放页
+         * 拿到的相关推荐，播完自动接上，「上下键换视频」也在这条队列上走。
+         */
+        val queue: List<MediaItem> = emptyList(),
+        val queueIndex: Int = 0,
         val error: String? = null,
     ) {
         val candidate: PlaybackCandidate? get() = candidates.getOrNull(index)
@@ -76,6 +87,12 @@ class PlayerViewModel(
     /** 播放中的真实位置，切候选时用它续播，避免每次降级都从头开始。 */
     private var livePositionMs: Long = request.positionMs
     private var savedPositionMs: Long = -1
+
+    /**
+     * 上一次回写云端的秒数。心跳 30 秒一次：再密只是白烧流量和撞服务端限流，
+     * 再稀（比如 5 分钟）就会出现"电视看了 4 分钟、手机什么都没有"的空窗。
+     */
+    private var lastReportedSec: Int = -1
 
     init {
         load()
@@ -118,6 +135,7 @@ class PlayerViewModel(
                     // 弹幕与字幕要在 spec 落地之后再拉：热点分窗要用到真实时长
                     loadDanmaku(target)
                     loadSubtitles(target)
+                    loadQueue(target)
                 }
                 .onFailure { error ->
                     _state.update { it.copy(loading = false, error = error.toUserMessage()) }
@@ -156,6 +174,7 @@ class PlayerViewModel(
             }
             if (!enabled) return@launch
             val comments = hub.danmaku(target)
+            Diag.log("danmaku", "loaded ${target.value} -> ${comments.size} 条")
             // 高能时刻在弹幕到手的这一刻顺手算掉：没有额外请求，列表也只遍历一次
             val hot = DanmakuHeat.peaks(comments, durationMs = _state.value.specDurationMs)
             _state.update { it.copy(danmaku = comments, hotMoments = hot) }
@@ -187,6 +206,36 @@ class PlayerViewModel(
                 },
             )
         }
+    }
+
+    /** 相关推荐作为连播队列；拿不到就空着，播放本身不受影响。 */
+    private fun loadQueue(target: MediaId) {
+        viewModelScope.launch {
+            val items = runCatching { hub.related(target, limit = 12) }.getOrElse { emptyList() }
+            val cleaned = items.filter { it.id.value != request.mediaId.value }
+            if (cleaned.isEmpty()) return@launch
+            _state.update { it.copy(queue = cleaned, queueIndex = 0) }
+        }
+    }
+
+    /**
+     * 队列里相对当前位置的第 delta 个（-1 上一个 / +1 下一个）。
+     * 走到头返回 null：不循环、不硬滚回第一个，免得用户以为卡住了。
+     */
+    fun switchTarget(delta: Int): MediaItem? {
+        val state = _state.value
+        if (state.queue.isEmpty()) return null
+        val next = state.queueIndex + delta
+        if (next !in state.queue.indices) return null
+        _state.update { it.copy(queueIndex = next) }
+        return state.queue[next]
+    }
+
+    /** 播完接下一个：先看有没有下一集，再看相关推荐队列。 */
+    fun autoplayTarget(): MediaItem? {
+        if (!_state.value.autoplayNext) return null
+        val state = _state.value
+        return state.queue.getOrNull(state.queueIndex)
     }
 
     fun selectCandidate(index: Int) {
@@ -223,10 +272,18 @@ class PlayerViewModel(
     fun nextRequest(): dev.waylon.weft.tv.di.PlayerRequest? =
         if (_state.value.autoplayNext) request.next() else null
 
-    /** 弹幕开关落盘：下次进任何视频都沿用这个选择。 */
+    /**
+     * 弹幕开关落盘：下次进任何视频都沿用这个选择。
+     *
+     * 打开时如果本地还没有弹幕，要补一次请求——之前这里只翻了个布尔值，
+     * 于是"关着的时候进片 → 再打开"永远是空的，用户看到的就是"弹幕无效"。
+     */
     fun setDanmakuEnabled(enabled: Boolean) {
         _state.update { it.copy(danmakuEnabled = enabled) }
         viewModelScope.launch { store.setDanmakuEnabled(enabled) }
+        if (enabled && _state.value.danmaku.isEmpty()) {
+            loadDanmaku(request.mediaId)
+        }
     }
 
     fun setDanmakuFontScale(scale: Float) {
@@ -271,6 +328,26 @@ class PlayerViewModel(
                     durationMs = durationMs,
                 ),
             )
+        }
+        reportToCloud(positionMs, durationMs)
+    }
+
+    /**
+     * 把进度写回源账号（B 站心跳）。本机历史只在这台设备上可见，
+     * 云端历史才能让手机接着看——这是"跨端续播"真正落地的那一半。
+     * 失败静默：上报永远不是播放的前置条件。
+     */
+    private fun reportToCloud(positionMs: Long, durationMs: Long) {
+        val sec = (positionMs / 1000L).toInt()
+        if (sec <= 0) return
+        if (lastReportedSec >= 0 && kotlin.math.abs(sec - lastReportedSec) < 30) return
+        val reporter = hub.provider(request.mediaId.providerId) as? WatchReporter ?: return
+        lastReportedSec = sec
+        val durationSec = (durationMs / 1000L).toInt()
+        viewModelScope.launch {
+            runCatching {
+                reporter.reportProgress(request.mediaId, request.episodeId, sec, durationSec)
+            }
         }
     }
 }

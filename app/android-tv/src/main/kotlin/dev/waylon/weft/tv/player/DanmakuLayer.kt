@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -29,10 +30,13 @@ import dev.waylon.weft.core.model.DanmakuComment
  * 设计取舍：
  * - 用 Canvas + TextMeasurer 直接画，不用每帧创建 Compose 节点。滚动弹幕一秒动几十像素，
  *   Composable 重建的开销在低端盒子上会直接掉帧。
- * - 只画「当前时刻前后 8 秒」的窗口，并按时间顺序单次遍历——1200 条弹幕线性扫一遍
+ * - 只画「当前时刻前后」的窗口，并按时间顺序单次遍历——一千多条弹幕线性扫一遍
  *   比每帧做二分 + 排序更省，而且早退条件简单。
  * - 车道分配每帧重算（记录每条车道上一行文字的离开时间），保证同一行不叠字；
- *   固定弹幕（顶部/底部）不占滚动车道。
+ *   顶部/底部固定弹幕各自最多占两行，不占滚动车道。
+ * - 绘制范围用 [sideInsetPx]/[topInsetPx] 显式裁到**画面**里：手机是 19.5:9、片源多是 16:9，
+ *   左右各有黑边，弹幕画到黑边上就是明显的渲染越界。这层裁剪不依赖 Modifier.padding——
+ *   依赖 padding 时一旦布局没按预期收缩，文字就会跑到黑边上（真机上就这么翻过车）。
  */
 @Composable
 fun DanmakuLayer(
@@ -42,6 +46,8 @@ fun DanmakuLayer(
     fontScale: Float = 1f,
     opacity: Float = 1f,
     areaRatio: Float = 0.62f,
+    sideInsetPx: Float = 0f,
+    topInsetPx: Float = 0f,
 ) {
     // 播放页的进度状态是 500ms 刷一次的，拿来画弹幕会一顿一顿。
     // 弹幕自己按帧取播放器时钟，只重组这一层，不牵动整页。
@@ -63,44 +69,84 @@ fun DanmakuLayer(
     if (comments.isEmpty()) return
 
     Canvas(modifier) {
-        val topInset = 8.dp.toPx()
-        // 行进高度跟着字号走，否则放大字号后会挤在一起
-        val laneHeight = 40.dp.toPx() * fontScale
-        val laneCount = ((size.height * areaRatio - topInset) / laneHeight).toInt().coerceIn(1, 12)
-        val width = size.width
+        // 画面内再留一点呼吸感，贴着视频边缘走字看着很挤
+        val sideSafe = sideInsetPx + 12.dp.toPx()
+        val leftBound = sideSafe
+        val rightBound = (size.width - sideSafe).coerceAtLeast(leftBound + 1f)
+        val width = rightBound - leftBound
+        val topBound = topInsetPx + 6.dp.toPx()
+        val areaBottom = topInsetPx + (size.height - topInsetPx) * areaRatio
 
-        val placed = DanmakuLayout.place(comments, positionMs, laneCount)
-        for (item in placed) {
-            val comment = item.comment
+        // 字号跟着屏幕走，不能写死 sp：同一份 APK 要在手机（1080p、440dpi，dp 高度 ~400）
+        // 和电视（1080p、density 2）上都能看。写死 25sp 在手机上一条弹幕就占半屏，
+        // 车道只剩两三条，屏幕自然糊成一片。
+        // 目标：弹幕区里排得下 DANMAKU_LANES 条车道。
+        val areaHeight = (areaBottom - topBound).coerceAtLeast(1f)
+        val lanePx = areaHeight / DANMAKU_LANES
+        val baseTextPx = lanePx / 1.4f
+        val baseFontPx = baseTextPx / 1.25f
+        val density = this.density
+
+        // 同一份 style 既用来量宽、也用来画字：两边不一致会出现
+        // "按小字号排版、按大字号绘制"的错位，表现就是弹幕叠在一起
+        fun layoutOf(comment: DanmakuComment): androidx.compose.ui.text.TextLayoutResult {
+            val sizeRatio = (comment.fontSizeSp / 25f).coerceIn(0.6f, 1.6f)
             val style = TextStyle(
-                fontSize = (comment.fontSizeSp * fontScale).sp,
+                fontSize = (baseFontPx * sizeRatio * fontScale / density).sp,
                 fontWeight = FontWeight.Medium,
                 color = Color(comment.colorArgb).copy(alpha = comment.colorArgb.alphaByte() * opacity),
                 shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), offset = Offset(1.5f, 1.5f), blurRadius = 2f),
             )
-            val cacheKey = "${comment.colorArgb}|${comment.fontSizeSp}|$fontScale|$opacity|${comment.text}"
-            // 长视频里唯一文案可能很多；缓存只做加速，超过阈值整块丢掉重来，避免无界增长
+            val key = "${comment.colorArgb}|${comment.fontSizeSp}|$fontScale|$opacity|$baseFontPx|${comment.text}"
             if (cache.size > 512) cache.clear()
-            val layout = cache.getOrPut(cacheKey) {
-                measurer.measure(AnnotatedString(comment.text), style)
-            }
-            val textWidth = layout.size.width.toFloat()
+            return cache.getOrPut(key) { measurer.measure(AnnotatedString(comment.text), style) }
+        }
 
-            when (item.lane) {
-                DanmakuLayout.FIXED_TOP_LANE ->
-                    drawText(layout, topLeft = Offset((width - textWidth) / 2f, topInset + 6.dp.toPx()))
+        // 行高从实测文字高度来推：写死 40dp 时，一旦字号放大（或设备密度不同），
+        // 文字就会越过车道边界压到下一行上
+        val probe = layoutOf(SAMPLE_COMMENT)
+        val lineHeight = probe.size.height.toFloat()
+        val laneHeight = lineHeight * 1.32f + 3.dp.toPx()
+        val fixedLine = lineHeight * 1.32f
+        val fixedRows = DanmakuLayout.FIXED_ROWS
+        val scrollTop = topBound + fixedRows * fixedLine
+        val scrollBottom = areaBottom - fixedRows * fixedLine
+        val laneCount = (((scrollBottom - scrollTop) / laneHeight).toInt()).coerceIn(1, 10)
 
-                DanmakuLayout.FIXED_BOTTOM_LANE ->
-                    drawText(layout, topLeft = Offset((width - textWidth) / 2f, size.height * areaRatio - laneHeight))
+        val placed = DanmakuLayout.place(
+            comments = comments,
+            positionMs = positionMs,
+            laneCount = laneCount,
+            viewportWidth = width,
+            widthOf = { layoutOf(it).size.width.toFloat() },
+        )
 
-                else -> {
-                    val x = width - item.progress * (width + textWidth)
-                    drawText(layout, topLeft = Offset(x, topInset + item.lane * laneHeight))
+        clipRect(left = leftBound, top = topBound, right = rightBound, bottom = areaBottom) {
+            for (item in placed) {
+                val layout = layoutOf(item.comment)
+                val textWidth = layout.size.width.toFloat()
+                val top = when (item.lane) {
+                    DanmakuLayout.FIXED_TOP_LANE -> topBound + item.fixedRow * fixedLine
+                    DanmakuLayout.FIXED_BOTTOM_LANE -> areaBottom - (item.fixedRow + 1) * fixedLine
+                    else -> scrollTop + item.lane * laneHeight
                 }
+                val left = when (item.lane) {
+                    DanmakuLayout.FIXED_TOP_LANE, DanmakuLayout.FIXED_BOTTOM_LANE -> leftBound + (width - textWidth) / 2f
+                    else -> rightBound - item.progress * (width + textWidth)
+                }
+                // 没进画、或已经出画的，画了也是白画
+                if (left > rightBound || left + textWidth < leftBound) continue
+                drawText(layout, topLeft = Offset(left, top))
             }
         }
     }
 }
 
+/** 弹幕区里排几条车道（字号反推的基准）。 */
+private const val DANMAKU_LANES = 10f
+
 /** B 站颜色是不带 alpha 的 24 位 RGB，这里取回它自己的 alpha（通常是 FF）。 */
 private fun Int.alphaByte(): Float = ((this ushr 24) and 0xFF) / 255f
+
+/** 只用来量一个标准字高（行距的基准），不参与渲染。 */
+private val SAMPLE_COMMENT = DanmakuComment(progressMs = 0, text = "测", mode = 1)

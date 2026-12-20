@@ -49,7 +49,10 @@ object DiagServer {
         start()
     }
 
-    private fun serve(client: Socket) {
+    // 客户端随时可能半路断掉（浏览器刷新、健康检查探测、扫码工具扫一下就关）。
+    // 早期这里没有兜底，写 socket 抛 Broken pipe 会变成未捕获异常，
+    // 非主线程未捕获异常会直接杀掉整个进程——用户在播放页点一下「评论」就闪退过一次。
+    private fun serve(client: Socket) = runCatching {
         client.use { socket ->
             socket.soTimeout = 4_000
             val requestLine = runCatching {
@@ -76,6 +79,8 @@ object DiagServer {
                 flush()
             }
         }
+    }.onFailure {
+        Diag.log("diag", "连接中断: ${it::class.simpleName}")
     }
 
     private fun html(report: String): String = """

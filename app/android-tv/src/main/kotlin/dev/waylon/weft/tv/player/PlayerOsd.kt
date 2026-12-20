@@ -12,8 +12,6 @@ package dev.waylon.weft.tv.player
  */
 enum class OsdSlot {
     PlayPause,
-    SeekBack,
-    SeekForward,
     Quality,
     Speed,
     Subtitle,
@@ -39,17 +37,17 @@ object PlayerOsd {
     fun slots(flags: OsdFlags): List<OsdSlot> = buildList {
         // 播放/暂停放最左：遥控器连按左键就能盲按到
         add(OsdSlot.PlayPause)
-        add(OsdSlot.SeekBack)
-        add(OsdSlot.SeekForward)
+        // 不再放 ±10 秒按钮：进度条本身就能拖，手机上还有左右三分之一双击快进/快退，
+        // 摆两个按钮只占地方。遥控器侧仍保留 ← → 键，不需要按钮充当遥控器的键盘。
         add(OsdSlot.Quality)
         add(OsdSlot.Speed)
         if (flags.hasSubtitles) add(OsdSlot.Subtitle)
         add(OsdSlot.Aspect)
-        if (flags.hasDanmaku) {
-            add(OsdSlot.DanmakuToggle)
-            // 样式面板只在弹幕开着时才有意义；关着弹幕去调字号是空操作
-            if (flags.danmakuEnabled) add(OsdSlot.DanmakuStyle)
-        }
+        // 弹幕开关常驻：B 站点播几乎都有弹幕，而"弹幕还没加载出来时按钮不存在"
+        // 会让用户以为这版根本没有弹幕开关。打开时再拉一遍数据即可。
+        add(OsdSlot.DanmakuToggle)
+        // 样式面板只在弹幕开着时才有意义；关着弹幕去调字号是空操作
+        if (flags.danmakuEnabled) add(OsdSlot.DanmakuStyle)
         add(OsdSlot.Exit)
     }
 
@@ -62,7 +60,6 @@ object PlayerOsd {
         aspectText: String,
     ): String = when (slot) {
         OsdSlot.PlayPause -> if (flags.playing) "暂停" else "播放"
-        OsdSlot.SeekBack, OsdSlot.SeekForward -> "10 秒"
         OsdSlot.Quality -> "清晰度 $qualityText"
         OsdSlot.Speed -> "倍速 $speedText"
         OsdSlot.Subtitle -> if (flags.subtitleOn) "字幕 开" else "字幕 关"

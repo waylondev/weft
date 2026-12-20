@@ -104,11 +104,24 @@ class PlayerKeyRouterTest {
     }
 
     @Test
-    fun `vertical keys reveal the control bar when no panel is open`() {
+    fun `vertical keys zap between videos while controls are hidden`() {
+        // 看片状态下上下键 = 换视频（电视换台手感），不再只是"把控制条叫出来"
         val down = route(RemoteKey.Down, idle)
-        assertTrue(down.state.controlsVisible, "看不见控制条时按下键，先把控制条叫出来")
+        assertEquals(PlayerCommand.SwitchVideo(1), down.command)
         assertTrue(down.interacted)
-        assertEquals(0, down.state.controlIndex, "空列表也停在 0，不能变成 -1")
+        assertFalse(down.state.controlsVisible, "换视频不该顺手把控制条拉出来挡画面")
+
+        val up = route(RemoteKey.Up, idle)
+        assertEquals(PlayerCommand.SwitchVideo(-1), up.command)
+    }
+
+    @Test
+    fun `vertical keys walk the control bar when it is visible`() {
+        val bar = idle.copy(controlsVisible = true, controlCount = 4, controlIndex = 1)
+        val down = route(RemoteKey.Down, bar)
+        assertEquals(2, down.state.controlIndex)
+        assertNull(down.command)
+        assertEquals(0, route(RemoteKey.Up, idle.copy(controlsVisible = true)).state.controlIndex)
     }
 
     @Test

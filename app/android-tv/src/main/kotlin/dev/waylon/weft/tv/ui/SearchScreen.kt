@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -35,10 +36,12 @@ import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -87,6 +90,19 @@ fun SearchScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val keyboard = LocalSoftwareKeyboardController.current
     var inputFocused by remember { mutableStateOf(false) }
+    val gridState = rememberLazyGridState()
+
+    // 滑到接近底部自动续一页：翻页按钮只当自动加载失败时的兜底。
+    // 手机用户不会为了"下一页"专门去点按钮，电视端更是要按十几次方向键。
+    LaunchedEffect(gridState) {
+        snapshotFlow {
+            val info = gridState.layoutInfo
+            (info.visibleItemsInfo.lastOrNull()?.index ?: -1) to info.totalItemsCount
+        }.collect { (last, total) ->
+            val snapshot = vm.state.value
+            if (!snapshot.loadingMore && snapshot.hasMore && last >= total - 8) vm.loadMore()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -289,6 +305,7 @@ fun SearchScreen(
                 Spacer(Modifier.height(14.dp))
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(WeftDimen.PosterWidth + 12.dp),
+                    state = gridState,
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(bottom = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),

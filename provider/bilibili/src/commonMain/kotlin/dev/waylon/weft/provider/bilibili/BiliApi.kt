@@ -21,6 +21,8 @@ import kotlinx.coroutines.coroutineScope
 /** 列表页需要的字段，刻意扁平。 */
 internal data class BiliVideo(
     val bvid: String,
+    /** 稿件号。播放进度上报（heartbeat）必须带它，列表接口里叫 aid（收藏夹里叫 id）。 */
+    val aid: Long? = null,
     val title: String,
     val cover: String,
     val owner: String,
@@ -377,6 +379,7 @@ internal class BiliApi(private val http: WeftHttp) {
                 ?: (node["owner"] as? JsonObject)?.string("name")
             BiliVideo(
                 bvid = bvid,
+                aid = node.long("aid"),
                 title = title,
                 cover = cover.orEmpty().replace("http://", "https://"),
                 owner = owner.orEmpty(),
@@ -387,6 +390,125 @@ internal class BiliApi(private val http: WeftHttp) {
                 cid = history?.long("cid"),
                 progressSec = node.int("progress"),
             )
+        }
+    }
+
+    /**
+     * 观看进度上报（heartbeat）。
+     *
+     * 不上报的话，「在电视上看了一半」这件事只有本机知道：手机端的历史是空的，
+     * 换台电视也续不上。这里把进度写回账号云端，和网页端看片是一个行为。
+     *
+     * csrf 必须带（服务端校验 Origin+csrf），否则会被当成匿名请求丢掉。
+     * 任何失败都只是少一条历史，绝不该影响播放，所以整段 runCatching 静默。
+     */
+    suspend fun heartbeat(
+        bvid: String,
+        aid: Long,
+        cid: Long,
+        progressSec: Int,
+        durationSec: Int,
+    ): Boolean {
+        if (!hasSession) return false
+        val csrf = cookieValue("bili_jct") ?: return false
+        val sec = progressSec.coerceAtLeast(0).toLong()
+        val now = nowSec()
+        val uid = cookieValue("DedeUserID")
+        // 最小心跳：文档里能跑通的最小集合就是这四个参数。
+        val minimal = "aid=$aid&bvid=$bvid&played_time=$sec&csrf=$csrf"
+        // 完整心跳：网页播放器实际发的字段，补了 cid / mid / realtime / play_type。
+        val full = buildString {
+            append(minimal)
+            append("&cid=").append(cid)
+            if (uid != null) append("&mid=").append(uid)
+            append("&real_played_time=").append(sec)
+            append("&realtime=").append(sec)
+            append("&start_ts=").append(now - sec)
+            append("&type=3&dt=2&play_type=0")
+        }
+        return runCatching {
+            log.w {
+                "heartbeat 诊断 cookieKeys=" +
+                    session.orEmpty().split(";").map { it.trim().substringBefore('=') }.joinToString(",") +
+                    " csrfLen=${csrf.length} aid=$aid"
+            }
+            for ((label, body) in listOf("minimal" to minimal, "full" to full)) {
+                val text = http.postForm("$API/x/click-interface/web/heartbeat", body, heartbeatHeaders(bvid))
+                val res = root(text)
+                val code = res.int("code") ?: -1
+                log.w {
+                    "heartbeat $label aid=$aid cid=$cid ${sec}s/${durationSec}s code=$code " +
+                        "msg=${res.string("message")}"
+                }
+                if (code == 0) return@runCatching true
+            }
+            false
+        }.getOrElse { failure ->
+            log.w { "heartbeat 异常 bvid=$bvid ${failure.message}" }
+            false
+        }
+    }
+
+    /**
+     * 心跳必须带 Origin：服务端拿 Referer + Origin + csrf 三者一起校验，
+     * 少一个就回 -400（请求错误），看着像参数问题、其实是跨站校验没过。
+     */
+    private suspend fun heartbeatHeaders(bvid: String): Map<String, String> = headers() + mapOf(
+        "Origin" to "https://www.bilibili.com",
+        // Referer 落到具体视频页：服务端拿它和 csrf 一起校验来源
+        "Referer" to "https://www.bilibili.com/video/$bvid",
+    )
+
+    /** 从 Cookie 里取一个字段（SESSDATA / bili_jct / DedeUserID 都是这么读的）。 */
+    private fun cookieValue(name: String): String? = session
+        ?.split(";")
+        ?.map { it.trim() }
+        ?.firstOrNull { it.startsWith("$name=") }
+        ?.substringAfter('=')
+        ?.takeIf { it.isNotBlank() && it != "0" }
+
+    /** 从 Cookie 里取 bili_jct，它就是网页端的 csrf。 */
+    private fun csrfToken(): String? = session
+        ?.split(";")
+        ?.map { it.trim() }
+        ?.firstOrNull { it.startsWith("bili_jct=") }
+        ?.substringAfter('=')
+        ?.takeIf { it.isNotBlank() }
+
+    /**
+     * 点赞 / 取消点赞。
+     *
+     * `like=1` 点赞、`like=2` 取消。写接口必须有 csrf（bili_jct），
+     * 并且要把 Origin/Referer 指到视频页，否则 Web 端接口一律 -400。
+     */
+    suspend fun like(aid: Long, liked: Boolean): Boolean {
+        val csrf = csrfToken() ?: return false
+        val body = http.postForm(
+            "$API/x/v2/view/like",
+            body = "aid=$aid&like=" + (if (liked) "1" else "2") + "&csrf=$csrf",
+            headers = headers() + mapOf(
+                "Origin" to "https://www.bilibili.com",
+                "Referer" to "https://www.bilibili.com/video/av$aid",
+            ),
+            timeoutMs = 10_000,
+        )
+        val root = root(body)
+        val code = root.int("code") ?: -1
+        log.w { "like aid=$aid liked=$liked code=$code" }
+        return code == 0
+    }
+
+    /** 当前用户是否已点赞这条视频；未登录直接 null。 */
+    suspend fun liked(aid: Long): Boolean? {
+        val mid = me()?.mid ?: return null
+        val body = http.getText("$API/x/v2/view?aid=$aid", headers())
+        val root = root(body)
+        val data = root["data"] as? JsonObject ?: return null
+        val relation = data["relation"] as? JsonObject ?: return null
+        // relation.like 是 0/1；字段缺失说明登录态不被认
+        return when (val value = relation.int("like")) {
+            null -> null
+            else -> value == 1
         }
     }
 
@@ -442,6 +564,7 @@ internal class BiliApi(private val http: WeftHttp) {
             if (title.isBlank()) return@mapNotNull null
             BiliVideo(
                 bvid = bvid,
+                aid = node.long("id"),
                 title = title,
                 cover = node.string("cover").orEmpty().replace("http://", "https://"),
                 owner = (node["upper"] as? JsonObject)?.string("name").orEmpty(),
@@ -460,20 +583,11 @@ internal class BiliApi(private val http: WeftHttp) {
     }
 
     /**
-     * 弹幕。`list.so` 一次给整段视频（上限约 1200-1500 条），对电视端足够：
-     * 分 P 视频每 P 一个 cid，天然对齐。
-     */
-    suspend fun danmaku(cid: Long): List<dev.waylon.weft.core.model.DanmakuComment> {
-        val body = http.getText(
-            "$API/x/v1/dm/list.so?oid=$cid",
-            headers = headers() + mapOf("Referer" to "https://www.bilibili.com"),
-            timeoutMs = 12_000,
-        )
-        return BiliDanmakuParser.parse(body)
-    }
-
-    /**
-     * 分段弹幕：每段 6 分钟，长视频不再被 `list.so` 截断。
+     * 分段弹幕：每段 6 分钟，是唯一在用的弹幕通道。
+     *
+     * 老的整段 XML 接口 `list.so` 已经不带 `Content-Encoding: gzip`，而是 **deflate**；
+     * OkHttp 只对 gzip 透明解压，所以短于 6 分钟的片子走那条路拿到的永远是压缩字节、
+     * 解析必然失败——表现就是"弹幕一片空白"。分段接口是 protobuf、不压缩，稳定得多。
      *
      * 每段独立失败：上游偶发 5xx 时宁可少一段弹幕，也不能让整个播放页拿不到弹幕。
      * 分段数按视频时长算，上限 [MAX_SEGMENTS]——两小时以上的片子再往后拉收益极低，
@@ -486,15 +600,13 @@ internal class BiliApi(private val http: WeftHttp) {
             (1..segments).chunked(SEGMENT_CONCURRENCY).flatMap { batch ->
                 batch.map { index ->
                     async {
-                        runCatching { segment(cid, index) }.getOrDefault(emptyList())
+                        runCatching { segment(cid, index) }
+                            .onFailure { log.w { "dm seg $index 失败: ${it::class.simpleName} ${it.message}" } }
+                            .getOrDefault(emptyList())
                     }
                 }.awaitAll()
             }
         }.flatten()
-        if (merged.isEmpty()) {
-            // 全段都失败时退回整段 XML：有弹幕总比没有强
-            return runCatching { danmaku(cid) }.getOrDefault(emptyList())
-        }
         return merged.distinctBy { it.progressMs to it.text }.sortedBy { it.progressMs }
     }
 
@@ -636,6 +748,7 @@ internal class BiliApi(private val http: WeftHttp) {
         val pubdate = data.long("pubdate")
         return BiliVideo(
             bvid = bvid,
+            aid = data.long("aid"),
             title = data.string("title").orEmpty(),
             cover = data.string("pic").orEmpty().replace("http://", "https://"),
             owner = (data["owner"] as? JsonObject)?.string("name").orEmpty(),
@@ -856,6 +969,7 @@ internal class BiliApi(private val http: WeftHttp) {
             val bvid = node.string("bvid")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             BiliVideo(
                 bvid = bvid,
+                aid = node.long("aid"),
                 title = node.string("title").orEmpty().replace("<em class=\"keyword\">", "").replace("</em>", ""),
                 cover = node.string("pic").orEmpty().replace("http://", "https://"),
                 owner = (node["owner"] as? JsonObject)?.string("name").orEmpty(),
@@ -923,6 +1037,16 @@ internal class BiliApi(private val http: WeftHttp) {
         private const val PASSPORT = "https://passport.bilibili.com"
         private const val LIVE_API = "https://api.live.bilibili.com"
         private const val KEY_TTL_MS = 6 * 60 * 60 * 1000L
+
+        /**
+         * 播放进度上报的两个候选端点，按序尝试，第一个 code=0 就停。
+         * 网页端走 click-interface 的那条（带 csrf 的正式心跳），
+         * /x/v2/history/report 是客户端历史接口，作兜底——两条都不会写弹幕或评论。
+         */
+        private val HEARTBEAT_PATHS = listOf(
+            "/x/click-interface/web/heartbeat",
+            "/x/v2/history/report",
+        )
 
         /** 网页端 appkey，只用于 oauth2 refresh_token 换 cookie，不做签名用途。 */
         private const val WEB_CLIENT_ID = "783bbb7264451d82"

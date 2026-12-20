@@ -54,6 +54,39 @@ class DanmakuLayoutTest {
     }
 
     @Test
+    fun fixedCommentsStackIntoDifferentRowsInsteadOfOverlapping() {
+        val top = (1..3).map { DanmakuComment(progressMs = 1_000, text = "顶$it", mode = 5) }
+        val placed = DanmakuLayout.place(top, positionMs = 1_100, laneCount = 6)
+
+        // 行数有限：宁可不画，也不要三条顶部弹幕叠在同一行上
+        assertEquals(DanmakuLayout.FIXED_ROWS, placed.size)
+        assertEquals(DanmakuLayout.FIXED_ROWS, placed.map { it.fixedRow }.toSet().size)
+    }
+
+    @Test
+    fun fixedRowIsReusedAfterHold() {
+        val top = (1..2).map { DanmakuComment(progressMs = 1_000, text = "顶$it", mode = 5) }
+        val later = DanmakuComment(progressMs = 1_000 + DanmakuLayout.FIXED_HOLD_MS, text = "后来的", mode = 5)
+        val placed = DanmakuLayout.place(
+            comments = top + later,
+            positionMs = 1_000 + DanmakuLayout.FIXED_HOLD_MS,
+            laneCount = 6,
+        )
+        assertEquals(listOf("后来的"), placed.map { it.comment.text })
+    }
+
+    @Test
+    fun expiredFixedCommentIsNotDrawn() {
+        val top = DanmakuComment(progressMs = 1_000, text = "顶部", mode = 5)
+        val placed = DanmakuLayout.place(
+            comments = listOf(top),
+            positionMs = 1_000 + DanmakuLayout.FIXED_HOLD_MS,
+            laneCount = 6,
+        )
+        assertTrue(placed.isEmpty())
+    }
+
+    @Test
     fun progressRunsFromZeroToOne() {
         val placed = DanmakuLayout.place(listOf(scroll(0, "x")), positionMs = 0, laneCount = 4).single()
         assertEquals(0f, placed.progress)
@@ -68,5 +101,33 @@ class DanmakuLayoutTest {
     @Test
     fun zeroLanesIsSafe() {
         assertTrue(DanmakuLayout.place(listOf(scroll(1_000, "x")), 1_000, 0).isEmpty())
+    }
+
+    @Test
+    fun wideCommentsDoNotOverlapInTheSameLane() {
+        // 有真实宽度时：前一条很宽，刚入场 0.2 秒就再塞一条同样宽的进来，
+        // 两条会叠字——几何判定必须拒绝第二条，而不是把它放到同一车道
+        val comments = listOf(scroll(0, "很宽的弹幕"), scroll(200, "很宽的弹幕"))
+        val placed = DanmakuLayout.place(
+            comments = comments,
+            positionMs = 400,
+            laneCount = 1,
+            viewportWidth = 1_000f,
+            widthOf = { 400f },
+        )
+        assertEquals(1, placed.size)
+    }
+
+    @Test
+    fun laneIsReusableOnceThePreviousRightEdgeHasClearedTheEntry() {
+        val comments = listOf(scroll(0, "前"), scroll(3_000, "后"))
+        val placed = DanmakuLayout.place(
+            comments = comments,
+            positionMs = 3_100,
+            laneCount = 1,
+            viewportWidth = 1_000f,
+            widthOf = { 100f },
+        )
+        assertEquals(listOf("前", "后"), placed.map { it.comment.text }.sorted())
     }
 }

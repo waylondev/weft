@@ -37,6 +37,11 @@ class SettingsViewModel(private val store: WeftStore) : ViewModel() {
         viewModelScope.launch { store.updateSettings { it.copy(autoplayNext = !it.autoplayNext) } }
     }
 
+    /** 弹幕总开关：关掉后进任何视频都不拉弹幕；播放页里仍可临时打开。 */
+    fun toggleDanmaku() {
+        viewModelScope.launch { store.updateSettings { it.copy(danmakuEnabled = !it.danmakuEnabled) } }
+    }
+
     fun clearHistory() {
         viewModelScope.launch { store.clearHistory() }
     }

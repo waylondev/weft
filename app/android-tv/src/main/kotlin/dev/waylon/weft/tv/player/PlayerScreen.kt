@@ -19,10 +19,15 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -75,6 +80,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -119,6 +125,8 @@ fun PlayerScreen(
     request: PlayerRequest,
     onExit: () -> Unit,
     onPlayNext: (PlayerRequest) -> Unit = {},
+    /** 换一个视频（上一个/下一个）：由外层把 MediaItem 组装成新的播放请求。 */
+    onSwitch: (dev.waylon.weft.core.model.MediaItem) -> Unit = {},
 ) {
     val vm: PlayerViewModel = viewModel(
         key = "player-${request.mediaId}-${request.episodeId}",
@@ -151,6 +159,7 @@ fun PlayerScreen(
     // 锁定的内置字幕轨语言。多语言轨的片子必须记住选了哪条，否则面板里会同时好几个勾
     var embeddedSubtitleLanguage by remember { mutableStateOf<String?>(null) }
     var renderedHeight by remember { mutableIntStateOf(0) }
+    var renderedWidth by remember { mutableIntStateOf(0) }
     var controlIndex by remember { mutableIntStateOf(0) }
     var panelIndex by remember { mutableIntStateOf(0) }
     var lastInteraction by remember { mutableLongStateOf(0L) }
@@ -184,6 +193,28 @@ fun PlayerScreen(
         panelIndex = 0
         controlsVisible = true
         lastInteraction = System.currentTimeMillis()
+    }
+
+    /**
+     * 换视频：队列里取上/下一个，切完把结果打到 HUD 上。
+     * 用户按了上下键必须立刻见到反馈（片名 + 正在解析），否则会以为按键没生效又连按好几下。
+     */
+    fun switchVideo(delta: Int) {
+        val target = vm.switchTarget(delta)
+        if (target == null) {
+            hudHeadline = if (delta > 0) "队列已经到底了" else "已经是第一个"
+            hudLastText = "换一个方向试试"
+            hudText = hudLastText
+            hudKey++
+            return
+        }
+        // HUD 是「大字 + 右侧小字」两段：切换的标题放左边，方向放右边，
+        // 少写 hudLastText 就会留下上一帧的 "--:--"，看着像数据没加载。
+        hudHeadline = target.title
+        hudLastText = if (delta > 0) "下一个" else "上一个"
+        hudText = hudLastText
+        hudKey++
+        onSwitch(target)
     }
 
     fun saveAndExit() {
@@ -287,8 +318,6 @@ fun PlayerScreen(
     val actions = PlayerOsd.slots(osdFlags).map { slot ->
         val icon = when (slot) {
             OsdSlot.PlayPause -> if (playWhenReady) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
-            OsdSlot.SeekBack -> Icons.Rounded.FastRewind
-            OsdSlot.SeekForward -> Icons.Rounded.FastForward
             OsdSlot.Quality -> Icons.Rounded.HighQuality
             OsdSlot.Speed -> Icons.Rounded.Speed
             OsdSlot.Subtitle -> Icons.Rounded.Subtitles
@@ -301,12 +330,10 @@ fun PlayerScreen(
             icon = icon,
             label = PlayerOsd.label(slot, osdFlags, qualityText, speedText, aspectText),
             primary = slot == OsdSlot.PlayPause,
-            trailing = slot != OsdSlot.PlayPause && slot != OsdSlot.SeekBack && slot != OsdSlot.SeekForward,
+            trailing = slot != OsdSlot.PlayPause,
         ) {
             when (slot) {
                 OsdSlot.PlayPause -> togglePlay()
-                OsdSlot.SeekBack -> seekBy(-10_000)
-                OsdSlot.SeekForward -> seekBy(10_000)
                 OsdSlot.Quality -> openPanel(Panel.Quality)
                 OsdSlot.Speed -> openPanel(Panel.Speed)
                 OsdSlot.Subtitle -> openPanel(Panel.Subtitle)
@@ -430,7 +457,13 @@ fun PlayerScreen(
             bufferedMs = exo.bufferedPosition
             if (exo.duration > 0) durationMs = exo.duration
             playWhenReady = exo.playWhenReady
-            renderedHeight = exo.videoFormat?.height ?: renderedHeight
+            // videoFormat 在部分软解路径上一直是 null，videoSize 才是"真实出画尺寸"，
+            // 弹幕要限制在画面内就得靠它
+            val size = exo.videoSize
+            if (size.width > 0 && size.height > 0) {
+                renderedWidth = size.width
+                renderedHeight = size.height
+            }
             buffering = exo.playbackState == Player.STATE_BUFFERING
             vm.updatePosition(positionMs)
             tickCount++
@@ -447,8 +480,19 @@ fun PlayerScreen(
             if (next != null) {
                 onPlayNext(next)
             } else {
-                ended = true
-                controlsVisible = true
+                // 单集视频：接上相关推荐，做到"看完这条继续看下一条"，
+                // 而不是黑屏停住让用户自己按键。设置里关掉连播就直接给结果页。
+                val follow = vm.autoplayTarget()
+                if (follow != null) {
+                    hudHeadline = follow.title
+                    hudLastText = "连播"
+                    hudText = hudLastText
+                    hudKey++
+                    onSwitch(follow)
+                } else {
+                    ended = true
+                    controlsVisible = true
+                }
             }
         },
     )
@@ -488,6 +532,7 @@ fun PlayerScreen(
                 is PlayerCommand.Seek -> seekBy(command.deltaMs)
                 is PlayerCommand.PickPanelItem -> entries.getOrNull(command.index)?.onPick()
                 is PlayerCommand.ClickControl -> current.getOrNull(command.index)?.onClick()
+                is PlayerCommand.SwitchVideo -> switchVideo(command.delta)
                 null -> Unit
             }
             true
@@ -531,6 +576,13 @@ fun PlayerScreen(
         }
     }
 
+    // 进播放页先给一次按键说明：电视上没有任何教程，按键就是唯一入口。
+    LaunchedEffect(Unit) {
+        hudHeadline = "↑ ↓ 换视频"
+        hudText = "← → 快退/快进 · 返回键退出"
+        hudKey++
+    }
+
     LaunchedEffect(panel) {
         if (panel != null) {
             val current = panelEntries.indexOfFirst { it.selected }
@@ -539,16 +591,14 @@ fun PlayerScreen(
     }
 
     // 返回键和遥控器走同一套判定，避免两处规则漂移（一处改了另一处忘了）
+    // 返回键语义：面板开着 → 关面板；否则 → 直接退出播放。
+    // 以前的实现在「控制条可见」时只是把控制条收起来，用户按了返回画面还在放，
+    // 观感就是"返回键没反应"，只能再按一次。电视和遥控器上这都是最容易让人恼火的一类。
     BackHandler {
-        val result = PlayerKeyRouter.route(
-            key = RemoteKey.Back,
-            state = PlayerKeyState(controlsVisible = controlsVisible, panelOpen = panel != null),
-        )
-        if (!result.consumed) {
-            saveAndExit()
+        if (panel != null) {
+            panel = null
         } else {
-            controlsVisible = result.state.controlsVisible
-            if (!result.state.panelOpen && panel != null) panel = null
+            saveAndExit()
         }
     }
 
@@ -565,6 +615,9 @@ fun PlayerScreen(
     // 底栏展开时，落在底栏那块区域的横拖属于「拖进度条」，不该再触发视频层的横扫快进：
     // 实测两者同时生效，手指按在轨道上滑动，画面却在跳「+53 秒」，进度条纹丝不动。
     var dragInBottomBar by remember { mutableStateOf(false) }
+    // 从最左边（8% 宽以内）向右划 = 返回上一页。手机上这是肌肉记忆，
+    // 也解决了"左上角小圆钮在大屏手机上不好点"的问题。
+    var dragFromLeftEdge by remember { mutableStateOf(false) }
     val gestureModifier = Modifier
         .pointerInput(Unit) {
             detectTapGestures(
@@ -602,6 +655,7 @@ fun PlayerScreen(
                     }
                     // 底栏高度约 190dp（进度条 + 一行按钮 + 内边距），留 200dp 的保守边界
                     dragInBottomBar = controlsVisible && offset.y > size.height - 200.dp.toPx()
+                    dragFromLeftEdge = offset.x < size.width * 0.08f
                 },
                 onDrag = { change, amount ->
                     if (dragInBottomBar) return@detectDragGestures
@@ -643,6 +697,14 @@ fun PlayerScreen(
                     lastInteraction = System.currentTimeMillis()
                 },
                 onDragEnd = {
+                    if (dragFromLeftEdge && dragAxis == 1 && dragAccum > size.width * 0.12f) {
+                        dragFromLeftEdge = false
+                        dragAccum = 0f
+                        dragAxis = 0
+                        saveAndExit()
+                        return@detectDragGestures
+                    }
+                    dragFromLeftEdge = false
                     if (dragInBottomBar) {
                         dragInBottomBar = false
                         dragAccum = 0f
@@ -698,6 +760,29 @@ fun PlayerScreen(
         // 单独放一层透明 Box 承接手势，控制层再叠在它之上，两层各司其职。
         Box(modifier = Modifier.fillMaxSize().then(gestureModifier))
 
+        // 长按加速：按住画面不放 → 2 倍速，松手恢复。
+        // 单独一层、不消费按下事件，所以单击唤出控制条、拖动调进度都不受影响。
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(speed) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val longPress = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                        longPress.consume()
+                        player?.setPlaybackSpeed(LONG_PRESS_SPEED)
+                        hudHeadline = "加速播放"
+                        hudLastText = "${formatSpeed(LONG_PRESS_SPEED)} · 松手恢复"
+                        hudText = hudLastText
+                        hudKey++
+                        controlsVisible = false
+                        waitForUpOrCancellation()
+                        player?.setPlaybackSpeed(speed)
+                        hudText = null
+                    }
+                },
+        )
+
         val customSubtitle = state.subtitleDocuments.getOrNull(customSubtitleIndex)
         if (customSubtitle != null && state.error == null) {
             SubtitleLayer(
@@ -706,18 +791,33 @@ fun PlayerScreen(
             )
         }
 
-        // 弹幕叠在画面之上、控制层之下：开控制条时它不该被挡住，也不该挡住按钮
+        // 弹幕叠在画面之上、控制层之下：开控制条时它不该被挡住，也不该挡住按钮。
+        // 还要限制在**画面**里：手机是 19.5:9、片源多是 16:9，左右各有黑边，
+        // 弹幕跑到黑边上会显得像是渲染越界（实际观感很差）。
         if (state.danmakuEnabled && state.danmaku.isNotEmpty() && state.error == null) {
-            DanmakuLayer(
-                comments = state.danmaku,
-                positionProvider = { player?.currentPosition ?: 0L },
-                fontScale = state.danmakuFontScale,
-                opacity = state.danmakuOpacity,
-                areaRatio = state.danmakuAreaRatio,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
-            )
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val containerW = constraints.maxWidth.toFloat()
+                val containerH = constraints.maxHeight.toFloat()
+                val (sideInsetPx, verticalInsetPx) = displayInsets(
+                    containerW = containerW,
+                    containerH = containerH,
+                    videoW = renderedWidth,
+                    videoH = renderedHeight,
+                    fit = aspectIndex == 0,
+                )
+                DanmakuLayer(
+                    comments = state.danmaku,
+                    positionProvider = { player?.currentPosition ?: 0L },
+                    fontScale = state.danmakuFontScale,
+                    opacity = state.danmakuOpacity,
+                    areaRatio = state.danmakuAreaRatio,
+                    // 用显式内缩而不是 Modifier.padding：绘制范围由这一层自己裁，
+                    // 不依赖外部布局是否按预期收缩
+                    sideInsetPx = sideInsetPx,
+                    topInsetPx = verticalInsetPx,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
 
         if (state.loading) LoadingPane(label = "正在解析播放地址…")
@@ -808,7 +908,6 @@ fun PlayerScreen(
                 title = shownTitle,
                 qualityLabel = qualityText,
                 isLive = state.isLive,
-                onExit = { saveAndExit() },
             )
         }
 
@@ -837,6 +936,9 @@ fun PlayerScreen(
             )
         }
 
+        // 播放页不再放常驻返回胶囊：遥控器/系统的返回键就是退出，触屏用户点画面唤出控制条、
+        // 底栏最后一格也是「退出」。左上角那枚圆钮在手机上和状态栏、弹幕挤在一起，
+        // 又挡焦点（进片时它先抢到焦点，按一下确定就退出），去掉更干净。
         // 快进/快退的中央提示：玻璃胶囊 + 弹性缩放
         val hudAlpha by animateFloatAsState(
             targetValue = if (hudText != null) 1f else 0f,
@@ -936,3 +1038,29 @@ private const val DOUBLE_TAP_ZONE = 0.32f
 
 /** 双击一次进退的毫秒数，和遥控器「左右键」同量级。 */
 private const val DOUBLE_TAP_SEEK_MS = 10_000L
+
+/** 长按画面时的临时倍速。松手回到用户自己选的倍速。 */
+private const val LONG_PRESS_SPEED = 2f
+
+/**
+ * 「适应」模式下视频画面相对容器的内边距（像素）。
+ *
+ * 用来把弹幕限制在真实画面里：片源 16:9、机器 19.5:9 时左右各有一条黑边，
+ * 弹幕冲进黑边会被当成渲染越界。拉伸/裁剪模式铺满，内边距为 0。
+ */
+private fun displayInsets(
+    containerW: Float,
+    containerH: Float,
+    videoW: Int,
+    videoH: Int,
+    fit: Boolean,
+): Pair<Float, Float> {
+    if (!fit || videoW <= 0 || videoH <= 0 || containerW <= 0f || containerH <= 0f) return 0f to 0f
+    val videoAspect = videoW.toFloat() / videoH
+    val boxAspect = containerW / containerH
+    return if (videoAspect > boxAspect) {
+        0f to (containerH - containerW / videoAspect) / 2f
+    } else {
+        (containerW - containerH * videoAspect) / 2f to 0f
+    }
+}
