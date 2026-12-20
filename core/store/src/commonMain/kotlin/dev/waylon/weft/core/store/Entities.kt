@@ -122,6 +122,13 @@ data class AppSettings(
     companion object {
         const val RECENT_SEARCH_LIMIT = 8
 
-        val DEFAULT_ENABLED_PROVIDERS: Set<String> = setOf("demo", "bili")
+        /**
+         * 首装只开 B 站这一个真源。
+         *
+         * 0.49 及以前这里带着 demo，结果新用户第一屏就是 Big Buck Bunny 那只兔子——
+         * 演示源本来是给「离线验证播放链路」用的，不该出现在片单里。现在它仍然内置、
+         * 仍然可手动打开（断网排查时有用），但默认关。
+         */
+        val DEFAULT_ENABLED_PROVIDERS: Set<String> = setOf("bili")
     }
 }

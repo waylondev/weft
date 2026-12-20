@@ -19,7 +19,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,7 +96,7 @@ fun WeftButton(
     ) {
         Row(
             modifier = Modifier
-                .background(fill, shape)
+                .background(buttonFill(tone, focused, fill), shape)
                 .border(1.dp, outline, shape)
                 .padding(horizontal = 26.dp)
                 .height(52.dp),
@@ -120,6 +122,24 @@ fun WeftButton(
         }
     }
 }
+
+/**
+ * 主按钮的填充。焦点态用薄荷→青的斜向渐变而不是一块平涂色：
+ * 大屏上平涂色块会显得像占位符，渐变加上下面 [FocusableSurface] 的抬升阴影，
+ * 才有「按下就能走」的实体感。Ghost 按钮保持单色，避免两个渐变互相抢。
+ */
+private fun buttonFill(tone: ButtonTone, focused: Boolean, solid: Color): Brush =
+    if (tone == ButtonTone.Primary) {
+        Brush.linearGradient(
+            colors = if (focused) {
+                listOf(WeftColors.Accent, WeftColors.Cyan)
+            } else {
+                listOf(WeftColors.Accent.copy(alpha = 0.16f), WeftColors.Accent.copy(alpha = 0.10f))
+            },
+        )
+    } else {
+        SolidColor(solid)
+    }
 
 @Composable
 fun MetaChip(text: String, modifier: Modifier = Modifier) {

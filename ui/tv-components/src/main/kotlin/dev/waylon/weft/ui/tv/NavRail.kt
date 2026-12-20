@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.waylon.weft.ui.tokens.LocalCompactUi
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftMotion
@@ -65,7 +66,12 @@ fun NavRail(
     val screenWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
     // 手机上 220dp 的导航占了近五分之一屏宽，字还是电视尺寸，观感"板报"。
     // 900dp 以下收到 196dp：五项目录仍然一行放得下，内容区多出 20dp。
+    // 手机上（UiScale<1）导航收成图标栏：816dp 宽的横屏里，220dp 的整列带文字导航
+    // 吃掉四分之一屏宽，内容区只剩一条窄带。电视上不折叠——遥控器横向移动成本高，
+    // 折叠会多出一次展开操作，那是桌面思维。
+    val compactRail = LocalCompactUi.current
     val railWidth = when {
+        compactRail -> WeftDimen.NavRailCollapsed
         screenWidthDp < 700 -> (screenWidthDp * 0.24f).dp
         screenWidthDp < 900 -> 196.dp
         else -> WeftDimen.NavRailWidth
@@ -121,14 +127,23 @@ fun NavRail(
             .padding(vertical = 36.dp),
     ) {
         // 品牌区
-        Column(Modifier.padding(start = 30.dp, bottom = 38.dp)) {
+        Column(
+            Modifier.padding(
+                start = if (compactRail) 0.dp else 30.dp,
+                bottom = if (compactRail) 30.dp else 38.dp,
+            ).then(if (compactRail) Modifier.fillMaxWidth() else Modifier),
+            horizontalAlignment = if (compactRail) Alignment.CenterHorizontally else Alignment.Start,
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "WEFT",
-                    style = WeftType.Title.copy(letterSpacing = 5.sp, fontSize = 20.sp),
+                    text = if (compactRail) "W" else "WEFT",
+                    style = WeftType.Title.copy(
+                        letterSpacing = if (compactRail) 0.sp else 5.sp,
+                        fontSize = 20.sp,
+                    ),
                     color = WeftColors.TextPrimary,
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(if (compactRail) 3.dp else 8.dp))
                 Box(
                     modifier = Modifier
                         .size(5.dp)
@@ -139,7 +154,7 @@ fun NavRail(
             Spacer(Modifier.height(10.dp))
             Box(
                 modifier = Modifier
-                    .width(28.dp)
+                    .width(if (compactRail) 18.dp else 28.dp)
                     .height(2.dp)
                     .background(
                         Brush.horizontalGradient(
@@ -153,7 +168,7 @@ fun NavRail(
             // 滑动高亮块（底色很轻，只作为「当前所在页」的落点）
             Box(
                 modifier = Modifier
-                    .padding(horizontal = 14.dp)
+                    .padding(horizontal = if (compactRail) 12.dp else 14.dp)
                     .offset(y = highlightOffset)
                     .fillMaxWidth()
                     .height(ITEM_HEIGHT)
@@ -195,6 +210,7 @@ fun NavRail(
                     NavRailItem(
                         item = item,
                         selected = item.key == selected,
+                        compact = compactRail,
                         onClick = { onSelect(item.key) },
                         onFocusChange = { focused ->
                             focusedKeyRaw = if (focused) item.key else null
@@ -205,12 +221,14 @@ fun NavRail(
         }
 
         Spacer(Modifier.weight(1f))
-        Text(
-            text = "MULTI-SOURCE\nTV CLIENT",
-            style = WeftType.Mono.copy(fontSize = 10.sp, letterSpacing = 1.5.sp, lineHeight = 15.sp),
-            color = WeftColors.TextDisabled.copy(alpha = 0.7f),
-            modifier = Modifier.padding(start = 30.dp),
-        )
+        if (!compactRail) {
+            Text(
+                text = "MULTI-SOURCE\nTV CLIENT",
+                style = WeftType.Mono.copy(fontSize = 10.sp, letterSpacing = 1.5.sp, lineHeight = 15.sp),
+                color = WeftColors.TextDisabled.copy(alpha = 0.7f),
+                modifier = Modifier.padding(start = 30.dp),
+            )
+        }
     }
 }
 
@@ -218,6 +236,7 @@ fun NavRail(
 private fun NavRailItem(
     item: NavItem,
     selected: Boolean,
+    compact: Boolean,
     onClick: () -> Unit,
     onFocusChange: (Boolean) -> Unit,
 ) {
@@ -250,7 +269,7 @@ private fun NavRailItem(
         modifier = Modifier
             .fillMaxWidth()
             .height(ITEM_HEIGHT)
-            .padding(horizontal = 14.dp)
+            .padding(horizontal = if (compact) 12.dp else 14.dp)
             .clip(RoundedCornerShape(12.dp))
             .onFocusChanged {
                 focused = it.isFocused
@@ -261,20 +280,22 @@ private fun NavRailItem(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(start = 20.dp, end = 16.dp),
+            .padding(start = if (compact) 0.dp else 20.dp, end = if (compact) 0.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = if (compact) Arrangement.Center else Arrangement.spacedBy(14.dp),
     ) {
         Icon(
             imageVector = item.icon,
-            contentDescription = null,
+            contentDescription = if (compact) item.label else null,
             tint = iconTint,
-            modifier = Modifier.size(21.dp),
+            modifier = Modifier.size(if (compact) 24.dp else 21.dp),
         )
-        Text(
-            text = item.label,
-            style = WeftType.Label.copy(fontSize = 16.sp, letterSpacing = 0.5.sp),
-            color = textColor.copy(alpha = labelAlpha),
-        )
+        if (!compact) {
+            Text(
+                text = item.label,
+                style = WeftType.Label.copy(fontSize = 16.sp, letterSpacing = 0.5.sp),
+                color = textColor.copy(alpha = labelAlpha),
+            )
+        }
     }
 }

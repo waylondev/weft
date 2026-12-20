@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -193,12 +194,39 @@ private val SUGGESTED_PLAYLISTS = listOf(
  * 放在 UI 而不是 ProviderDescriptor 里：这是「给用户看的卖点」，不是能力契约，
  * 由产品侧维护更合适；新源忘了写也只是少一行说明，不影响功能。
  */
+/**
+ * 内容质量档位。首屏观感几乎完全由「开了哪些源」决定，
+ * 与其让用户自己试出来哪个源画质烂，不如在启用前就说清楚。
+ * 只有 [Tier.Main] 会进默认体验；其余都是「你自己知道自己在干嘛」时才开。
+ */
+private enum class Tier(val label: String) {
+    Main("主源"),
+    Supplement("补充"),
+    Own("自建"),
+    Debug("仅调试"),
+}
+
+private val PROVIDER_TIER = mapOf(
+    "bili" to Tier.Main,
+    "archive" to Tier.Supplement,
+    "peertube" to Tier.Supplement,
+    "playlist" to Tier.Own,
+    "demo" to Tier.Debug,
+)
+
+private val TIER_COLOR = mapOf(
+    Tier.Main to WeftColors.Accent,
+    Tier.Supplement to WeftColors.Cyan,
+    Tier.Own to WeftColors.Violet,
+    Tier.Debug to WeftColors.TextDisabled,
+)
+
 private val PROVIDER_BLURB = mapOf(
     "bili" to "哔哩哔哩 · 分区、跨源搜索、多 P、扫码登录解锁 1080P",
-    "archive" to "Internet Archive · 公共领域老片与黑白电影，免登录",
-    "peertube" to "PeerTube · 联邦式开源平台，科技与教育创作者，免登录",
+    "archive" to "Internet Archive · 公共领域老片，画质参差，按需开",
+    "peertube" to "PeerTube · 联邦式开源平台，需要填实例地址",
     "playlist" to "M3U 播单 · 你自己导入的 IPTV / 直播列表",
-    "demo" to "演示源 · 无网络也能跑的本地样例，用来验证界面",
+    "demo" to "演示源 · 离线样例，画质低，只用来查播放链路",
 )
 
 /** 能力枚举 → 用户看得懂的中文。枚举名直接上屏是开发者视角，不是产品视角。 */
@@ -236,6 +264,21 @@ private fun ProviderRow(
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(name, style = WeftType.Title.copy(fontSize = 20.sp), color = WeftColors.TextPrimary)
+                    PROVIDER_TIER[id]?.let { tier ->
+                        Spacer(Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(TIER_COLOR.getValue(tier).copy(alpha = 0.14f))
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = tier.label,
+                                style = WeftType.Mono.copy(fontSize = 11.sp),
+                                color = TIER_COLOR.getValue(tier),
+                            )
+                        }
+                    }
                     PROVIDER_BLURB[id]?.let { blurb ->
                         Spacer(Modifier.width(14.dp))
                         Text(

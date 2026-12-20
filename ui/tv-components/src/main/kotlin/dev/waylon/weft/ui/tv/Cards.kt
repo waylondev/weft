@@ -56,8 +56,18 @@ fun PosterCard(
         val badge = item.badge
         if (item.live) {
             LiveBadge(modifier = Modifier.align(Alignment.TopEnd).padding(10.dp))
-        } else if (showBadge && badge != null && badge.isNotBlank()) {
-            Badge(text = badge, modifier = Modifier.align(Alignment.TopStart).padding(10.dp))
+        } else {
+            if (showBadge && badge != null && badge.isNotBlank()) {
+                Badge(text = badge, modifier = Modifier.align(Alignment.TopStart).padding(10.dp))
+            }
+            // 时长角标：卡片上最该被一眼看到的其实是「这条有多长」，
+            // 没有它，一屏海报墙就只是一堆图，看不出哪个是正片哪个是切片。
+            item.durationMs?.takeIf { it > 0 }?.let {
+                DurationBadge(
+                    ms = it,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                )
+            }
         }
 
         Column(
@@ -203,6 +213,28 @@ fun Badge(text: String, modifier: Modifier = Modifier) {
             .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
         Text(text = text, style = WeftType.Mono, color = WeftColors.TextSecondary)
+    }
+}
+
+/**
+ * 时长角标。时长未知时不显示——宁可少一个角标，也不要一个「--:--」。
+ * 超过一小时的按 h:mm:ss 给，避免「97:12」这种读不出量级写法。
+ */
+@Composable
+fun DurationBadge(ms: Long, modifier: Modifier = Modifier) {
+    val totalSec = (ms / 1000).coerceAtLeast(0)
+    val label = if (totalSec >= 3600) {
+        "%d:%02d:%02d".format(totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60)
+    } else {
+        "%d:%02d".format(totalSec / 60, totalSec % 60)
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color.Black.copy(alpha = 0.62f))
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+    ) {
+        Text(text = label, style = WeftType.Mono, color = Color.White.copy(alpha = 0.92f))
     }
 }
 

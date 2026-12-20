@@ -6,6 +6,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import dev.waylon.weft.ui.tokens.LocalCompactUi
 
 /**
  * 界面密度适配。
@@ -33,12 +34,18 @@ fun AdaptedDensity(content: @Composable () -> Unit) {
     val config = LocalConfiguration.current
     val base = LocalDensity.current
     val scale = uiScaleFor(config.screenHeightDp, config.screenWidthDp)
+    val compact = scale < 0.95f
     if (scale >= 0.999f) {
-        CompositionLocalProvider(LocalUiScale provides 1f, content = content)
+        CompositionLocalProvider(
+            LocalUiScale provides 1f,
+            LocalCompactUi provides compact,
+            content = content,
+        )
     } else {
         CompositionLocalProvider(
             LocalDensity provides Density(base.density * scale, base.fontScale),
             LocalUiScale provides scale,
+            LocalCompactUi provides compact,
             content = content,
         )
     }

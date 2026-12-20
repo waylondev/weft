@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -26,6 +27,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
@@ -41,6 +43,8 @@ fun FocusableSurface(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(WeftDimen.RadiusCard),
     focusScale: Float = WeftDimen.FocusScale,
+    focusElevation: Float = 14f,
+    liftDp: Dp = 4.dp,
     glow: Boolean = true,
     onFocused: (Boolean) -> Unit = {},
     focusRequester: FocusRequester? = null,
@@ -70,12 +74,28 @@ fun FocusableSurface(
         label = "restBorder",
     )
 
+    // 抬升：焦点态整体上移几 dp，配合下方阴影，画面才有「浮起来」的物理感。
+    // 纯放大的话，卡片只是在原地变大，看起来像缩放 bug 而不是被选中。
+    val lift by animateFloatAsState(
+        targetValue = if (focused) -liftDp.value else 0f,
+        animationSpec = WeftMotion.focus(),
+        label = "focusLift",
+    )
+    val elevation by animateFloatAsState(
+        targetValue = if (focused) focusElevation else 0f,
+        animationSpec = WeftMotion.focus(),
+        label = "focusElevation",
+    )
+
     Box(
         modifier = modifier
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
+                translationY = lift * density
             }
+            // 阴影画在裁剪之前：焦点时卡片真的投在背景上，而不是靠一圈描边硬撑。
+            .shadow(elevation = elevation.dp, shape = shape, clip = false)
             .drawBehind {
                 if (glow && ringAlpha > 0.01f) {
                     // 焦点外扩光晕：贴着卡片下沿散开，像被投影灯打亮
