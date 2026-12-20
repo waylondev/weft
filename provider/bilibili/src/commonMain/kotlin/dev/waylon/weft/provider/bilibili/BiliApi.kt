@@ -85,6 +85,16 @@ internal data class BiliCommentPage(
 )
 
 /** 收藏夹目录项。 */
+/** 历史一页：条目 + 上游 cursor（没有 cursor 时说明到底了）。 */
+internal data class BiliHistoryPage(
+    val videos: List<BiliVideo>,
+    val cursorMax: Long?,
+    val cursorViewAt: Long?,
+    val cursorBusiness: String?,
+) {
+    val hasMore: Boolean get() = cursorMax != null && videos.isNotEmpty()
+}
+
 internal data class BiliFolder(val id: Long, val title: String, val count: Int)
 
 internal data class BiliStream(
@@ -268,38 +278,99 @@ internal class BiliApi(private val http: WeftHttp) {
     /**
      * 观看历史。
      *
-     * 字段和搜索/收藏夹又不一样：UP 主叫 `author_name`，时长 `duration` 与进度 `progress`
-     * 都是秒，封面偶尔只给 `covers` 数组。逐项兜底解析，坏一条不影响整页。
+     * 走网页端现在真正在用的 cursor 端点：`/x/web-interface/history/cursor`，
+     * 分页靠 `max + view_at + business` 三元组而不是页码。旧端点 `/x/v2/history`
+     * 仍可用，作为兜底——两个端点字段名还不完全一样（`author_name` vs `owner.name`、
+     * 封面有时只给 `covers` 数组），所以解析全部按「能拿到就用」处理，坏一条不影响整页。
+     *
+     * 上游没有稳定的总数，返回空页即到底。
      */
-    suspend fun history(page: Int = 1, ps: Int = 20): List<BiliVideo> {
+    suspend fun history(
+        page: Int = 1,
+        ps: Int = 20,
+        cursorMax: Long? = null,
+        cursorViewAt: Long? = null,
+        cursorBusiness: String? = null,
+    ): BiliHistoryPage {
         requireSession("观看历史")
-        val body = http.getText("$API/x/v2/history?pn=$page&ps=$ps", headers())
-        val root = root(body)
-        when (root.int("code")) {
-            0 -> Unit
-            -101 -> throw ProviderError.AuthRequired("登录已过期，请重新扫码")
-            else -> throw ProviderError.UpstreamChanged("观看历史返回 ${root.int("code")}")
+        return historyPage(page, ps, cursorMax, cursorViewAt, cursorBusiness)
+    }
+
+    private suspend fun historyPage(
+        page: Int,
+        ps: Int,
+        cursorMax: Long?,
+        cursorViewAt: Long?,
+        cursorBusiness: String?,
+    ): BiliHistoryPage {
+        val query = buildString {
+            append("?search_type=archive&ps=").append(ps)
+            append("&max=").append(cursorMax ?: 0L)
+            if (cursorViewAt != null) append("&view_at=").append(cursorViewAt)
+            if (cursorBusiness != null) append("&business=").append(cursorBusiness)
         }
-        val data = root["data"] as? JsonObject ?: return emptyList()
-        val list = data["list"] as? JsonArray ?: return emptyList()
+        val body = http.getText("$API/x/web-interface/history/cursor$query", headers())
+        val root = root(body)
+        val code = root.int("code") ?: -1
+        if (code == -101) throw ProviderError.AuthRequired("登录已过期，请重新扫码")
+        // 老端点兜底：新版端点偶发返回空列表，直接用 v2 再试一次
+        val items = if (code == 0) parseHistoryItems(root) else emptyList()
+        val cursor = (root["data"] as? JsonObject)?.get("cursor") as? JsonObject
+        val nextMax = cursor?.long("max")
+        val nextViewAt = cursor?.long("view_at")
+        val nextBusiness = cursor?.string("business")
+        log.w {
+            "history page=$page code=$code items=${items.size} nextMax=$nextMax/cursor=$cursorMax"
+        }
+        if (items.isEmpty() && page == 1) {
+            return legacyHistoryPage(ps)
+        }
+        return BiliHistoryPage(
+            videos = items,
+            cursorMax = nextMax,
+            cursorViewAt = nextViewAt,
+            cursorBusiness = nextBusiness,
+        )
+    }
+
+    /** 旧端点：页码分页，没有 cursor；只在 cursor 端点给空时兜底一次。 */
+    private suspend fun legacyHistoryPage(ps: Int): BiliHistoryPage {
+        val body = runCatching { http.getText("$API/x/v2/history?pn=1&ps=$ps", headers()) }.getOrNull()
+            ?: return BiliHistoryPage(emptyList(), null, null, null)
+        val root = runCatching { root(body) }.getOrNull()
+            ?: return BiliHistoryPage(emptyList(), null, null, null)
+        val items = parseHistoryItems(root)
+        log.w { "history 旧端点兜底 items=${items.size}" }
+        return BiliHistoryPage(items, null, null, null)
+    }
+
+    private fun parseHistoryItems(root: JsonObject): List<BiliVideo> {
+        val data = root["data"] ?: return emptyList()
+        val list = when (data) {
+            is JsonArray -> data
+            is JsonObject -> data["list"] as? JsonArray ?: return emptyList()
+            else -> return emptyList()
+        }
         return list.mapNotNull { element ->
             val node = element as? JsonObject ?: return@mapNotNull null
             val bvid = node.string("bvid")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            // 合集/番剧条目 bvid 可能为空但给 uri，这里只处理普通稿件，避免点开黑洞
             val title = node.string("title").orEmpty().ifBlank { node.string("long_title").orEmpty() }
             if (title.isBlank()) return@mapNotNull null
             val cover = node.string("cover")?.takeIf { it.isNotBlank() }
                 ?: (node["covers"] as? JsonArray)?.firstOrNull()?.jsonPrimitive?.content
+            val history = node["history"] as? JsonObject
+            val owner = node.string("author_name")?.takeIf { it.isNotBlank() }
+                ?: (node["owner"] as? JsonObject)?.string("name")
             BiliVideo(
                 bvid = bvid,
                 title = title,
                 cover = cover.orEmpty().replace("http://", "https://"),
-                owner = node.string("author_name").orEmpty(),
+                owner = owner.orEmpty(),
                 durationSec = node.int("duration") ?: 0,
                 views = null,
                 category = null,
                 pubYear = node.long("view_at")?.let { epochToYear(it) },
-                cid = (node["history"] as? JsonObject)?.long("cid"),
+                cid = history?.long("cid"),
                 progressSec = node.int("progress"),
             )
         }

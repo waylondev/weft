@@ -257,11 +257,29 @@ class BiliProvider(
         return FeedPage(items = items, nextPage = if (items.size < 20) null else page + 1)
     }
 
+    /** 历史分页要靠上游 cursor（max + view_at + business），页码只是我们的对外契约。 */
+    private var historyCursor: Long? = null
+    private var historyViewAt: Long? = null
+    private var historyBusiness: String? = null
+
     override suspend fun history(page: Int): FeedPage {
-        val list = api.history(page)
-        val items = list.mapNotNull { runCatching { toItem(it) }.getOrNull() }
-        // 历史接口没有稳定的 total：返回空页即到底，不猜
-        return FeedPage(items = items, nextPage = if (items.isEmpty()) null else page + 1)
+        if (page <= 1) {
+            historyCursor = null
+            historyViewAt = null
+            historyBusiness = null
+        }
+        val data = api.history(
+            page = page,
+            cursorMax = historyCursor,
+            cursorViewAt = historyViewAt,
+            cursorBusiness = historyBusiness,
+        )
+        historyCursor = data.cursorMax
+        historyViewAt = data.cursorViewAt
+        historyBusiness = data.cursorBusiness
+        val items = data.videos.mapNotNull { runCatching { toItem(it) }.getOrNull() }
+        // 上游给不出下一段 cursor 就是到底了；不拿「这一页不足 20 条」猜
+        return FeedPage(items = items, nextPage = if (data.hasMore) page + 1 else null)
     }
 
     override suspend fun detail(id: MediaId): MediaDetail {
