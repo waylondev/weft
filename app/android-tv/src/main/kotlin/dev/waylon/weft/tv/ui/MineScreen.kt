@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.History
@@ -31,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
@@ -40,6 +42,7 @@ import dev.waylon.weft.ui.tv.InlineHint
 import dev.waylon.weft.ui.tv.PosterCard
 import dev.waylon.weft.ui.tv.WeftButton
 import dev.waylon.weft.ui.tv.HistoryCard
+import dev.waylon.weft.tv.download.DownloadEntry
 
 @Composable
 fun MineScreen(
@@ -49,6 +52,7 @@ fun MineScreen(
     onResume: (MediaItem) -> Unit,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val downloads by vm.downloads.collectAsStateWithLifecycle()
 
     Column(
         modifier = Modifier
@@ -113,6 +117,42 @@ fun MineScreen(
 
         Spacer(Modifier.height(44.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("离线缓存 · ${downloads.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
+            Spacer(Modifier.width(20.dp))
+            Text(
+                "已缓存的片子断网也能播 · 详情页按「缓存」添加",
+                style = WeftType.Body,
+                color = WeftColors.TextDisabled,
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        if (downloads.isEmpty()) {
+            InlineHint(
+                text = "还没有缓存 · 在详情页按「缓存」，下载完这里会出现",
+                icon = Icons.Rounded.Download,
+            )
+        } else {
+            BoxWithConstraints {
+                val gap = WeftDimen.CardGap
+                val perRow = ((maxWidth + gap) / (WeftDimen.PosterWidth + gap))
+                    .toInt().coerceAtLeast(1)
+                Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                    downloads.chunked(perRow).forEach { rowItems ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                            rowItems.forEach { entry ->
+                                PosterCard(
+                                    item = entry.toCardItem(),
+                                    onClick = { onResume(entry.toCardItem()) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(44.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text("观看记录 · ${state.history.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
             Spacer(Modifier.width(20.dp))
             if (state.history.isNotEmpty()) {
@@ -151,3 +191,22 @@ fun MineScreen(
         Spacer(Modifier.height(60.dp))
     }
 }
+
+
+/**
+ * 缓存条目 → 卡片。
+ *
+ * 角标复用 [MediaItem.badge]：PosterCard 已经把左上角留给"这条内容是什么状态"，
+ * 缓存列表里最该被看见的正是"下完了没有、下到几成"。
+ */
+private fun DownloadEntry.toCardItem(): MediaItem = MediaItem(
+    id = MediaId.parse(mediaId),
+    title = title,
+    posterUrl = coverUrl,
+    durationMs = durationMs,
+    badge = when (state) {
+        DownloadEntry.DONE -> "已缓存"
+        DownloadEntry.FAILED -> "缓存失败"
+        else -> "${(progress * 100).toInt()}%"
+    },
+)

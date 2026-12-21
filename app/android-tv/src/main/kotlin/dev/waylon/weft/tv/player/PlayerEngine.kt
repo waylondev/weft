@@ -12,6 +12,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -72,9 +73,14 @@ internal fun PlayerEngine(
         if (candidate == null || loading) {
             onDispose { }
         } else {
-            val dataSource = OkHttpDataSource.Factory(StreamingClient.INSTANCE)
-                .setDefaultRequestProperties(candidate.headers)
-                .setUserAgent(WeftHttp.USER_AGENT)
+            // 远程走 OkHttp（带 Referer/UA），本地缓存文件交给 FileDataSource：
+            // 只用 OkHttpDataSource 时 file:// 会被当成畸形 URL 直接抛 Malformed URL。
+            val dataSource = DefaultDataSource.Factory(
+                context,
+                OkHttpDataSource.Factory(StreamingClient.INSTANCE)
+                    .setDefaultRequestProperties(candidate.headers)
+                    .setUserAgent(WeftHttp.USER_AGENT),
+            )
             Diag.beginSession(title)
             var bufferingSince = 0L
             val analytics = object : AnalyticsListener {

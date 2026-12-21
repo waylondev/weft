@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.store.WeftStore
+import dev.waylon.weft.tv.download.DownloadEntry
+import dev.waylon.weft.tv.download.OfflineDownloads
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -23,6 +25,11 @@ class MineViewModel(private val store: WeftStore) : ViewModel() {
             history = history.map { it.toMediaItem() },
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState())
+
+    /** 离线缓存清单：独立于数据库，直接订阅仓库。 */
+    val downloads: StateFlow<List<DownloadEntry>> get() = OfflineDownloads.items
+
+    fun removeDownload(entry: DownloadEntry) = OfflineDownloads.remove(entry.key)
 
     init {
         viewModelScope.launch { store.load() }

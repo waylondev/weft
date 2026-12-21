@@ -5,7 +5,9 @@ import androidx.lifecycle.viewModelScope
 import dev.waylon.weft.core.model.DanmakuComment
 import dev.waylon.weft.core.playback.DanmakuHeat
 import dev.waylon.weft.core.playback.HotMoment
+import dev.waylon.weft.core.model.Container
 import dev.waylon.weft.core.model.MediaId
+import dev.waylon.weft.core.model.PlaybackSpec
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.PlaybackCandidate
 import dev.waylon.weft.core.model.PlaybackPrefs
@@ -21,6 +23,7 @@ import dev.waylon.weft.core.store.HistoryEntry
 import dev.waylon.weft.tv.diag.Diag
 import dev.waylon.weft.core.store.WeftStore
 import dev.waylon.weft.tv.di.PlayerRequest
+import dev.waylon.weft.tv.download.OfflineDownloads
 import dev.waylon.weft.tv.ui.toUserMessage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -108,7 +111,28 @@ class PlayerViewModel(
                 it.copy(autoplayNext = settings.autoplayNext, hasNext = request.next() != null)
             }
             val target = request.episodeId?.let { MediaId(request.mediaId.providerId, it) } ?: request.mediaId
-            runCatching { hub.resolve(target, settings.maxQuality) }
+            // 有缓存就走本地文件：断网、限速、B 站直链过期全都不影响，这是"缓存过"的唯一意义。
+            val offline = OfflineDownloads.localFiles(target)
+            val resolved = if (offline != null) {
+                Diag.log("player", "离线播放 ${target} 本地 ${offline.size} 段")
+                Result.success(
+                    PlaybackSpec(
+                        candidates = listOf(
+                            PlaybackCandidate(
+                                // file:// 前缀不能省：Media3 只给了路径会按远程 URL 解析
+                                url = "file://" + offline.first(),
+                                container = Container.PROGRESSIVE,
+                                segments = offline.drop(1).map { "file://" + it },
+                            ),
+                        ),
+                        durationMs = OfflineDownloads.entry(target)?.durationMs?.takeIf { it > 0 },
+                        title = request.title.takeIf { it.isNotBlank() },
+                    ),
+                )
+            } else {
+                runCatching { hub.resolve(target, settings.maxQuality) }
+            }
+            resolved
                 .onSuccess { spec ->
                     val plan = PlaybackPlanner.plan(spec, PlaybackPrefs(maxQuality = settings.maxQuality))
                     session = PlaybackSession().ready(plan)

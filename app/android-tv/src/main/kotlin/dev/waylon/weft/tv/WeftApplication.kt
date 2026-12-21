@@ -24,6 +24,7 @@ import dev.waylon.weft.tv.diag.DeviceProbe
 import dev.waylon.weft.tv.diag.Diag
 import dev.waylon.weft.tv.diag.DiagServer
 import dev.waylon.weft.tv.diag.LogTee
+import dev.waylon.weft.tv.download.OfflineDownloads
 
 class WeftApplication : Application(), SingletonImageLoader.Factory {
 
@@ -41,6 +42,15 @@ class WeftApplication : Application(), SingletonImageLoader.Factory {
             androidContext(this@WeftApplication)
             modules(appModule)
         }
+
+        // 离线缓存的索引就在本地，跟登录态一起在首屏之前就绪：进详情页就能看到"已缓存"
+        runCatching {
+            OfflineDownloads.init(
+                context = this,
+                hub = GlobalContext.get().get<dev.waylon.weft.core.provider.ProviderHub>(),
+                store = GlobalContext.get().get<WeftStore>(),
+            )
+        }.onFailure { Diag.log("download", "离线缓存初始化失败: ${it.message}") }
 
         // 登录态要在首屏详情页之前就生效，否则用户会先看到一次 720P 再"变好"
         CoroutineScope(Dispatchers.IO).launch {

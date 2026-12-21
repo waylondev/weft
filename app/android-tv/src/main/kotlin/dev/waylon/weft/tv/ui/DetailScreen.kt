@@ -27,6 +27,10 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.ThumbUpOffAlt
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import dev.waylon.weft.core.model.Episode
+import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
@@ -60,6 +65,7 @@ import dev.waylon.weft.ui.tv.PosterArt
 import dev.waylon.weft.ui.tv.PosterCard
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyRow
+import dev.waylon.weft.tv.download.DownloadEntry
 import dev.waylon.weft.ui.tv.WeftButton
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -72,6 +78,8 @@ fun DetailScreen(
     onBack: () -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    // 缓存进度只在这一页显示，直接从仓库订阅，不额外在 ViewModel 里再抄一份状态
+    val downloads by vm.offline.collectAsStateWithLifecycle()
     val playFocus = remember { FocusRequester() }
     // 详情页是异步加载的，内容到位后焦点必须落到「播放」上：
     // 只试一次常常打在还没挂载的节点上（runCatching 静默吞掉），于是遥控器第一下
@@ -241,6 +249,38 @@ fun DetailScreen(
                                     icon = Icons.Rounded.Comment,
                                     tone = ButtonTone.Ghost,
                                     onClick = { onOpenComments(detail.title) },
+                                )
+                            }
+                            // 缓存：直播没有"缓存"这回事，直接不出现
+                            if (!detail.isLive) {
+                                val entry = downloads.firstOrNull {
+                                    it.mediaId == MediaId(
+                                        detail.id.providerId,
+                                        detail.playableId,
+                                    ).toString()
+                                }
+                                WeftButton(
+                                    text = when (entry?.state) {
+                                        null -> "缓存"
+                                        DownloadEntry.DONE -> "已缓存"
+                                        DownloadEntry.FAILED -> "重试缓存"
+                                        else -> "缓存 ${(entry.progress * 100).toInt()}%"
+                                    },
+                                    icon = when (entry?.state) {
+                                        DownloadEntry.DONE -> Icons.Rounded.DownloadDone
+                                        null -> Icons.Rounded.Download
+                                        DownloadEntry.FAILED -> Icons.Rounded.Refresh
+                                        else -> Icons.Rounded.Close
+                                    },
+                                    tone = ButtonTone.Ghost,
+                                    onClick = {
+                                        vm.toggleDownload(
+                                            playableId = detail.playableId,
+                                            title = detail.title,
+                                            coverUrl = detail.posterUrl,
+                                            durationMs = detail.episodes.firstOrNull()?.durationMs ?: 0,
+                                        )
+                                    },
                                 )
                             }
                         }

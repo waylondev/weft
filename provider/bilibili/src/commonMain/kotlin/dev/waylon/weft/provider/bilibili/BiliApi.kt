@@ -489,12 +489,23 @@ internal class BiliApi(private val http: WeftHttp) {
             log.w { "csrf 缺失且没有登录态 session=${if (current == null) "null" else "无SESSDATA"}" }
             return null
         }
-        val setCookie = runCatching {
-            http.getTextWithHeaders("$API/x/web-interface/nav", headers(), timeoutMs = 6_000)
-                .header("set-cookie")
-        }.getOrNull()
-        val jct = BiliLoginCookie.valueOf(setCookie, "bili_jct")
-        log.w { "csrf 补齐 setCookieLen=${setCookie?.length ?: 0} 取到=${jct != null}" }
+        // 补 csrf 不能只盯 nav：真机上 nav 常年回 setCookieLen=0，bili_jct 只在
+        // 站点域/登录域下发。按"从近到远"依次问三个入口，谁给就收谁的。
+        var jct: String? = null
+        var tried = ""
+        for (url in listOf(
+            "$API/x/web-interface/nav",
+            "https://www.bilibili.com/",
+            "$PASSPORT/x/passport-login/web/cookie/info",
+        )) {
+            val setCookie = runCatching {
+                http.getTextWithHeaders(url, headers(), timeoutMs = 6_000).header("set-cookie")
+            }.getOrNull()
+            tried += "${url.substringAfterLast('/')}:${setCookie?.length ?: 0} "
+            jct = BiliLoginCookie.valueOf(setCookie, "bili_jct")
+            if (!jct.isNullOrBlank()) break
+        }
+        log.w { "csrf 补齐 $tried 取到=${jct != null}" }
         if (jct.isNullOrBlank()) return null
         val merged = if (current.contains("bili_jct=")) {
             current.replace(Regex("bili_jct=[^;]*"), "bili_jct=$jct")

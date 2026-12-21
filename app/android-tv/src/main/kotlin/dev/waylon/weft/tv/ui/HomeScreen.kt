@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.key
@@ -460,13 +461,24 @@ private fun Hero(
                     }
                 },
             ) {
+                // 几何导航在首屏这一排并不可靠：真机上「立即播放」按右键焦点不动，
+                // 「详情」永远拿不到焦点，遥控器只能用触摸代替。这里把左右键显式连起来。
+                val detailFocus = remember { FocusRequester() }
                 WeftButton(
                     text = "立即播放",
                     icon = Icons.Rounded.PlayArrow,
                     onClick = onPlay,
+                    modifier = Modifier.focusProperties { right = detailFocus },
                     focusRequester = buttonFocus,
                 )
-                WeftButton(text = "详情", icon = Icons.Rounded.Info, onClick = onDetail, tone = ButtonTone.Ghost)
+                WeftButton(
+                    text = "详情",
+                    icon = Icons.Rounded.Info,
+                    onClick = onDetail,
+                    tone = ButtonTone.Ghost,
+                    modifier = Modifier.focusProperties { left = buttonFocus },
+                    focusRequester = detailFocus,
+                )
             }
         }
     }

@@ -13,6 +13,8 @@ import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.provider.ReactionProvider
 import dev.waylon.weft.core.store.FavoriteEntry
 import dev.waylon.weft.core.store.WeftStore
+import dev.waylon.weft.tv.download.DownloadEntry
+import dev.waylon.weft.tv.download.OfflineDownloads
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -112,6 +114,30 @@ class DetailViewModel(
                     liked = if (ok) target else it.liked,
                 )
             }
+        }
+    }
+
+    /** 离线缓存清单，详情页据此显示「缓存 / 缓存 42% / 已缓存」。 */
+    val offline: StateFlow<List<DownloadEntry>> get() = OfflineDownloads.items
+
+    /** 详情页对应的缓存身份：和「播放」按钮点下去的那一集保持一致，不然缓存的和播的不是一条。 */
+    private fun downloadTarget(playableId: String?): MediaId =
+        playableId?.takeIf { it.isNotBlank() }?.let { MediaId(mediaId.providerId, it) } ?: mediaId
+
+    fun downloadEntry(playableId: String?): DownloadEntry? =
+        OfflineDownloads.entry(downloadTarget(playableId))
+
+    /**
+     * 点一下按状态做三件事：没缓存就排队、正在下/失败就取消、已完成就删掉。
+     * 不做"先弹确认再删"——缓存是可再生的，用户点错了重新缓存就行，弹窗只会多一次按键。
+     */
+    fun toggleDownload(playableId: String?, title: String, coverUrl: String?, durationMs: Long) {
+        val target = downloadTarget(playableId)
+        val entry = OfflineDownloads.entry(target)
+        if (entry == null || entry.state == DownloadEntry.FAILED) {
+            OfflineDownloads.enqueue(target, title, coverUrl, durationMs)
+        } else {
+            OfflineDownloads.remove(entry.key)
         }
     }
 
