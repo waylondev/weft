@@ -40,6 +40,13 @@ internal data class BiliVideo(
     val pubDate: String? = null,
     /** 看到第几秒。只有「稍后再看」这类带进度的列表返回，其余为 null。 */
     val progressSec: Int? = null,
+    /**
+     * 分 P 数。合集/多 P 作品才会有意义的值。
+     *
+     * 收藏夹这类列表把「所有 P 的总时长」放在 duration 里，一个 63 集的教程就变成
+     * "21:21:24"，卡片上那串数字既读不懂也用不上；有 P 数时改显示「63P」。
+     */
+    val parts: Int? = null,
 )
 
 /** 扫码登录：一张二维码（内容 + 轮询 key）。 */
@@ -399,6 +406,7 @@ internal class BiliApi(private val http: WeftHttp) {
                 pubYear = node.long("view_at")?.let { epochToYear(it) },
                 cid = history?.long("cid"),
                 progressSec = node.int("progress"),
+                parts = node.int("videos")?.takeIf { it > 1 },
             )
         }
     }
@@ -707,6 +715,7 @@ internal class BiliApi(private val http: WeftHttp) {
                 category = null,
                 pubYear = node.long("pubtime")?.let { epochToYear(it) },
                 cid = null,
+                parts = (node.int("page") ?: node.int("videos"))?.takeIf { it > 1 },
             )
         }
     }
@@ -849,6 +858,7 @@ internal class BiliApi(private val http: WeftHttp) {
                 pubYear = node.long("pubdate")?.let { epochToYear(it) },
                 cid = node.long("cid"),
                 progressSec = node.int("progress"),
+                parts = node.int("videos")?.takeIf { it > 1 },
             )
         }.filter { it.bvid != bvid }.take(limit)
     }
@@ -914,6 +924,7 @@ internal class BiliApi(private val http: WeftHttp) {
             danmaku = stat?.long("danmaku"),
             likes = stat?.long("like"),
             pubDate = pubdate?.let { isoDate(it) },
+            parts = data.int("videos")?.takeIf { it > 1 },
         )
     }
 
@@ -1132,6 +1143,7 @@ internal class BiliApi(private val http: WeftHttp) {
                 pubYear = node.long("pubdate")?.let { epochToYear(it) },
                 cid = node.long("cid"),
                 progressSec = node.int("progress"),
+                parts = node.int("videos")?.takeIf { it > 1 },
             )
         }
     }

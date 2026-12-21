@@ -31,6 +31,11 @@ data class MediaItem(
     val badge: String? = null,
     val live: Boolean = false,
     val durationMs: Long? = null,
+    /**
+     * 分 P 数（合集/多 P 作品）。大于 1 时卡片角标显示「63P」而不是总时长——
+     * 上游对这类作品给的是所有 P 的总时长，21 小时这种数字放在卡片上没有意义。
+     */
+    val parts: Int? = null,
     val progress: Float? = null,
     /** 从观看记录进入时带上具体的集，保证续播落在正确的那一集。 */
     val episodeId: String? = null,

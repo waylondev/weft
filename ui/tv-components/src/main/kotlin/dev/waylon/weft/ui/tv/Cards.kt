@@ -86,6 +86,7 @@ fun PosterCard(
                         DurationBadge(
                             ms = it,
                             modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                            parts = item.parts,
                         )
                     }
                 }
@@ -190,6 +191,7 @@ fun WideCard(
                         DurationBadge(
                             ms = it,
                             modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                            parts = item.parts,
                         )
                     }
                 }
@@ -269,14 +271,19 @@ fun Badge(text: String, modifier: Modifier = Modifier) {
 /**
  * 时长角标。时长未知时不显示——宁可少一个角标，也不要一个「--:--」。
  * 超过一小时的按 h:mm:ss 给，避免「97:12」这种读不出量级写法。
+ *
+ * [parts] 是分 P 数。合集的总时长经常是十几二十小时（63 集的教程 = 21:21:24），
+ * 那个数字放在卡片上没人能读，改显示「63P」——B 站自己也是这么标的。
  */
 @Composable
-fun DurationBadge(ms: Long, modifier: Modifier = Modifier) {
+fun DurationBadge(ms: Long, modifier: Modifier = Modifier, parts: Int? = null) {
     val totalSec = (ms / 1000).coerceAtLeast(0)
-    val label = if (totalSec >= 3600) {
-        "%d:%02d:%02d".format(totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60)
-    } else {
-        "%d:%02d".format(totalSec / 60, totalSec % 60)
+    val label = when {
+        parts != null && parts > 1 && totalSec >= 3600 -> "${parts}P"
+        // 拿不到 P 数但时长离谱（十几小时）：只报量级，别把 21:21:24 摆到卡片上
+        totalSec >= 36_000 -> "${totalSec / 3600}h"
+        totalSec >= 3600 -> "%d:%02d:%02d".format(totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60)
+        else -> "%d:%02d".format(totalSec / 60, totalSec % 60)
     }
     Box(
         modifier = modifier

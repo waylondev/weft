@@ -590,6 +590,7 @@ class BiliProvider(
             year = video.pubYear,
             badge = "B站",
             durationMs = (video.durationSec * 1000L).takeIf { it > 0 },
+            parts = video.parts,
             // 稍后再看带着「看到第几秒」：卡片下方的进度条就是靠这个填的
             progress = video.progressSec
                 ?.takeIf { video.durationSec > 0 && it > 0 }
@@ -607,11 +608,14 @@ class BiliProvider(
             val sec = s % 60
             if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
         }
+        // 多 P 作品的 duration 是所有 P 的总和，写出来就是「21:21:24」这种读不懂的数字，
+        // 换成「共 63 集」，这才是用户在这条视频上真正想知道的信息。
+        val parts = video.parts?.takeIf { it > 1 }
         return listOfNotNull(
             viewsLabel(video.views)?.let { "播放 $it" },
             video.danmaku?.takeIf { it > 0 }?.let { "弹幕 ${compactCount(it)}" },
             video.likes?.takeIf { it > 0 }?.let { "点赞 ${compactCount(it)}" },
-            length,
+            parts?.let { "共 $it 集" } ?: length,
             video.pubDate,
         )
     }
