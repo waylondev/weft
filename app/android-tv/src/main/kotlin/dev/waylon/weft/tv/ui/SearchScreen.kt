@@ -22,7 +22,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -104,11 +104,17 @@ private val DURATION_CHOICES = listOf(
 fun SearchScreen(
     vm: SearchViewModel,
     onOpen: (MediaItem) -> Unit,
+    /** 再点一次「搜索」= 回顶（结果墙滚到中间时尤其需要）。 */
+    reselectTick: Int = 0,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val keyboard = LocalSoftwareKeyboardController.current
     var inputFocused by remember { mutableStateOf(false) }
-    val gridState = rememberLazyGridState()
+    // 结果墙的滚动位置由 VM 持有：从详情返回时停在原处，而不是回到第一个结果
+    val gridState = vm.gridState
+    LaunchedEffect(reselectTick) {
+        if (reselectTick > 0) runCatching { gridState.scrollToItem(0) }
+    }
 
     // 结果页按返回先退回「最近搜索 / 热搜」空态，而不是把整个应用退掉。
     // 送回退栈的上一级由外层负责；这里只管「我在看结果，返回是想改关键词」这一层。

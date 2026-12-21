@@ -1,5 +1,6 @@
 package dev.waylon.weft.tv.ui
 
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.waylon.weft.core.ai.IntentFilter
@@ -91,6 +92,12 @@ class SearchViewModel(
         /** 结果来自几个源——用来告诉用户「跨源」不是文案，是真的合并过。 */
         val sourceCount: Int get() = results.map { it.id.providerId }.distinct().size
     }
+
+    /**
+     * 结果墙的滚动位置。放在 VM 里：进详情会把搜索页整棵移出组合，
+     * 状态留在 composable 里就跟着没了，返回后用户又得从头往下翻。
+     */
+    internal val gridState = LazyGridState()
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()

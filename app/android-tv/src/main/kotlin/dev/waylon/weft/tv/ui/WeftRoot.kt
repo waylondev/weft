@@ -74,6 +74,7 @@ fun WeftRoot(
     // 再点一次当前导航项 = 回顶（电视与手机端都是肌肉记忆级的期待）
     var homeReselectTick by remember { mutableIntStateOf(0) }
     var mineReselectTick by remember { mutableIntStateOf(0) }
+    var searchReselectTick by remember { mutableIntStateOf(0) }
 
     fun push(destination: Destination) {
         backStack.add(destination)
@@ -203,6 +204,7 @@ fun WeftRoot(
                     when (key) {
                         "home" -> homeReselectTick += 1
                         "mine" -> mineReselectTick += 1
+                        "search" -> searchReselectTick += 1
                     }
                 }
             },
@@ -254,7 +256,11 @@ fun WeftRoot(
                             SearchViewModel(hub = koinGet(), store = koinGet(), ai = koinGet())
                         } },
                     )
-                    SearchScreen(vm = vm, onOpen = { openDetail(it) })
+                    SearchScreen(
+                        vm = vm,
+                        onOpen = { openDetail(it) },
+                        reselectTick = searchReselectTick,
+                    )
                 }
 
                 Destination.Mine -> {

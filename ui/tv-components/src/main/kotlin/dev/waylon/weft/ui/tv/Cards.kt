@@ -141,6 +141,9 @@ fun PosterCard(
  */
 private val TextBlockHeight = 76.dp
 
+/** 宽卡的标题 + 元信息两行：比窄卡矮一档，16:9 封面才不会被文字吃掉比例。 */
+private val WideTextBlockHeight = 50.dp
+
 @Composable
 fun WideCard(
     item: MediaItem,
@@ -148,78 +151,100 @@ fun WideCard(
     modifier: Modifier = Modifier,
     onFocused: (Boolean) -> Unit = {},
     // 手机横屏整屏只有电视的 3/4 高，卡片保持电视尺寸时首屏放不下一整行，
-    // 露半张卡的观感就是"没做完"。高度可调，宽度按比例跟着收。
+    // 露半张卡的观感就是"没做完"。这里给的是**封面**高度，文字区在下面另算。
     height: Dp = WeftDimen.WideCardHeight,
     focusRequester: FocusRequester? = null,
 ) {
+    val cardWidth = WeftDimen.WideCardWidth * (height.value / WeftDimen.WideCardHeight.value)
     FocusableSurface(
         onClick = onClick,
         focusRequester = focusRequester,
         focusKey = item.id.toString(),
         modifier = modifier
-            .width(WeftDimen.WideCardWidth * (height.value / WeftDimen.WideCardHeight.value))
-            .height(height),
+            .width(cardWidth)
+            .height(height + WideTextBlockHeight),
         onFocused = onFocused,
     ) {
-        PosterArt(
-            title = item.title,
-            imageUrl = item.backdropUrl ?: item.posterUrl,
-            modifier = Modifier.fillMaxSize(),
-        )
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f))))
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (item.live) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = WeftColors.Accent,
-                    modifier = Modifier.size(18.dp),
+        Column(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(height),
+            ) {
+                PosterArt(
+                    title = item.title,
+                    imageUrl = item.backdropUrl ?: item.posterUrl,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (item.live) {
+                    LiveBadge(modifier = Modifier.align(Alignment.TopEnd).padding(10.dp))
+                } else {
+                    // 宽卡是首页的直播/大图行用，但同一条内容也可能不是直播；
+                    // 时长角标跟窄卡保持一致，用户不用在两套卡片之间重新学怎么看。
+                    item.durationMs?.takeIf { it > 0 }?.let {
+                        DurationBadge(
+                            ms = it,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                        )
+                    }
+                }
+
+                val progress = item.progress
+                if (progress != null && progress > 0f) {
+                    Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .background(Color.White.copy(alpha = 0.16f)),
+                        )
+                        Box(
+                            Modifier
+                                .fillMaxWidth(progress)
+                                .height(3.dp)
+                                .background(WeftColors.Accent),
+                        )
+                    }
+                }
+            }
+
+            // 文字不再压在封面上：同一页里两种卡片各写一套排版，
+            // 阅读节奏会跟着行距来回跳，看着像两拨人拼起来的页面。
+            Spacer(Modifier.height(7.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (item.live) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = WeftColors.Accent,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                }
+                FittedTitle(
+                    text = item.title,
+                    baseSize = 14.sp,
+                    style = WeftType.Label,
+                    color = WeftColors.TextPrimary,
+                    maxLines = 1,
+                    minScale = 0.9f,
+                    modifier = Modifier.weight(1f),
                 )
             }
-            Column {
+            val subtitle = listOfNotNull(
+                item.year?.toString(),
+                item.subtitle?.takeIf { it.isNotBlank() && !it.equals(item.title, ignoreCase = true) },
+            ).joinToString(" · ")
+            if (subtitle.isNotEmpty()) {
+                Spacer(Modifier.height(3.dp))
                 Text(
-                    text = item.title,
-                    style = WeftType.Label.copy(fontSize = 16.sp),
-                    color = WeftColors.TextPrimary,
+                    text = subtitle,
+                    style = WeftType.Mono.copy(fontSize = 11.sp),
+                    color = WeftColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                item.subtitle
-                    ?.takeIf { it.isNotBlank() && !it.equals(item.title, ignoreCase = true) }
-                    ?.let {
-                    Text(
-                        text = it,
-                        style = WeftType.Mono,
-                        color = WeftColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
-        }
-        val progress = item.progress
-        if (progress != null && progress > 0f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(Color.White.copy(alpha = 0.16f)),
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth(progress)
-                    .height(3.dp)
-                    .background(WeftColors.Accent),
-            )
         }
     }
 }
