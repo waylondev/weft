@@ -757,6 +757,13 @@ fun PlayerScreen(
                     resizeMode = ASPECT_MODES[0]
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
                     setKeepContentOnPlayerReset(true)
+                    // 关键：PlayerView 默认是可点击的 View，它会把落在画面上的 DOWN 事件
+                    // 自己吃掉（onTouchEvent 返回 true），Compose 那层透明手势 Box 就永远
+                    // 收不到触摸——表现是手机上点画面没有控制条、双击不快进、竖划不调音量。
+                    // 电视用遥控器，这条路径根本不会被走到，所以只有手机实测才暴露。
+                    isClickable = false
+                    isLongClickable = false
+                    setOnTouchListener { _, _ -> false }
                 }
             },
             update = { view ->
@@ -766,19 +773,16 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // 手势层必须显式叠在视频之上。
+        // 手势层：单击唤控制条、双击快进/暂停、横划拖进度、竖划调亮度音量、长按 2 倍速。
         //
-        // 视频是 SurfaceView（独立 surface，位于窗口之下），Compose 画在它上面没问题，
-        // 但触摸命中测试会先落到这个 AndroidView 上——把 pointerInput 挂在外层 Box 上，
-        // 手机上点画面毫无反应（电视用遥控器，根本不会暴露这个问题）。
-        // 单独放一层透明 Box 承接手势，控制层再叠在它之上，两层各司其职。
-        Box(modifier = Modifier.fillMaxSize().then(gestureModifier))
-
-        // 长按加速：按住画面不放 → 2 倍速，松手恢复。
-        // 单独一层、不消费按下事件，所以单击唤出控制条、拖动调进度都不受影响。
+        // 所有手势必须挂在**同一个** Box 上。Compose 只把触摸投递给命中路径上最上面那一支，
+        // 两个全屏 Box 叠在一起时，上面那层会独占全部事件，下面那层永远收不到——
+        // 以前长按加速单独占一层，结果点击、双击、竖划、长按全部失效，
+        // 遥控器不走触摸这条路，所以只有手机实测才看得出来。
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .then(gestureModifier)
                 .pointerInput(speed) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
