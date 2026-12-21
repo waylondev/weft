@@ -72,8 +72,11 @@ fun FocusableSurface(
         }
     }
     val keyInput = LocalInputMode.current == InputMode.Key
-    LaunchedEffect(entryFocus, keyInput, FocusMemory.entrySignal) {
-        if (entryFocus && keyInput && FocusMemory.claimEntry()) {
+    // 落点不看输入模式：换页本身就要给焦点一个去处。
+    // 之前这里要求 keyInput，而"点导航栏换页"之后输入模式还是 Touch，于是落点永远不发，
+    // 页面进来是空的——遥控器上第一下确认键谁也不属于，方向键还会把整页滚走。
+    LaunchedEffect(entryFocus, FocusMemory.entrySignal) {
+        if (entryFocus && FocusMemory.claimEntry()) {
             val ok = runCatching { effectiveRequester.requestFocus() }.isSuccess
             FocusMemory.debugSink?.invoke("entry focus key=$focusKey ok=$ok")
         }
