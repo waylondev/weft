@@ -33,8 +33,8 @@ android {
         applicationId = "dev.waylon.weft.tv"
         minSdk = 26
         targetSdk = 37
-        versionCode = 144
-        versionName = "0.55.51"
+        versionCode = 151
+        versionName = "0.55.58"
     }
 
     // 签名口令可用 -PweftStorePassword=... 覆盖；keystore 不入库（会泄漏更新签名），

@@ -815,7 +815,9 @@ fun PlayerScreen(
                     // 用显式内缩而不是 Modifier.padding：绘制范围由这一层自己裁，
                     // 不依赖外部布局是否按预期收缩
                     sideInsetPx = sideInsetPx,
-                    topInsetPx = verticalInsetPx,
+                    // 弹幕别顶到最上面那一条：控制条一出来，标题和"720p"就压在第一行弹幕上，
+                    // 两边都看不清。留一成高度的固定天头，控制条进出也不会让弹幕跳一下。
+                    topInsetPx = verticalInsetPx + containerH * 0.11f,
                     modifier = Modifier.fillMaxSize(),
                 )
             }

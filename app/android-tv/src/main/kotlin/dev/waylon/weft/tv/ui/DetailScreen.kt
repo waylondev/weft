@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
@@ -104,19 +105,23 @@ fun DetailScreen(
             else -> {
                 // 背景铺满整屏、在 60% 高度处就压到纯底色：
                 // 之前只在顶部 360dp 铺图、到底部戛然而止，滚到正文时会出现一条明显的色阶横线。
+                // 背景用磨砂而不是原图：很多投稿封面本身就是一张带大字的海报，
+                // 原图铺满时那些大字会和真正的标题叠在一起，第一眼像排版崩了。
                 PosterArt(
                     title = detail.title,
                     imageUrl = detail.backdropUrl ?: detail.posterUrl,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blur(38.dp),
                 )
                 Box(
                     Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.42f),
-                                0.34f to Color.Black.copy(alpha = 0.34f),
-                                0.62f to WeftColors.Void,
+                                0f to Color.Black.copy(alpha = 0.90f),
+                                0.30f to Color.Black.copy(alpha = 0.84f),
+                                0.55f to WeftColors.Void,
                                 1f to WeftColors.Void,
                             ),
                         ),

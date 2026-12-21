@@ -43,6 +43,10 @@ fun PosterCard(
     /** 遥控器上要「一键跳到结果墙」，只能靠首卡自己的 requester：LazyGrid 本身 requestFocus 不生效。 */
     focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
 ) {
+    // 文字区放在封面下方，而不是压在封面上。
+    // 压在图上时，两行标题 + 年份/UP主/播放量大概要吃掉封面下半部分四成，
+    // 中文长标题还会在词中间折断、被省略号截掉一半——首屏看上去像一墙被裁过的图。
+    // 下面这样：图只负责图，字只负责字，卡片总高度不变，行距节奏也不用改。
     FocusableSurface(
         onClick = onClick,
         modifier = modifier
@@ -51,42 +55,64 @@ fun PosterCard(
         onFocused = onFocused,
         focusRequester = focusRequester,
     ) {
-        PosterArt(
-            title = item.title,
-            imageUrl = item.posterUrl,
-            modifier = Modifier.fillMaxSize(),
-        )
-
-        val badge = item.badge
-        if (item.live) {
-            LiveBadge(modifier = Modifier.align(Alignment.TopEnd).padding(10.dp))
-        } else {
-            if (showBadge && badge != null && badge.isNotBlank()) {
-                Badge(text = badge, modifier = Modifier.align(Alignment.TopStart).padding(10.dp))
-            }
-            // 时长角标：卡片上最该被一眼看到的其实是「这条有多长」，
-            // 没有它，一屏海报墙就只是一堆图，看不出哪个是正片哪个是切片。
-            item.durationMs?.takeIf { it > 0 }?.let {
-                DurationBadge(
-                    ms = it,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+        Column(Modifier.fillMaxSize()) {
+            // 封面高度写死、文字区留固定 60dp：用 weight 时文字多占一行就会把卡片撑破，
+            // 底线那行「2026 · UP主 · 播放量」正好被裁掉一半。
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(WeftDimen.PosterHeight - TextBlockHeight),
+            ) {
+                PosterArt(
+                    title = item.title,
+                    imageUrl = item.posterUrl,
+                    modifier = Modifier.fillMaxSize(),
                 )
-            }
-        }
 
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f))))
-                .padding(start = 12.dp, end = 12.dp, top = 28.dp, bottom = 10.dp),
-        ) {
+                val badge = item.badge
+                if (item.live) {
+                    LiveBadge(modifier = Modifier.align(Alignment.TopEnd).padding(10.dp))
+                } else {
+                    if (showBadge && badge != null && badge.isNotBlank()) {
+                        Badge(text = badge, modifier = Modifier.align(Alignment.TopStart).padding(10.dp))
+                    }
+                    // 时长角标：卡片上最该被一眼看到的其实是「这条有多长」，
+                    // 没有它，一屏海报墙就只是一堆图，看不出哪个是正片哪个是切片。
+                    item.durationMs?.takeIf { it > 0 }?.let {
+                        DurationBadge(
+                            ms = it,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                        )
+                    }
+                }
+
+                val progress = item.progress
+                if (progress != null && progress > 0f) {
+                    Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .background(Color.White.copy(alpha = 0.16f)),
+                        )
+                        Box(
+                            Modifier
+                                .fillMaxWidth(progress)
+                                .height(3.dp)
+                                .background(WeftColors.Accent),
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(7.dp))
             FittedTitle(
                 text = item.title,
-                baseSize = 15.sp,
+                baseSize = 13.sp,
                 style = WeftType.Label,
                 color = WeftColors.TextPrimary,
                 maxLines = 2,
+                minScale = 0.9f,
             )
             val subtitle = listOfNotNull(
                 item.year?.toString(),
@@ -96,37 +122,18 @@ fun PosterCard(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = subtitle,
-                    style = WeftType.Mono,
-                    color = WeftColors.TextSecondary.copy(alpha = 0.8f),
+                    style = WeftType.Mono.copy(fontSize = 10.sp),
+                    color = WeftColors.TextSecondary.copy(alpha = 0.75f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-
-        val progress = item.progress
-        if (progress != null && progress > 0f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth(),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .background(Color.White.copy(alpha = 0.16f)),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress)
-                        .height(3.dp)
-                        .background(WeftColors.Accent),
-                )
-            }
-        }
     }
 }
+
+/** 卡片下方文字区高度：两行标题 + 一行元信息，写死才不会把卡片撑破。 */
+private val TextBlockHeight = 68.dp
 
 @Composable
 fun WideCard(
