@@ -55,19 +55,44 @@ object HomeOrdering {
     /**
      * 首屏推荐位（多条轮播）。
      *
-     * 只给一条「精选」是错的：一条大图占掉半屏，用户却没有任何可换的选择，
-     * 那条恰好不合口味时整个首屏就废了。这里按分区轮流各取一张有图的，
-     * 保证轮播里既有热门也有排行，题材不重复。
+     * 这不是"把第一行的第一条放大"，那是把列表复制一遍，用户往下滑一次就会撞见同一张封面。
+     * 拿它当门面必须满足三个条件，否则不如不要：
+     * 1. **必须是作品，不是直播**：直播封面是弹幕、表情包、贴纸拼出来的图，拉满一屏又糊又乱；
+     * 2. **必须有横向大图**：只有竖版封面的条目放大后上下留空，看起来像加载失败；
+     * 3. **不能是碎片**：一分半以内的切片没有"今晚看这个"的分量，放大只是噪音。
+     *
+     * 在满足条件的候选里按天轮换：同一批内容不会天天霸占首屏，用户隔天打开能看到新面孔，
+     * 同时又保留确定性和可测性（同一天同一份数据给同一张）。
      */
-    fun heroes(all: List<FeedSection>, limit: Int = 5, demoProvider: String = DEMO_PROVIDER): List<MediaItem> {
+    fun heroes(
+        all: List<FeedSection>,
+        limit: Int = 5,
+        dayIndex: Int = 0,
+        demoProvider: String = DEMO_PROVIDER,
+    ): List<MediaItem> {
         if (limit <= 0) return emptyList()
         val ordered = sections(all, demoProvider)
-        val pool = ordered.filter { !isDemo(it, demoProvider) && !isLive(it) } +
-            ordered.filter { !isDemo(it, demoProvider) && isLive(it) }
+        val vod = ordered.filter { !isDemo(it, demoProvider) && !isLive(it) }
         val picked = LinkedHashSet<MediaItem>()
-        // 第一轮：每个分区一张有图的；第二轮：还没凑够就按顺序补每区第一条。
-        pool.forEach { section -> section.firstWithArt()?.let { picked += it } }
-        if (picked.size < limit) pool.forEach { section -> section.items.firstOrNull()?.let { picked += it } }
+        // 每个分区贡献一张，选谁按日期轮换，避免"永远是各区的第一条"。
+        vod.forEach { section ->
+            val candidates = section.items.filter { it.isHeroGrade() }
+            if (candidates.isNotEmpty()) {
+                val index = Math.floorMod(dayIndex + section.key.hashCode(), candidates.size)
+                picked += candidates[index]
+            }
+        }
+        // 键不够就回到"有图即可"，但依然不动直播。
+        if (picked.size < limit) {
+            vod.forEach { section ->
+                section.items.firstOrNull { it.hasArt() }?.let { picked += it }
+            }
+        }
+        // 实在没有点播可挑（例如只挂了播单源），才让直播兜底，保证首屏不空。
+        if (picked.isEmpty()) {
+            ordered.filter { !isDemo(it, demoProvider) }
+                .forEach { section -> section.items.firstOrNull { it.hasArt() }?.let { picked += it } }
+        }
         return picked.take(limit)
     }
 
@@ -87,4 +112,15 @@ object HomeOrdering {
 
     private fun MediaItem.hasArt(): Boolean =
         !backdropUrl.isNullOrBlank() || !posterUrl.isNullOrBlank()
+
+    /** 能当首屏门面的条目：作品、有横图、不是碎片。 */
+    private fun MediaItem.isHeroGrade(): Boolean {
+        if (live) return false
+        if (backdropUrl.isNullOrBlank()) return false
+        val duration = durationMs ?: return true
+        return duration >= HERO_MIN_DURATION_MS
+    }
+
+    /** 一分半以内的切片不足以撑"今晚看这个"的门面。 */
+    private const val HERO_MIN_DURATION_MS = 90_000L
 }

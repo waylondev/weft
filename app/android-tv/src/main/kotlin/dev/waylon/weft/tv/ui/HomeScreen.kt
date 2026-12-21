@@ -132,7 +132,11 @@ fun HomeScreen(
 
     // 轮播门面与下面的行必须在同一个作用域里算：函数体是 @Composable，
     // LazyColumn 的 DSL 不是，在里面 remember 会直接编译不过。
-    val heroes = remember(state.sections) { HomeOrdering.heroes(state.sections, limit = 5) }
+    // 每天换一批门面：同一天内稳定，隔天打开是新面孔。
+    val dayIndex = remember { (System.currentTimeMillis() / 86_400_000L).toInt() }
+    val heroes = remember(state.sections, dayIndex) {
+        HomeOrdering.heroes(state.sections, limit = 5, dayIndex = dayIndex)
+    }
     val heroIds = remember(heroes) { heroes.map { it.id.toString() }.toSet() }
     val ordered = remember(state.sections, heroIds) {
         HomeOrdering.sections(state.sections)
