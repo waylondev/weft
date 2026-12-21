@@ -84,6 +84,9 @@ fun WeftRoot(
     // 再点一次当前导航项 = 回顶（电视与手机端都是肌肉记忆级的期待）
     var homeReselectTick by remember { mutableIntStateOf(0) }
     var mineReselectTick by remember { mutableIntStateOf(0) }
+    // 已经在这一页又按了一次导航项：页面不变，但焦点必须交回内容区，
+    // 否则确认键只是在反复"重选导航项"，页内按钮永远按不动。
+    var navReselectTick by remember { mutableIntStateOf(0) }
     var searchReselectTick by remember { mutableIntStateOf(0) }
     /** 这一次换页是"返回"，焦点要还给原卡片，不要再补入口落点。 */
     var skipEntryOnce by remember { mutableStateOf(false) }
@@ -139,6 +142,20 @@ fun WeftRoot(
             delay(150)
         }
         Log.i("WeftNav", "at ${current::class.simpleName} stack=${backStack.size}")
+    }
+
+    LaunchedEffect(navReselectTick) {
+        if (navReselectTick == 0) return@LaunchedEffect
+        navFocus.active = false
+        delay(60)
+        focusManager.clearFocus(force = true)
+        FocusMemory.requestEntry(force = true)
+        delay(200)
+        repeat(6) {
+            if (FocusMemory.hasContentFocus()) return@LaunchedEffect
+            FocusMemory.requestEntry(force = true)
+            delay(150)
+        }
     }
 
     fun back() {
@@ -318,6 +335,7 @@ fun WeftRoot(
                         "mine" -> mineReselectTick += 1
                         "search" -> searchReselectTick += 1
                     }
+                    navReselectTick += 1
                 }
             },
         )
