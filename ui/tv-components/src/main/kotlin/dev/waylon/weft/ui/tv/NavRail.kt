@@ -86,6 +86,18 @@ class NavFocusState(count: Int) {
      */
     var active by mutableStateOf(false)
 
+    /**
+     * 焦点离开菜单。
+     *
+     * `focusedIndex` 必须一起归位：它记的是"焦点还在第几项"，只关 `active` 不归位，
+     * 下次按左时 `focusedIndex >= 0` 会被当成"人还在菜单里"，左键就被吞掉了——
+     * 真机上表现为"按左没反应，再按确认键却点到了页内按钮"。
+     */
+    fun deactivate() {
+        active = false
+        focusedIndex = -1
+    }
+
     fun requestSelected() {
         requesters.getOrNull(selectedIndex.coerceIn(0, requesters.lastIndex))?.requestFocus()
     }

@@ -98,7 +98,7 @@ fun WeftRoot(
     // 内容区一旦真的拿到焦点，菜单就退出"焦点态"：导航项重新变成不可聚焦，
     // 后面换页清焦点时 Compose 也就没处可以回填了。
     LaunchedEffect(FocusMemory.contentCount) {
-        if (FocusMemory.contentCount > 0) navFocus.active = false
+        if (FocusMemory.contentCount > 0) navFocus.deactivate()
     }
 
     fun push(destination: Destination) {
@@ -122,7 +122,7 @@ fun WeftRoot(
         // 先快后稳：动画一开始就给一次落点（页面内容可能是本地缓存，立刻可见），
         // 动画结束再检查一次——页面切换时 Compose 会把入场前的焦点清掉，
         // 只发一次的话高亮会"闪一下又消失"，下一按确认键又石沉大海。
-        navFocus.active = false
+        navFocus.deactivate()
         delay(90)
         // 导航栏是常驻的：从导航栏按确认键换页后，焦点还挂在那个导航项上，
         // 新页面的入口就永远认领不到焦点——按确认键等于把导航项又点了一次
@@ -146,7 +146,7 @@ fun WeftRoot(
 
     LaunchedEffect(navReselectTick) {
         if (navReselectTick == 0) return@LaunchedEffect
-        navFocus.active = false
+        navFocus.deactivate()
         delay(60)
         focusManager.clearFocus(force = true)
         FocusMemory.requestEntry(force = true)
@@ -302,7 +302,7 @@ fun WeftRoot(
                     // 在菜单里按右键 = 回内容区：先把菜单退出焦点态，再让页面给个落点
                     Key.DirectionRight -> {
                         if (navFocus.focusedIndex < 0) return@onPreviewKeyEvent false
-                        navFocus.active = false
+                        navFocus.deactivate()
                         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                             FocusMemory.requestEntry(force = true)
                         }, 32L)
