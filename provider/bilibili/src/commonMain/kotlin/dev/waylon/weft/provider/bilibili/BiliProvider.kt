@@ -462,12 +462,18 @@ class BiliProvider(
             return liveDetail(id.value.removePrefix(LIVE_PREFIX).toLongOrNull())
         }
         val bvid = bvidOf(id.value)
-        val pages = runCatching { api.pages(bvid) }.getOrElse { emptyList() }
-        // 缓存里没有就走一次 view：外部直达 / 历史跳转进来时，meta 必然是空的。
-        // 拿不到就照旧降级（标题用分集名），不让详情页整页失败。
-        val info = meta[bvid] ?: runCatching { api.view(bvid) }
-            .getOrNull()
-            ?.also { if (it.title.isNotBlank()) meta[bvid] = it }
+        // 列表缓存下来的 meta 是"瘦"的：搜索、相关推荐里拿到的节点常常既没有播放数、
+        // 也没有分 P 数，直接拿来渲染就会出现「下面写着选集 69、上面只显示 4:36」这种自相矛盾。
+        // 所以详情页一律以 view 为准，view 拿不到才退回列表缓存；pages 与 view 并发，不叠加等待。
+        val (pages, fresh) = coroutineScope {
+            val pagesJob = async { runCatching { api.pages(bvid) }.getOrElse { emptyList() } }
+            val viewJob = async {
+                runCatching { api.view(bvid) }.getOrNull()?.takeIf { it.title.isNotBlank() }
+            }
+            pagesJob.await() to viewJob.await()
+        }
+        fresh?.let { meta[bvid] = it }
+        val info = fresh ?: meta[bvid]
         val title = info?.title ?: pages.firstOrNull()?.title ?: bvid
         val episodes = if (pages.size <= 1) {
             listOf(Episode(id = bvid, title = "正片", index = 1, durationMs = (info?.durationSec ?: 0) * 1000L))
