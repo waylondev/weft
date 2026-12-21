@@ -97,6 +97,9 @@ internal data class BiliHistoryPage(
     val hasMore: Boolean get() = cursorMax != null && videos.isNotEmpty()
 }
 
+/** 点赞列表一页：条目 + 上游的 has_more（没有总数）。 */
+internal data class BiliLikedPage(val videos: List<BiliVideo>, val hasMore: Boolean)
+
 internal data class BiliFolder(val id: Long, val title: String, val count: Int)
 
 internal data class BiliStream(
@@ -576,6 +579,52 @@ internal class BiliApi(private val http: WeftHttp) {
             null -> null
             else -> value == 1
         }
+    }
+
+    /**
+     * 我点赞过的视频（自己的「点赞」列表）。
+     *
+     * 端点是 `/x/space/like/video`，字段和搜索/热门同构（`pic` / `owner.name` / `stat.view`
+     * / `duration`），所以直接复用同一套解析，不另写一遍。
+     * 只问自己的 mid：入口在「我的库」，别人的点赞不是这里的事。
+     */
+    suspend fun likedVideos(page: Int = 1, ps: Int = 20): BiliLikedPage {
+        requireSession("点赞列表")
+        val mid = me()?.mid ?: throw ProviderError.AuthRequired("登录已过期，请重新扫码")
+        val body = http.getText("$API/x/space/like/video?vmid=$mid&pn=$page&ps=$ps", headers())
+        val root = root(body)
+        when (val code = root.int("code")) {
+            0 -> Unit
+            -101 -> throw ProviderError.AuthRequired("登录已过期，请重新扫码")
+            // 用户空间接口风控更严，把它讲成人话，别把 JSON 错误码抛到界面上
+            -352, -412, -799 -> throw ProviderError.RateLimited(message = "B 站限制了点赞列表的访问，稍后再试")
+            else -> throw ProviderError.UpstreamChanged("点赞列表返回 $code")
+        }
+        val data = root["data"] as? JsonObject ?: return BiliLikedPage(emptyList(), false)
+        val list = data["list"] as? JsonArray ?: return BiliLikedPage(emptyList(), false)
+        val videos = list.mapNotNull { element ->
+            val node = element as? JsonObject ?: return@mapNotNull null
+            val bvid = node.string("bvid")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            // 已失效/私有的稿件 title 为空，带出去点开是黑屏
+            val title = node.string("title").orEmpty()
+            if (title.isBlank()) return@mapNotNull null
+            BiliVideo(
+                bvid = bvid,
+                aid = node.long("aid"),
+                title = title,
+                cover = node.string("pic").normalizeImageUrl(),
+                owner = (node["owner"] as? JsonObject)?.string("name").orEmpty(),
+                durationSec = parseDuration(node.string("duration")),
+                views = (node["stat"] as? JsonObject)?.long("view"),
+                category = node.string("tname"),
+                pubYear = node.long("pubdate")?.let { epochToYear(it) },
+                cid = node.long("cid"),
+            )
+        }
+        // has_more 缺失时不猜「到底了」：这一页给满了就认为还有下一页
+        val hasMore = data.boolean("has_more") ?: (videos.size >= ps)
+        log.w { "likes page=$page mid=$mid items=${videos.size} hasMore=$hasMore" }
+        return BiliLikedPage(videos, hasMore)
     }
 
     /** 收藏夹目录。`list-all` 一次给全，不用分页。 */
@@ -1115,6 +1164,8 @@ internal class BiliApi(private val http: WeftHttp) {
     private fun JsonObject.long(key: String): Long? = string(key)?.toLongOrNull()
 
     private fun JsonObject.int(key: String): Int? = string(key)?.toIntOrNull()
+
+    private fun JsonObject.boolean(key: String): Boolean? = string(key)?.toBooleanStrictOrNull()
 
     companion object {
         private const val TAG = "BiliApi"

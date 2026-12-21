@@ -27,6 +27,14 @@ interface LibraryProvider {
      * 返回 null 表示「这个源没有历史」——区别于「有历史但为空」。
      */
     suspend fun history(page: Int = 1): FeedPage? = null
+
+    /**
+     * 我点赞过的内容（云端）。
+     *
+     * 和 [history] 一样默认 null：只有能拿到「点赞列表」的源才覆盖它，
+     * UI 据此决定要不要显示这一栏。null = 这个源没有点赞列表，空列表 = 有但还没点赞。
+     */
+    suspend fun likes(page: Int = 1): FeedPage? = null
 }
 
 /**

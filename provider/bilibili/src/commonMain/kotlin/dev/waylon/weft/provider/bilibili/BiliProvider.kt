@@ -345,6 +345,13 @@ class BiliProvider(
         return FeedPage(items = items, nextPage = if (items.isEmpty()) null else page + 1)
     }
 
+    /** 点赞过的视频：顺序照上游（最近点赞在前），点开走详情页，和收藏夹一致。 */
+    override suspend fun likes(page: Int): FeedPage {
+        val data = api.likedVideos(page)
+        val items = data.videos.mapNotNull { runCatching { toItem(it) }.getOrNull() }
+        return FeedPage(items = items, nextPage = if (data.hasMore && items.isNotEmpty()) page + 1 else null)
+    }
+
     override suspend fun folders(): List<LibraryFolder> = api.favFolders().map { folder ->
         LibraryFolder(
             id = folder.id.toString(),

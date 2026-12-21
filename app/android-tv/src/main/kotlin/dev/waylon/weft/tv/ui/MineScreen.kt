@@ -65,7 +65,7 @@ fun MineScreen(
         Text("我的", style = WeftType.Display.copy(fontSize = 42.sp), color = WeftColors.TextPrimary)
         Spacer(Modifier.height(6.dp))
         Text(
-            "收藏与观看记录只保存在本机 · B 站的稍后再看与收藏夹在「我的库」里",
+            "收藏与观看记录只保存在本机 · B 站的稍后再看、收藏夹、点赞在「我的库」里",
             style = WeftType.Body,
             color = WeftColors.TextSecondary,
         )

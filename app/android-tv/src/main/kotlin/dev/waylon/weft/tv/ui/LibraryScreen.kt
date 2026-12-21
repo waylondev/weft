@@ -78,10 +78,19 @@ fun LibraryScreen(
         LibraryViewModel.Tab.WATCH_LATER -> true
         LibraryViewModel.Tab.FOLDERS -> inFolder
         LibraryViewModel.Tab.HISTORY -> true
+        LibraryViewModel.Tab.LIKES -> true
     }
-    // 历史与稍后再看共用一个网格，只是数据来源不同
-    val visibleItems = if (state.tab == LibraryViewModel.Tab.HISTORY) state.historyItems else state.items
-    val gridMore = if (state.tab == LibraryViewModel.Tab.HISTORY) state.historyHasMore else state.hasMore
+    // 历史、点赞与稍后再看共用一个网格，只是数据来源不同
+    val visibleItems = when (state.tab) {
+        LibraryViewModel.Tab.HISTORY -> state.historyItems
+        LibraryViewModel.Tab.LIKES -> state.likesItems
+        else -> state.items
+    }
+    val gridMore = when (state.tab) {
+        LibraryViewModel.Tab.HISTORY -> state.historyHasMore
+        LibraryViewModel.Tab.LIKES -> state.likesHasMore
+        else -> state.hasMore
+    }
     val gridLoadingMore = state.loadingMore
 
     Column(
@@ -111,7 +120,7 @@ fun LibraryScreen(
         Text(
             text = buildString {
                 append(state.providerLabel ?: "B站")
-                append(" · 稍后再看与收藏夹都在云端，登录后任何设备都能看到")
+                append(" · 稍后再看、收藏夹、点赞都在云端，登录后任何设备都能看到")
             },
             style = WeftType.Body,
             color = WeftColors.TextSecondary,
@@ -138,6 +147,17 @@ fun LibraryScreen(
                     },
                     onClick = { vm.selectTab(LibraryViewModel.Tab.HISTORY) },
                     forceFocused = state.tab == LibraryViewModel.Tab.HISTORY,
+                )
+            }
+            if (state.hasLikes) {
+                KeywordChip(
+                    text = if (state.tab == LibraryViewModel.Tab.LIKES) {
+                        "我点赞的 ${state.likesItems.size}".trim()
+                    } else {
+                        "我点赞的"
+                    },
+                    onClick = { vm.selectTab(LibraryViewModel.Tab.LIKES) },
+                    forceFocused = state.tab == LibraryViewModel.Tab.LIKES,
                 )
             }
             if (inFolder) {
@@ -167,12 +187,15 @@ fun LibraryScreen(
                 emptyTitle = when {
                     inFolder -> "这个收藏夹是空的"
                     state.tab == LibraryViewModel.Tab.HISTORY -> "还没有观看历史"
+                    state.tab == LibraryViewModel.Tab.LIKES -> "还没有点过赞"
                     else -> "稍后再看是空的"
                 },
                 emptyHint = when {
                     inFolder -> "在 B 站 App 里把视频收进这个收藏夹，这里会出现"
                     state.tab == LibraryViewModel.Tab.HISTORY ->
                         "这是 B 站账号的云端观看历史，登录后手机与电视看到的是同一份"
+                    state.tab == LibraryViewModel.Tab.LIKES ->
+                        "在详情页按「点赞」，或者手机 B 站里点过赞的视频都会出现在这里"
                     else -> "在 B 站 App 里点「稍后再看」，或者看完一半的内容会留在这里"
                 },
                 onOpen = onOpen,

@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
  */
 class LibraryViewModel(private val hub: ProviderHub) : ViewModel() {
 
-    enum class Tab { WATCH_LATER, FOLDERS, HISTORY }
+    enum class Tab { WATCH_LATER, FOLDERS, HISTORY, LIKES }
 
     data class UiState(
         val tab: Tab = Tab.WATCH_LATER,
@@ -44,6 +44,12 @@ class LibraryViewModel(private val hub: ProviderHub) : ViewModel() {
         val hasHistory: Boolean = true,
         val historyPage: Int = 1,
         val historyHasMore: Boolean = false,
+        /** 我点赞的：与上面三栏都独立，切页签不重新拉。 */
+        val likesItems: List<MediaItem> = emptyList(),
+        val likesPage: Int = 1,
+        val likesHasMore: Boolean = false,
+        /** 这个源有没有「点赞列表」；没有就不显示这枚胶囊。 */
+        val hasLikes: Boolean = false,
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -114,6 +120,17 @@ class LibraryViewModel(private val hub: ProviderHub) : ViewModel() {
                     it.copy(hasHistory = history != null, historyItems = history?.items.orEmpty())
                 }
             }
+            // 点赞列表同理：源不支持时 likes() 返回 null，据此隐藏页签
+            runCatching { library.likes(1) }.onSuccess { likes ->
+                _state.update {
+                    it.copy(
+                        hasLikes = likes != null,
+                        likesItems = likes?.items.orEmpty(),
+                        likesPage = 1,
+                        likesHasMore = likes != null && likes.items.isNotEmpty() && likes.nextPage != null,
+                    )
+                }
+            }
         }
     }
 
@@ -122,6 +139,7 @@ class LibraryViewModel(private val hub: ProviderHub) : ViewModel() {
         if (current.tab == tab) return
         _state.update { it.copy(tab = tab, openFolder = null, error = null) }
         if (tab == Tab.HISTORY && current.historyItems.isEmpty()) loadHistory(1, replace = true)
+        if (tab == Tab.LIKES && current.likesItems.isEmpty()) loadLikes(1, replace = true)
     }
 
     /** 历史分页与另外两栏相互独立，避免把「稍后再看」的 page 状态搅在一起。 */
@@ -160,6 +178,42 @@ class LibraryViewModel(private val hub: ProviderHub) : ViewModel() {
         }
     }
 
+    /** 点赞列表分页：和观看历史一样自成一套 page 状态，别和稍后再看搅在一起。 */
+    private fun loadLikes(page: Int, replace: Boolean) {
+        val library = target?.second ?: return
+        _state.update { it.copy(loading = replace, loadingMore = !replace) }
+        viewModelScope.launch {
+            val result = runCatching { library.likes(page) }
+            val feed = result.getOrNull()
+            val failure = result.exceptionOrNull()
+            if (failure != null) {
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        loadingMore = false,
+                        error = if (failure is ProviderError.AuthRequired) null else failure.friendly(),
+                        needsLogin = failure is ProviderError.AuthRequired,
+                    )
+                }
+                return@launch
+            }
+            val known = if (replace) emptySet() else _state.value.likesItems.map { it.id }.toSet()
+            val fresh = feed?.items.orEmpty().filterNot { it.id in known }
+            _state.update {
+                it.copy(
+                    loading = false,
+                    loadingMore = false,
+                    error = null,
+                    needsLogin = false,
+                    hasLikes = feed != null,
+                    likesItems = if (replace) fresh else it.likesItems + fresh,
+                    likesPage = page,
+                    likesHasMore = fresh.isNotEmpty() && feed?.nextPage != null,
+                )
+            }
+        }
+    }
+
     fun openFolder(folder: LibraryFolder) {
         val library = target?.second ?: return
         _state.update {
@@ -191,6 +245,11 @@ class LibraryViewModel(private val hub: ProviderHub) : ViewModel() {
         if (current.tab == Tab.HISTORY) {
             if (current.loadingMore || !current.historyHasMore) return
             loadHistory(current.historyPage + 1, replace = false)
+            return
+        }
+        if (current.tab == Tab.LIKES) {
+            if (current.loadingMore || !current.likesHasMore) return
+            loadLikes(current.likesPage + 1, replace = false)
             return
         }
         val library = target?.second ?: return
