@@ -146,9 +146,6 @@ CI（`.github/workflows/ci.yml`）在每次 push / PR 上跑：JDK 21 + SDK 37 �
 
 **weft 是织布机上横穿的那根纬线**：它自己不产生内容，只是把一根根线连成一块布——对应「多个源织进一块屏幕」。
 
-它与作者另一个项目 [loom](https://github.com/waylondev/loom) 只是同源的命名隐喻，**技术上毫无关系**：
-loom 是 Go 写的协议 CLI，weft 是 Kotlin 写的 Android TV 应用，两者不共享代码、不共享依赖、不互相引用。
-
 ## 分发与签名
 
 正式包用仓库外的 keystore 签名，`keystore/` 已在 `.gitignore` 中排除：

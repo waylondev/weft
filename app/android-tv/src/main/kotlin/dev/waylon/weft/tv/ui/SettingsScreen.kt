@@ -131,7 +131,7 @@ fun SettingsScreen(
         Text("关于", style = WeftType.Title, color = WeftColors.TextPrimary)
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "Weft 是 loom 家族的名字：织机是 loom，纬线是 weft。\n" +
+            text = "Weft 是织布机上横穿的那根纬线：自己不产生内容，只把一根根线连成一块布。\n" +
                 "把多个视频源织进同一块屏幕——薄壳 + 可插拔 Provider，业务逻辑全在纯 Kotlin 层。",
             style = WeftType.Body,
             color = WeftColors.TextSecondary,
