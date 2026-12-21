@@ -415,12 +415,13 @@ internal fun PanelOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.35f))
-                // 手指点面板外面应该是"关掉"，而不是像遥控器那样只能按返回键
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ),
+                // 手指点面板外面应该是"关掉"，而不是像遥控器那样只能按返回键。
+                // 这里刻意用 pointerInput 而不是 clickable：clickable 会生成一个可获焦的语义节点，
+                // 面板退场动画还没播完时它还在树上，方向键会先被这个遮罩吃掉一两下——
+                // 表现就是"按返回关掉面板后，紧接着的方向键没反应"。
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = { onDismiss() })
+                },
         ) {
             GlassPanel(
                 modifier = Modifier
