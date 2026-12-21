@@ -107,14 +107,24 @@ fun SectionRow(
         ) {
             itemsIndexed(items, key = { _, item -> item.id.toString() }) { index, item ->
                 val requester = if (index == 0) firstCardRequester else null
+                // 每张卡都报名当焦点入口：手指滚过之后按方向键，谁先被组合出来谁接住焦点。
+                // 只给"第一行第一张"报名的话，那一行滚出屏幕后已经被回收，没人能接——
+                // 结果就是列表在滚、底下一个描边都不出现。
+                val entry = true
                 if (wide) {
-                    WideCard(item = item, onClick = { onItemClick(item) }, focusRequester = requester)
+                    WideCard(
+                        item = item,
+                        onClick = { onItemClick(item) },
+                        focusRequester = requester,
+                        entryFocus = entry,
+                    )
                 } else {
                     PosterCard(
                         item = item,
                         onClick = { onItemClick(item) },
                         showBadge = showBadges,
                         focusRequester = requester,
+                        entryFocus = entry,
                     )
                 }
             }

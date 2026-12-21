@@ -42,6 +42,8 @@ fun PosterCard(
     showBadge: Boolean = true,
     /** 遥控器上要「一键跳到结果墙」，只能靠首卡自己的 requester：LazyGrid 本身 requestFocus 不生效。 */
     focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    /** 本屏焦点入口：触摸滚过之后第一次按方向键，焦点落到这张卡上。 */
+    entryFocus: Boolean = false,
 ) {
     // 文字区放在封面下方，而不是压在封面上。
     // 压在图上时，两行标题 + 年份/UP主/播放量大概要吃掉封面下半部分四成，
@@ -55,6 +57,7 @@ fun PosterCard(
         onFocused = onFocused,
         focusRequester = focusRequester,
         focusKey = item.id.toString(),
+        entryFocus = entryFocus,
     ) {
         Column(Modifier.fillMaxSize()) {
             // 封面高度写死、文字区留固定 60dp：用 weight 时文字多占一行就会把卡片撑破，
@@ -154,12 +157,14 @@ fun WideCard(
     // 露半张卡的观感就是"没做完"。这里给的是**封面**高度，文字区在下面另算。
     height: Dp = WeftDimen.WideCardHeight,
     focusRequester: FocusRequester? = null,
+    entryFocus: Boolean = false,
 ) {
     val cardWidth = WeftDimen.WideCardWidth * (height.value / WeftDimen.WideCardHeight.value)
     FocusableSurface(
         onClick = onClick,
         focusRequester = focusRequester,
         focusKey = item.id.toString(),
+        entryFocus = entryFocus,
         modifier = modifier
             .width(cardWidth)
             .height(height + WideTextBlockHeight),

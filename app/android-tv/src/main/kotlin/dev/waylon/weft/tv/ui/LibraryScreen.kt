@@ -206,7 +206,7 @@ fun LibraryScreen(
             // 收藏夹目录
             state.folders.isEmpty() -> EmptyPane(
                 title = "还没有收藏夹",
-                hint = "B 站账号里一个收藏夹都没有。先去网页或 App 建一个，再回来刷新。",
+                hint = "在 B 站 App 或网页里收藏任意视频，这里就会出现「默认收藏夹」。",
                 icon = Icons.Rounded.FolderOpen,
             )
 

@@ -718,6 +718,7 @@ private fun ResultsBlock(
                         onClick = { onOpen(item) },
                         onFocused = { if (it) focusedIndex = index },
                         focusRequester = if (index == 0) gridRequester else null,
+                        entryFocus = true,
                     )
                 }
                 if (state.hasMore || state.loadingMore) {

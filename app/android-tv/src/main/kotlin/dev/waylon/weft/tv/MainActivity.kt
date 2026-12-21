@@ -22,12 +22,33 @@ import dev.waylon.weft.tv.ui.AdaptedDensity
 import dev.waylon.weft.tv.ui.WeftRoot
 import dev.waylon.weft.ui.tokens.WeftTheme
 import dev.waylon.weft.ui.tv.InputMode
+import dev.waylon.weft.ui.tv.FocusMemory
 import dev.waylon.weft.ui.tv.LocalInputMode
 import androidx.compose.runtime.CompositionLocalProvider
 
+/**
+ * 软键盘打的字不算遥控器输入。
+ *
+ * 只看 FLAG_SOFT_KEYBOARD：那是输入法自己标的。deviceId 为 VIRTUAL_KEYBOARD 不算数——
+ * `adb shell input keyevent` 注入的按键也是这个 deviceId，但它代表"有人在按遥控器"。
+ * 按 deviceId 判会把真遥控器的方向键一起当成打字吞掉：手指滚完一屏再按方向键，
+ * 结果只有列表在滚、一个描边都不出现（真机实测确认过）。
+ */
 private fun KeyEvent.isSoftKeyboard(): Boolean =
-    (flags and KeyEvent.FLAG_SOFT_KEYBOARD) != 0 ||
-        deviceId == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD
+    (flags and KeyEvent.FLAG_SOFT_KEYBOARD) != 0
+
+/** 会把焦点视觉切回按键态、并可能触发「入口卡」落点的键。音量键之类不算。 */
+private fun Int.isFocusKey(): Boolean = when (this) {
+    KeyEvent.KEYCODE_DPAD_UP,
+    KeyEvent.KEYCODE_DPAD_DOWN,
+    KeyEvent.KEYCODE_DPAD_LEFT,
+    KeyEvent.KEYCODE_DPAD_RIGHT,
+    KeyEvent.KEYCODE_DPAD_CENTER,
+    KeyEvent.KEYCODE_ENTER,
+    KeyEvent.KEYCODE_NUMPAD_ENTER,
+    -> true
+    else -> false
+}
 
 class MainActivity : ComponentActivity() {
 
@@ -54,7 +75,12 @@ class MainActivity : ComponentActivity() {
         // dispatchKeyEvent，但那种情况下用户明明在用手指——之前正是在搜索框里打字时
         // 焦点视觉又冒出来，「清除」按钮突然反白成一块白药丸。
         if (event.action == KeyEvent.ACTION_DOWN && !event.isSoftKeyboard()) {
-            inputMode.value = InputMode.Key
+            if (event.keyCode.isFocusKey()) {
+                inputMode.value = InputMode.Key
+                // 手指刚滚完一屏、焦点其实还空着：这一下方向键必须让某个控件接住，
+                // 否则用户看到的是"列表会滚、但没有任何描边"，像遥控器半失灵。
+                FocusMemory.requestEntry()
+            }
         }
         val consumed = TvKeyBus.handler?.invoke(event.keyCode, event.action) ?: false
         return consumed || super.dispatchKeyEvent(event)
@@ -77,6 +103,11 @@ class MainActivity : ComponentActivity() {
         // 支持外部直达：adb shell am start ... --es dest detail:BV1xx
         // 电视上没有 adb 的人也能被远程指引敲这一条；手机 ROM 拦截 input 注入时，
         // 这是唯一能把界面推到指定一屏做验收的手段（见 DeepLink）。
+        // 遥控器焦点问题没法靠界面截图定位，留一行记录
+        FocusMemory.debugSink = {
+            Diag.log("focus", it)
+            android.util.Log.i("WeftFocus", it)
+        }
         routeRaw.value = intent?.getStringExtra("dest")
         setContent {
             WeftTheme {

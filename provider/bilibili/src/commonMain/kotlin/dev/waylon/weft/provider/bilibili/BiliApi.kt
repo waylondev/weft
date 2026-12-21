@@ -627,20 +627,37 @@ internal class BiliApi(private val http: WeftHttp) {
         return BiliLikedPage(videos, hasMore)
     }
 
-    /** 收藏夹目录。`list-all` 一次给全，不用分页。 */
+    /**
+     * 收藏夹目录。`list-all` 一次给全，不用分页。
+     *
+     * 走 v3：每个账号都有一个自动创建的「默认收藏夹」，v3 的 list-all 一定把它带回来；
+     * 旧的 v2 端点在真机上对一个真实账号返回了空 list（界面上就变成"一个收藏夹都没有"），
+     * 那是假的。v3 拿不到再退回 v2，两条都空才算真的没有。
+     */
     suspend fun favFolders(): List<BiliFolder> {
         requireSession("收藏夹")
         val mid = me()?.mid ?: throw ProviderError.AuthRequired("登录已过期，请重新扫码")
-        val body = http.getText("$API/x/v2/fav/folder/created/list-all?up_mid=$mid", headers())
-        val root = root(body)
-        when (root.int("code")) {
+        val v3 = fetchFolders("$API/x/v3/fav/folder/created/list-all?up_mid=$mid&type=0&rid=0")
+        if (v3 != null) return v3
+        val v2 = fetchFolders("$API/x/v2/fav/folder/created/list-all?up_mid=$mid")
+        return v2.orEmpty()
+    }
+
+    /** 拉一次收藏夹目录：`null` 表示这个端点没给成（换下一个端点试），空列表表示端点成功但真的没有。 */
+    private suspend fun fetchFolders(url: String): List<BiliFolder>? {
+        val body = runCatching { http.getText(url, headers()) }.getOrNull() ?: return null
+        val root = runCatching { root(body) }.getOrNull() ?: return null
+        when (val code = root.int("code")) {
             0 -> Unit
             -101 -> throw ProviderError.AuthRequired("登录已过期，请重新扫码")
-            else -> throw ProviderError.UpstreamChanged("收藏夹返回 ${root.int("code")}")
+            else -> {
+                log.w { "folders $url -> code=$code" }
+                return null
+            }
         }
-        val data = root["data"] as? JsonObject ?: return emptyList()
+        val data = root["data"] as? JsonObject ?: return null
         val list = data["list"] as? JsonArray ?: return emptyList()
-        return list.mapNotNull { element ->
+        val folders = list.mapNotNull { element ->
             val node = element as? JsonObject ?: return@mapNotNull null
             val id = node.long("id") ?: return@mapNotNull null
             BiliFolder(
@@ -649,6 +666,8 @@ internal class BiliApi(private val http: WeftHttp) {
                 count = node.int("media_count") ?: 0,
             )
         }
+        log.w { "folders count=${folders.size} ${folders.map { it.title }}" }
+        return folders
     }
 
     /**

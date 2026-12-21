@@ -87,6 +87,7 @@ fun MineScreen(
                 text = "打开我的库",
                 icon = Icons.Rounded.BookmarkBorder,
                 onClick = onOpenLibrary,
+                entryFocus = true,
             )
             Spacer(Modifier.width(14.dp))
             Text(

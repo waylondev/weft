@@ -52,6 +52,13 @@ fun FocusableSurface(
     focusRequester: FocusRequester? = null,
     /** 稳定标识（一般是卡片 id）：用于从详情页返回时把焦点放回这张卡。 */
     focusKey: String? = null,
+    /**
+     * 本屏的「入口卡」：手指滚动之后第一次按遥控器方向键时，焦点落到它身上。
+     *
+     * 触摸不会移动 Compose 的焦点，所以手指滚完一屏再按方向键，原来只会看到列表在滚、
+     * 一个描边都不出现——用户会以为遥控器失灵。这一项就是给那次按键准备的落点。
+     */
+    entryFocus: Boolean = false,
     focusBorderColor: Color = WeftColors.Accent,
     forceFocused: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
@@ -65,6 +72,12 @@ fun FocusableSurface(
         }
     }
     val keyInput = LocalInputMode.current == InputMode.Key
+    LaunchedEffect(entryFocus, keyInput, FocusMemory.entrySignal) {
+        if (entryFocus && keyInput && FocusMemory.claimEntry()) {
+            val ok = runCatching { effectiveRequester.requestFocus() }.isSuccess
+            FocusMemory.debugSink?.invoke("entry focus key=$focusKey ok=$ok")
+        }
+    }
     // forceFocused：电视端由应用自己的「选中索引」驱动高亮，不依赖系统焦点
     // 触摸态下系统焦点仍会停在最后一个点过的控件上，但那块描边+外扩光晕对拇指没有意义，
     // 反而像"这个按钮当前被选中了"。所以焦点视觉只在 keyInput 时生效。
@@ -148,13 +161,14 @@ fun FocusableSurface(
                 },
             )
             .then(
-                if (focusRequester != null || focusKey != null) {
+                if (focusRequester != null || focusKey != null || entryFocus) {
                     Modifier.focusRequester(effectiveRequester)
                 } else {
                     Modifier
                 },
             )
             .onFocusChanged {
+                if (focusedState != it.isFocused) FocusMemory.onFocusChanged(it.isFocused)
                 if (it.isFocused && focusKey != null) FocusMemory.note(focusKey)
                 if (focusedState != it.isFocused) {
                     focusedState = it.isFocused
@@ -183,8 +197,23 @@ object FocusMemory {
     var signal by mutableIntStateOf(0)
         private set
 
+    /** 当前真正持有焦点的控件数。触摸不会改它，只有焦点变化改它。 */
+    private var focusedCount = 0
+
+    /** 触摸 → 按方向键的那一下：给「入口卡」发一次落点信号。 */
+    var entrySignal by mutableIntStateOf(0)
+        private set
+    private var entryClaimedFor = 0
+
+    /** 诊断钩子：宿主接上以后，入口焦点的每次尝试都会留一行记录（遥控器问题只能这样查）。 */
+    var debugSink: ((String) -> Unit)? = null
+
     fun note(key: String) {
         lastKey = key
+    }
+
+    internal fun onFocusChanged(focused: Boolean) {
+        focusedCount = (focusedCount + if (focused) 1 else -1).coerceAtLeast(0)
     }
 
     /** 返回动作发生时调用：下一次组合里命中 key 的控件会要回焦点。 */
@@ -196,6 +225,24 @@ object FocusMemory {
     fun claim(key: String): Boolean {
         if (lastKey != key || claimedFor == signal) return false
         claimedFor = signal
+        return true
+    }
+
+    /**
+     * 遥控器方向键按下时调用。
+     *
+     * 只有「此刻什么都没有焦点」才发信号：用户本来就在用遥控器走焦点时，
+     * 这一下不能把焦点从他手上抢走。返回 true 表示这次按键本该由入口卡接手。
+     */
+    fun requestEntry() {
+        debugSink?.invoke("entry request focused=$focusedCount")
+        if (focusedCount == 0) entrySignal += 1
+    }
+
+    /** 入口卡认领：一轮信号只放一张卡。 */
+    fun claimEntry(): Boolean {
+        if (entryClaimedFor == entrySignal) return false
+        entryClaimedFor = entrySignal
         return true
     }
 }
