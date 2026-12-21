@@ -47,6 +47,14 @@ fun WeftButton(
     icon: ImageVector? = null,
     tone: ButtonTone = ButtonTone.Primary,
     focusRequester: FocusRequester? = null,
+    /**
+     * 「这个动作现在是生效状态」（已点赞 / 已收藏 / 已缓存）。
+     *
+     * 只换文字是不够的：图标和文字都还是灰白，扫一眼跟没按过一样，
+     * 用户会怀疑到底点上了没有。生效态统一用薄荷色描边 + 薄荷色图标文字，
+     * 跟首页「已选中」的视觉语言保持一致。
+     */
+    active: Boolean = false,
 ) {
     var focusedRaw by remember { mutableStateOf(false) }
     // 反白（白底深字）是电视焦点的"我在这"信号；触摸态下没有任何含义，
@@ -60,8 +68,12 @@ fun WeftButton(
                 if (focused) WeftColors.Accent else WeftColors.Accent.copy(alpha = 0.14f)
             // Ghost 聚焦态不整块翻白：大屏上白药丸太刺眼，而且浅字压在白底上会糊成一片。
             // 改成「深底提亮 + 白色描边」，焦点感交给描边和 FocusableSurface 的抬升。
-            ButtonTone.Ghost ->
-                if (focused) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.07f)
+            // 生效态底色带一点薄荷，按钮整体「亮着」，而不是只靠描边区分
+            ButtonTone.Ghost -> when {
+                focused -> Color.White.copy(alpha = 0.18f)
+                active -> WeftColors.Accent.copy(alpha = 0.16f)
+                else -> Color.White.copy(alpha = 0.07f)
+            }
         },
         animationSpec = WeftMotion.enter(),
         label = "btnFill",
@@ -70,8 +82,12 @@ fun WeftButton(
         targetValue = when (tone) {
             ButtonTone.Primary ->
                 if (focused) Color.Transparent else WeftColors.Accent.copy(alpha = 0.42f)
-            ButtonTone.Ghost ->
-                if (focused) Color.White.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.18f)
+            // 生效态换成薄荷描边，和灰色的「未生效」一眼能分开
+            ButtonTone.Ghost -> when {
+                focused -> Color.White.copy(alpha = 0.88f)
+                active -> WeftColors.Accent.copy(alpha = 0.72f)
+                else -> Color.White.copy(alpha = 0.18f)
+            }
         },
         animationSpec = WeftMotion.enter(),
         label = "btnOutline",
@@ -81,6 +97,7 @@ fun WeftButton(
             // 只有 Primary 聚焦时底色变成亮渐变，字才需要翻深；Ghost 始终浅字压深底
             focused && tone == ButtonTone.Primary -> WeftColors.Void
             tone == ButtonTone.Primary -> WeftColors.Accent
+            active -> WeftColors.Accent
             else -> WeftColors.TextPrimary
         },
         animationSpec = WeftMotion.enter(),

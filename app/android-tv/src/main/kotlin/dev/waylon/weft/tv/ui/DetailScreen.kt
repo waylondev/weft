@@ -25,8 +25,8 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Comment
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.ThumbUp
-import androidx.compose.material.icons.rounded.ThumbUpOffAlt
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Close
@@ -236,6 +236,7 @@ fun DetailScreen(
                                 text = if (state.favorite) "已收藏" else "收藏",
                                 icon = if (state.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                 tone = ButtonTone.Ghost,
+                                active = state.favorite,
                                 onClick = vm::toggleFavorite,
                             )
                             // 点赞：只给真正的登录态源出现。动作顺序照"播放 → 点赞 → 收藏 → 评论"，
@@ -243,8 +244,12 @@ fun DetailScreen(
                             if (state.likedSupported) {
                                 WeftButton(
                                     text = if (state.liked) "已点赞" else "点赞",
-                                    icon = if (state.liked) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt,
+                                    // 实心 += 已点赞，空心 = 未点赞：两枚图标形状本身不同，
+                                    // 再叠薄荷色，远看也能分出「按过没按过」。之前两枚都是实心
+                                    // 拇指，只靠文字区分，肉眼几乎看不出差别。
+                                    icon = if (state.liked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
                                     tone = ButtonTone.Ghost,
+                                    active = state.liked,
                                     onClick = vm::toggleLike,
                                 )
                             }
