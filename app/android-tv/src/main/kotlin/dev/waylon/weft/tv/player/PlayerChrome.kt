@@ -301,7 +301,11 @@ internal fun BottomBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = if (selectedHotIndex >= 0) "高能 · 确认键跳转" else "高能 · 弹幕最密的三处",
+                    text = when {
+                        selectedHotIndex >= 0 -> "高能 · 确认键跳转"
+                        hotMoments.size == 1 -> "高能 · 这一处最刷屏"
+                        else -> "高能 · 弹幕最密的 ${hotMoments.size} 处"
+                    },
                     style = WeftType.Mono.copy(fontSize = 11.sp, letterSpacing = 1.2.sp),
                     color = WeftColors.Accent,
                 )

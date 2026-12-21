@@ -42,6 +42,22 @@ class HomeViewModel(
 
     fun rowState(key: String): LazyListState = rowStates.getOrPut(key) { LazyListState() }
 
+    /** 已看完的视频：首页各行与续页都要按它过滤，见 [WatchedFilter]。 */
+    private fun watchedKeys(): Set<String> = WatchedFilter.keys(store.history.value)
+
+    /**
+     * 未经过滤的原始分区。过滤是展示层的事，必须留住原始数据：
+     * 看完一条之后回到首页要能重新算，而不是把这一条从内存里永久删掉。
+     */
+    private var rawSections: List<FeedSection> = emptyList()
+
+    private fun List<FeedSection>.hideWatched(watched: Set<String>): List<FeedSection> =
+        mapNotNull { section ->
+            val left = WatchedFilter.visible(section.items, watched)
+            // 整行都看过了就不留一个空标题在首页上
+            if (left.isEmpty()) null else section.copy(items = left)
+        }
+
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
@@ -58,6 +74,19 @@ class HomeViewModel(
                     pageOf.clear()
                     hasMore.clear()
                     refresh()
+                }
+        }
+    }
+
+    init {
+        // 看完一条回到首页，它必须立刻从推荐里消失；不用等下一次手动刷新。
+        viewModelScope.launch {
+            store.history
+                .map { WatchedFilter.keys(it) }
+                .distinctUntilChanged()
+                .collect { watched ->
+                    if (rawSections.isEmpty()) return@collect
+                    _state.update { it.copy(sections = rawSections.hideWatched(watched)) }
                 }
         }
     }
@@ -83,7 +112,8 @@ class HomeViewModel(
                 val grew = sections.size > best.size
                 if (grew) {
                     sections.forEach { pageOf.putIfAbsent(it.key, 1); hasMore.putIfAbsent(it.key, true) }
-                    best = sections
+                    rawSections = sections
+                    best = sections.hideWatched(watchedKeys())
                     val history = store.history.value.take(12).map { it.toMediaItem() }
                     _state.update {
                         it.copy(
@@ -99,10 +129,11 @@ class HomeViewModel(
                 if (!grew) delay(900)
             }
             val history = store.history.value.take(12).map { it.toMediaItem() }
+            rawSections = best
             _state.update {
                 it.copy(
                     loading = false,
-                    sections = best,
+                    sections = best.hideWatched(watchedKeys()),
                     continueWatching = history,
                     activeSources = hub.active().size,
                     error = when {
@@ -153,7 +184,11 @@ class HomeViewModel(
                 st.copy(
                     loadingMore = st.loadingMore - sectionKey,
                     sections = st.sections.map {
-                        if (it.key == sectionKey) it.copy(items = it.items + merged) else it
+                        if (it.key == sectionKey) {
+                            it.copy(items = it.items + WatchedFilter.visible(merged, watchedKeys()))
+                        } else {
+                            it
+                        }
                     },
                 )
             }

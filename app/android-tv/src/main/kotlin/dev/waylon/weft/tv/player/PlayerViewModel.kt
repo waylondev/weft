@@ -236,7 +236,7 @@ class PlayerViewModel(
     /** 相关推荐作为连播队列；拿不到就空着，播放本身不受影响。 */
     private fun loadQueue(target: MediaId) {
         viewModelScope.launch {
-            val items = runCatching { hub.related(target, limit = 12) }.getOrElse { emptyList() }
+            val items = runCatching { hub.related(target, limit = 30) }.getOrElse { emptyList() }
             val cleaned = items.filter { it.id.value != request.mediaId.value }
             if (cleaned.isEmpty()) return@launch
             _state.update { it.copy(queue = cleaned, queueIndex = 0) }

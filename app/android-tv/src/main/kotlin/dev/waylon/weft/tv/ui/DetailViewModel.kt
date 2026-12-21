@@ -76,9 +76,16 @@ class DetailViewModel(
                 _state.update { it.copy(likedSupported = true, liked = liked == true) }
             }
             // 相关推荐独立加载：它是"锦上添花"，慢或失败都不能拖住详情页主体
-            runCatching { hub.related(mediaId) }
+            runCatching { hub.related(mediaId, limit = 30) }
                 .onSuccess { items ->
-                    _state.update { it.copy(related = items.filterNot { it.id == mediaId }) }
+                    // 已经看完的不再推荐（同首页口径），否则"接着看"里全是刚看过的
+                    val watched = WatchedFilter.keys(store.history.value)
+                    _state.update {
+                        it.copy(
+                            related = WatchedFilter.visible(items, watched)
+                                .filterNot { item -> item.id == mediaId },
+                        )
+                    }
                 }
         }
     }
