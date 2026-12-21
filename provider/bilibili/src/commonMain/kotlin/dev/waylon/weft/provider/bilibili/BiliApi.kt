@@ -704,13 +704,32 @@ internal class BiliApi(private val http: WeftHttp) {
      * `second/getList`（同名但更细）与 `getInfoByRoom` 对家用 IP 极其敏感，动辄 -352，
      * 因此房间标题/主播名/封面全部取自这里并按 roomId 缓存，进详情页不再二次请求。
      */
-    suspend fun liveRooms(limit: Int = 12): List<BiliLiveRoom> {
+    /**
+     * 直播列表。第 1 页与后续页走不同接口：
+     * 首页 `index/getList` 是策划好的推荐位（结构好、有分区感，但不分页）；
+     * `second/getList` 才是能真正翻页的全量列表。所以第一页用推荐位保住"首页好看"，
+     * 往下翻用分页接口保证"越翻越多"，两边都不将就。
+     */
+    suspend fun liveRooms(limit: Int = 12, page: Int = 1): List<BiliLiveRoom> {
+        val p = page.coerceAtLeast(1)
+        if (p == 1) {
+            val body = runCatching {
+                http.getText(
+                    "$LIVE_API/xlive/web-interface/v1/index/getList?platform=web",
+                    liveHeaders(),
+                    timeoutMs = 10_000,
+                )
+            }.getOrNull()
+            val featured = body?.let { BiliLiveParser.parseRooms(it) }.orEmpty()
+            if (featured.isNotEmpty()) return featured.take(limit)
+        }
+        // 第 2 页起走推荐位翻页接口：无签名可用，真机能拿到新房间。
         val body = http.getText(
-            "$LIVE_API/xlive/web-interface/v1/index/getList?platform=web",
+            "$LIVE_API/room/v1/room/get_user_recommend?page=$p&page_size=$limit",
             liveHeaders(),
             timeoutMs = 10_000,
         )
-        return BiliLiveParser.parseRooms(body).take(limit)
+        return BiliLiveParser.parseRecommendRooms(body).first.take(limit)
     }
 
     /**

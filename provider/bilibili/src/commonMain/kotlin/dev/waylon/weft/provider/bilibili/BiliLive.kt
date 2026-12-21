@@ -82,6 +82,35 @@ internal object BiliLiveParser {
         return rooms.distinctBy { it.roomId }.sortedByDescending { it.online }
     }
 
+    /**
+     * 分页版直播列表的解析：`data` 直接就是房间数组。
+     *
+     * 为什么不用看起来更"官配"的 `second/getList`：它要 WBI 签名，未签名一律 `-352`（真机实测），
+     * 而 `room/v1/room/get_user_recommend` 带普通 UA + Referer 就能翻页，字段也齐（封面、标题、主播、人气）。
+     * 首页那个 `index/getList` 是策划好的推荐位、不分页——所以首屏用它保质感，往下翻用这里保数量。
+     */
+    fun parseRecommendRooms(body: String): Pair<List<BiliLiveRoom>, Boolean> {
+        val root = rootOf(body)
+        if ((root.int("code") ?: -1) != 0) return emptyList<BiliLiveRoom>() to false
+        val list = root["data"] as? JsonArray ?: return emptyList<BiliLiveRoom>() to false
+        val rooms = list.mapNotNull { element ->
+            val node = element as? JsonObject ?: return@mapNotNull null
+            val roomId = node.long("roomid") ?: node.long("room_id") ?: return@mapNotNull null
+            BiliLiveRoom(
+                roomId = roomId,
+                title = node.string("title").orEmpty().ifBlank { "房间 $roomId" },
+                anchor = node.string("uname").orEmpty(),
+                cover = (node.string("user_cover") ?: node.string("system_cover"))
+                    .orEmpty().normalizeImageUrl(),
+                area = node.string("areaName")?.takeIf { it.isNotBlank() },
+                online = node.long("online") ?: 0,
+                live = true,
+            )
+        }.distinctBy { it.roomId }
+        // 拿满一页就认为还能翻：这个接口没有 has_more 字段。
+        return rooms to rooms.isNotEmpty()
+    }
+
     fun parseStream(body: String): BiliLiveStream? {
         val root = rootOf(body)
         if ((root.int("code") ?: -1) != 0) return null

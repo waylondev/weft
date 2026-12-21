@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,7 +44,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.key
@@ -99,7 +99,7 @@ fun HomeScreen(
     // hero 用视口比例而不是固定 dp：手机横屏只有 ~390dp 高，电视约 540dp。
     // 之前写死 468dp，在手机上直接高出视口，把下面每一行都顶到了屏幕外。
     //
-    // 矮屏（手机横屏）按 40% 取，给下面「继续观看」留出可见的一行；否则 47%。
+    // 矮屏（手机横屏）按 40% 取，给下面第一行内容留出可见的一行；否则 47%。
     val viewportHeight = LocalConfiguration.current.screenHeightDp.dp
     val shortViewport = viewportHeight.value < 500f
     // 手机上整套密度被压到 0.78（见 AdaptedDensity），Hero 如果还按布局 dp 取比例，
@@ -108,17 +108,13 @@ fun HomeScreen(
     val uiScale = LocalUiScale.current
     // 手机上按 0.60 取：0.44 时 Hero 只有约 150dp 视觉高度，眉行/徽章/简介三档全部被挤掉，
     // 首屏只剩一行标题加两个按钮，像一张没做完的横幅。0.60 能放下「眉行+两行标题+徽章+按钮」，
-    // 下面「继续观看」仍然露得出标题行。
+    // 下面第一行内容仍然露得出标题行。
     // 高度只留「眉行 + 两行标题 + 一排按钮」：大图再高也只是背景，
     // 首屏必须看得见下面第一排内容，否则用户以为整个首页就这一条。
     val visualHero = viewportHeight * if (shortViewport) 0.50f else 0.42f
     val heroHeight = (visualHero / uiScale).coerceIn(176.dp, 480.dp)
     val heroVisualHeight = heroHeight * uiScale
     val heroTitleSize = (heroVisualHeight.value * 0.115f).coerceIn(24f, 54f).sp
-    // 「继续观看」整行要在首屏露完：手机上一整行 186dp 卡片会被底部切掉一半，
-    // 按视口比例收到 0.8 左右，标题、卡片、下一段标题刚好都在屏内。
-    val continueCardHeight = if (shortViewport) WeftDimen.WideCardHeight * 0.80f
-    else WeftDimen.WideCardHeight
 
     // 首屏大图 → 第一排内容 的焦点链：遥控器按 ↓ 必须掉进内容，不能被几何导航送到左侧栏。
     val firstRowRequester = remember { FocusRequester() }
@@ -134,6 +130,18 @@ fun HomeScreen(
         runCatching { heroPlayFocus.requestFocus() }
     }
 
+    // 轮播门面与下面的行必须在同一个作用域里算：函数体是 @Composable，
+    // LazyColumn 的 DSL 不是，在里面 remember 会直接编译不过。
+    val heroes = remember(state.sections) { HomeOrdering.heroes(state.sections, limit = 5) }
+    val heroIds = remember(heroes) { heroes.map { it.id.toString() }.toSet() }
+    val ordered = remember(state.sections, heroIds) {
+        HomeOrdering.sections(state.sections)
+            .map { section ->
+                section.copy(items = section.items.filterNot { heroIds.contains(it.id.toString()) })
+            }
+            .filter { it.items.isNotEmpty() }
+    }
+
     AmbientBackdrop(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -141,7 +149,6 @@ fun HomeScreen(
         ) {
             item {
                 // 多条轮播：一条精选不合口味时，用户可以左右换一张，而不是整屏废掉。
-                val heroes = HomeOrdering.heroes(state.sections, limit = 5)
                 if (heroes.isNotEmpty()) {
                     HeroCarousel(
                         items = heroes,
@@ -175,43 +182,17 @@ fun HomeScreen(
                 }
             }
 
-            val ordered = HomeOrdering.sections(state.sections)
-            // 「继续观看」不再占首屏第二块：电视端用户先看内容、再回自己的进度，
-            // 而且这行卡片比内容卡矮一截，夹在两排大图之间会把节奏切断。
-            itemsIndexed(ordered.take(2), key = { _, s -> s.key }) { index, section ->
+            // heroIds 已经把大图上出现过的片子从下面每一行里剔掉了：
+            // 以前同一支视频既是门面、又是「热门」第一张，往下滑一次就撞见同一张封面。
+            // 「继续观看」不在首页出现：那是"我的进度"，属于个人历史，不是首页编辑推荐。
+            // 首页只放内容，进度统一收在「我的 · 观看记录」里，两边不再互相打架。
+            itemsIndexed(ordered, key = { _, s -> s.key }) { index, section ->
                 SectionRowBlock(
                     section = section,
                     onOpen = onOpen,
                     vm = vm,
                     firstCardRequester = if (index == 0) firstRowRequester else null,
                 )
-            }
-
-            if (state.continueWatching.isNotEmpty()) {
-                item {
-                    Spacer(Modifier.height(WeftDimen.SectionGap))
-                    Column(Modifier.padding(horizontal = WeftDimen.ScreenPadding)) {
-                        SectionHeader(title = "继续观看", count = state.continueWatching.size)
-                        Spacer(Modifier.height(if (shortViewport) 12.dp else 18.dp))
-                        LazyRow(
-                            modifier = Modifier.edgeFadeRight(),
-                            horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-                        ) {
-                            items(state.continueWatching, key = { "h-${it.id}" }) { item ->
-                                WideCard(
-                                    item = item,
-                                    onClick = { onResume(item) },
-                                    height = continueCardHeight,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            items(ordered.drop(2), key = { it.key }) { section ->
-                SectionRowBlock(section = section, onOpen = onOpen, vm = vm)
             }
 
             item {
@@ -449,26 +430,41 @@ private fun Hero(
                 }
                 Spacer(Modifier.height(if (compact) 12.dp else 16.dp))
             }
+            // 焦点在两个按钮之间的移动由这里显式处理：真机上几何导航在这一排完全不生效
+            // （按右键毫无反应，「详情」永远聚焦不到）。Compose 的 requestFocus 是确定的，
+            // 不依赖布局测量出来的相对位置。
+            var onPlayButton by remember { mutableStateOf(true) }
+            val detailButtonFocus = remember { FocusRequester() }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.onPreviewKeyEvent { event ->
-                    // 遥控器从首屏大图按 ↓ 应该掉进第一排内容，而不是被几何导航送到左侧导航栏
-                    if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
-                        onDown()
-                        true
-                    } else {
-                        false
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (event.key) {
+                        // 遥控器从首屏大图按 ↓ 应该掉进第一排内容，而不是被几何导航送到左侧导航栏
+                        Key.DirectionDown -> {
+                            onDown()
+                            true
+                        }
+                        Key.DirectionRight -> {
+                            if (!onPlayButton) return@onPreviewKeyEvent false
+                            onPlayButton = false
+                            runCatching { detailButtonFocus.requestFocus() }
+                            true
+                        }
+                        Key.DirectionLeft -> {
+                            if (onPlayButton) return@onPreviewKeyEvent false
+                            onPlayButton = true
+                            runCatching { buttonFocus.requestFocus() }
+                            true
+                        }
+                        else -> false
                     }
                 },
             ) {
-                // 几何导航在首屏这一排并不可靠：真机上「立即播放」按右键焦点不动，
-                // 「详情」永远拿不到焦点，遥控器只能用触摸代替。这里把左右键显式连起来。
-                val detailFocus = remember { FocusRequester() }
                 WeftButton(
                     text = "立即播放",
                     icon = Icons.Rounded.PlayArrow,
                     onClick = onPlay,
-                    modifier = Modifier.focusProperties { right = detailFocus },
                     focusRequester = buttonFocus,
                 )
                 WeftButton(
@@ -476,8 +472,7 @@ private fun Hero(
                     icon = Icons.Rounded.Info,
                     onClick = onDetail,
                     tone = ButtonTone.Ghost,
-                    modifier = Modifier.focusProperties { left = buttonFocus },
-                    focusRequester = detailFocus,
+                    focusRequester = detailButtonFocus,
                 )
             }
         }
@@ -574,7 +569,7 @@ private fun HomeSkeleton() {
     }
 }
 
-/** 一行内容区（标题 + 横向卡片），首页分两段渲染，中间夹「继续观看」。 */
+/** 一行内容区（标题 + 横向卡片）。 */
 @Composable
 private fun SectionRowBlock(
     section: FeedSection,

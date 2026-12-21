@@ -194,6 +194,16 @@ class BiliProvider(
                     rankingSlice(offset)
                 }
             }
+            // 直播也要能往下翻：原来这里没有 live 分支，滑到第十二张就直接断流，
+            // 用户以为"直播就这几个"。按首页推荐位翻页，拿满一页就说明还可能有。
+            "live" -> {
+                val rooms = runCatching { api.liveRooms(limit = PAGE_SIZE, page = page) }
+                    .getOrElse { emptyList() }
+                FeedPage(
+                    rooms.map(::toLiveItem),
+                    nextPage = if (rooms.size >= PAGE_SIZE) page + 1 else null,
+                )
+            }
             else -> {
                 val rid = RANK_RIDS[key] ?: return FeedPage(emptyList())
                 val all = runCatching { api.ranking(rid = rid, ps = RANK_DEPTH) }.getOrElse { emptyList() }

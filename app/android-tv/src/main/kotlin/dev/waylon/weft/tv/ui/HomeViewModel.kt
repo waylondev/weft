@@ -116,20 +116,29 @@ class HomeViewModel(
         val providerId = section.providerId.ifEmpty { return }
         if (hasMore[sectionKey] == false) return
         if (sectionKey in _state.value.loadingMore) return
-        val next = (pageOf[sectionKey] ?: 1) + 1
+        var next = (pageOf[sectionKey] ?: 1) + 1
         _state.update { it.copy(loadingMore = it.loadingMore + sectionKey) }
         viewModelScope.launch {
-            val page = runCatching { hub.sectionPage(providerId, sectionKey, next) }.getOrNull()
-            val fresh = page?.items.orEmpty()
-            val merged = if (fresh.isEmpty()) {
-                emptyList()
-            } else {
-                val seen = section.items.map { it.id.toString() }.toHashSet()
-                fresh.filter { seen.add(it.id.toString()) }
+            // 上游分页会重叠：热门第 2 页里常有一大半和第 1 页重复，去重后只剩个位数。
+            // 只取一页会让"滑到底"变成"多出三四张卡"，看起来像卡住了。这里持续往后翻，
+            // 直到凑够一批（或上游给不出下一页），最多补 4 页，避免拖长等待。
+            val seen = section.items.map { it.id.toString() }.toHashSet()
+            val merged = ArrayList<dev.waylon.weft.core.model.MediaItem>()
+            var more = true
+            var fetched: Int? = null
+            var tries = 0
+            while (merged.size < 8 && more && tries < 4) {
+                val page = runCatching { hub.sectionPage(providerId, sectionKey, next) }.getOrNull()
+                if (page == null) break
+                fetched = next
+                page.items.forEach { if (seen.add(it.id.toString())) merged.add(it) }
+                more = page.nextPage != null
+                tries++
+                if (more) next += 1
             }
-            pageOf[sectionKey] = next
-            hasMore[sectionKey] = page?.nextPage != null && merged.isNotEmpty()
-            Log.d("WeftHome", "more $sectionKey page=$next +${merged.size} next=${page?.nextPage}")
+            fetched?.let { pageOf[sectionKey] = it }
+            hasMore[sectionKey] = more
+            Log.d("WeftHome", "more $sectionKey page=$fetched +${merged.size} more=$more tries=$tries")
             _state.update { st ->
                 st.copy(
                     loadingMore = st.loadingMore - sectionKey,
