@@ -100,11 +100,14 @@ class DetailViewModel(
             val ok = runCatching { reactions.setLiked(mediaId, target) }.getOrNull() ?: false
             Log.i("WeftLike", "setLiked target=$target result=$ok")
             if (!ok) {
-                // 点赞失败必须说出来：静默失败在电视上就是"按了没反应"，用户只会以为遥控器坏了
+                // 点赞失败必须说出来：静默失败在电视上就是"按了没反应"，用户只会以为遥控器坏了。
+                // 文案按真实原因分流：只有确实没登录才让人去扫码，其他情况别把用户支到登录页去。
+                val loggedIn = !store.settings.value.providerSessions[mediaId.providerId].isNullOrBlank()
+                val hint = if (loggedIn) "点赞没成功，请稍后再试" else "点赞需要登录：到「我的 · 账号」扫码登录"
                 runCatching {
                     val ctx = org.koin.core.context.GlobalContext.get().get<android.content.Context>()
                     android.widget.Toast
-                        .makeText(ctx, "点赞没成功：登录已失效，请到「我的 · 账号」重新扫码登录", android.widget.Toast.LENGTH_SHORT)
+                        .makeText(ctx, hint, android.widget.Toast.LENGTH_SHORT)
                         .show()
                 }
             }

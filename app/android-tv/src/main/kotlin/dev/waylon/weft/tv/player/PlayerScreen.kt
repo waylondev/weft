@@ -321,10 +321,8 @@ fun PlayerScreen(
             OsdSlot.PlayPause -> if (playWhenReady) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
             OsdSlot.Quality -> Icons.Rounded.HighQuality
             OsdSlot.Speed -> Icons.Rounded.Speed
-            OsdSlot.Subtitle -> Icons.Rounded.Subtitles
-            OsdSlot.Aspect -> Icons.Rounded.AspectRatio
             OsdSlot.DanmakuToggle -> Icons.Rounded.Comment
-            OsdSlot.DanmakuStyle -> Icons.Rounded.Tune
+            OsdSlot.More -> Icons.Rounded.Tune
             OsdSlot.Exit -> Icons.Rounded.ArrowBack
         }
         OsdAction(
@@ -337,10 +335,8 @@ fun PlayerScreen(
                 OsdSlot.PlayPause -> togglePlay()
                 OsdSlot.Quality -> openPanel(Panel.Quality)
                 OsdSlot.Speed -> openPanel(Panel.Speed)
-                OsdSlot.Subtitle -> openPanel(Panel.Subtitle)
-                OsdSlot.Aspect -> openPanel(Panel.Aspect)
                 OsdSlot.DanmakuToggle -> vm.setDanmakuEnabled(!state.danmakuEnabled)
-                OsdSlot.DanmakuStyle -> openPanel(Panel.Danmaku)
+                OsdSlot.More -> openPanel(Panel.More)
                 OsdSlot.Exit -> saveAndExit()
             }
         }
@@ -422,6 +418,23 @@ fun PlayerScreen(
                     vm.setDanmakuAreaRatio(value)
                     panel = null
                 })
+            }
+        }
+
+        // 「更多」是个入口面板：进去之后再跳到对应的次级面板，
+        // 这样底栏不用为低频项留位置，返回键一次退干净。
+        Panel.More -> buildList {
+            add(PanelEntry("画面比例 · ${ASPECT_LABELS[aspectIndex]}", false) { panel = Panel.Aspect })
+            if (osdFlags.hasSubtitles) {
+                add(
+                    PanelEntry(
+                        "字幕 · ${if (osdFlags.subtitleOn) "开" else "关"}",
+                        osdFlags.subtitleOn,
+                    ) { panel = Panel.Subtitle },
+                )
+            }
+            if (osdFlags.danmakuEnabled) {
+                add(PanelEntry("弹幕样式", false) { panel = Panel.Danmaku })
             }
         }
 

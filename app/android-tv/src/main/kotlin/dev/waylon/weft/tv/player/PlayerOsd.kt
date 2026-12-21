@@ -14,10 +14,8 @@ enum class OsdSlot {
     PlayPause,
     Quality,
     Speed,
-    Subtitle,
-    Aspect,
     DanmakuToggle,
-    DanmakuStyle,
+    More,
     Exit,
 }
 
@@ -41,13 +39,12 @@ object PlayerOsd {
         // 摆两个按钮只占地方。遥控器侧仍保留 ← → 键，不需要按钮充当遥控器的键盘。
         add(OsdSlot.Quality)
         add(OsdSlot.Speed)
-        if (flags.hasSubtitles) add(OsdSlot.Subtitle)
-        add(OsdSlot.Aspect)
         // 弹幕开关常驻：B 站点播几乎都有弹幕，而"弹幕还没加载出来时按钮不存在"
         // 会让用户以为这版根本没有弹幕开关。打开时再拉一遍数据即可。
         add(OsdSlot.DanmakuToggle)
-        // 样式面板只在弹幕开着时才有意义；关着弹幕去调字号是空操作
-        if (flags.danmakuEnabled) add(OsdSlot.DanmakuStyle)
+        // 低频设定（画面比例 / 字幕 / 弹幕样式）收进「更多」：底栏只留随时会按的项，
+        // 而且按钮数量不再随片源变化，位置固定才形成肌肉记忆。
+        add(OsdSlot.More)
         add(OsdSlot.Exit)
     }
 
@@ -62,10 +59,8 @@ object PlayerOsd {
         OsdSlot.PlayPause -> if (flags.playing) "暂停" else "播放"
         OsdSlot.Quality -> "清晰度 $qualityText"
         OsdSlot.Speed -> "倍速 $speedText"
-        OsdSlot.Subtitle -> if (flags.subtitleOn) "字幕 开" else "字幕 关"
-        OsdSlot.Aspect -> "画面 $aspectText"
         OsdSlot.DanmakuToggle -> if (flags.danmakuEnabled) "弹幕 开" else "弹幕 关"
-        OsdSlot.DanmakuStyle -> "弹幕样式"
+        OsdSlot.More -> "更多"
         OsdSlot.Exit -> "退出"
     }
 }

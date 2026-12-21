@@ -60,9 +60,19 @@ class KtorTransport(
             method = HttpMethod.parse(request.method)
             timeout { requestTimeoutMillis = request.timeoutMs }
             header("User-Agent", WeftHttp.USER_AGENT)
-            request.headers.forEach { (key, value) -> header(key, value) }
+            // Content-Type 必须由 body 自己带，不能靠这里写死：
+            // 写死的后果是表单请求也被当成 JSON 发出去，B 站那边读不到 csrf 字段，
+            // 于是点赞/收藏一律返回「-111 CSRF 校验失败」——用户看到的却是"我明明登录着"。
+            val contentType = request.headers.entries
+                .firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+                ?.value
+                ?.let { runCatching { ContentType.parse(it) }.getOrNull() }
+                ?: ContentType.Application.Json
+            request.headers.forEach { (key, value) ->
+                if (!key.equals("Content-Type", ignoreCase = true)) header(key, value)
+            }
             request.body?.let { bytes ->
-                setBody(ByteArrayContent(bytes, ContentType.Application.Json))
+                setBody(ByteArrayContent(bytes, contentType))
             }
         }
         val headers = response.headers.entries().associate { it.key to it.value.joinToString(",") }

@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
  * 控制条按钮表。
  *
  * 这里每一条对应的都是"在真机上要恰好播到某一种片子才看得见"的问题：
- * 没有字幕的片子出现字幕按钮、弹幕关着仍留着样式入口、播放/退出不在两端导致盲按落空。
+ * 按钮数量随片源伸缩导致位置漂移、低频项占着底栏、播放/退出不在两端导致盲按落空。
  */
 class PlayerOsdTest {
 
@@ -29,37 +29,30 @@ class PlayerOsdTest {
                 OsdSlot.PlayPause,
                 OsdSlot.Quality,
                 OsdSlot.Speed,
-                OsdSlot.Aspect,
                 OsdSlot.DanmakuToggle,
+                OsdSlot.More,
                 OsdSlot.Exit,
             ),
             slots,
-            "没字幕没弹幕的片子，多一个按钮都是噪音",
+            "底栏只留随时会按的六项，其余全部进「更多」",
         )
     }
 
     @Test
-    fun `subtitle slot appears between speed and aspect`() {
-        val slots = PlayerOsd.slots(flags(hasSubtitles = true))
-        assertEquals(OsdSlot.Subtitle, slots[3], "字幕是仅次于画质/倍速的常用项，别藏到末尾")
-        assertEquals(OsdSlot.Aspect, slots[4])
-    }
-
-    @Test
-    fun `subtitle slot hides when the video has none`() {
-        assertFalse(OsdSlot.Subtitle in PlayerOsd.slots(flags(hasSubtitles = false)))
-    }
-
-    @Test
-    fun `danmaku style only exists while danmaku is on`() {
-        val off = PlayerOsd.slots(flags(hasDanmaku = true, danmakuEnabled = false))
-        assertTrue(OsdSlot.DanmakuToggle in off)
-        assertFalse(OsdSlot.DanmakuStyle in off, "弹幕关着，样式入口是空操作")
-
-        val on = PlayerOsd.slots(flags(hasDanmaku = true, danmakuEnabled = true))
-        assertTrue(OsdSlot.DanmakuStyle in on)
-        // 样式紧跟开关，别让遥控器多按好几下
-        assertEquals(on.indexOf(OsdSlot.DanmakuToggle) + 1, on.indexOf(OsdSlot.DanmakuStyle))
+    fun `bar length never changes with the source`() {
+        // 位置固定才形成肌肉记忆：有字幕、有弹幕都不该让底栏长出一个按钮
+        val combos = listOf(
+            flags(),
+            flags(hasSubtitles = true, subtitleOn = true),
+            flags(hasDanmaku = true, danmakuEnabled = true),
+            flags(hasSubtitles = true, subtitleOn = true, hasDanmaku = true, danmakuEnabled = true),
+        )
+        combos.forEach { f ->
+            assertEquals(6, PlayerOsd.slots(f).size, "底栏长度必须恒定")
+        }
+        // 字幕、画面比例、弹幕样式都已从底栏拆掉（枚举里不再有对应槽位），
+        // 只保留「更多」这一个入口，底栏因此恒为六格。
+        assertEquals(1, PlayerOsd.slots(flags(hasSubtitles = true)).count { it == OsdSlot.More })
     }
 
     @Test
@@ -70,8 +63,8 @@ class PlayerOsdTest {
 
     @Test
     fun `seek buttons are gone, keyboard and progress bar own seeking`() {
-        val labels = PlayerOsd.slots(flags(hasSubtitles = true, danmakuEnabled = true))
-            .map { PlayerOsd.label(it, flags(hasSubtitles = true, danmakuEnabled = true), "720p", "1x", "适应") }
+        val f = flags(hasSubtitles = true, danmakuEnabled = true)
+        val labels = PlayerOsd.slots(f).map { PlayerOsd.label(it, f, "720p", "1x", "适应") }
         assertFalse(labels.any { it.contains("10 秒") }, "进度条 + 左右双击/方向键已经覆盖快进快退")
     }
 
@@ -104,19 +97,11 @@ class PlayerOsdTest {
         )
         assertEquals("清晰度 1080p", PlayerOsd.label(OsdSlot.Quality, playing, "1080p", "1.0x", "适应"))
         assertEquals("倍速 1.5x", PlayerOsd.label(OsdSlot.Speed, playing, "1080p", "1.5x", "适应"))
-        assertEquals("画面 适应", PlayerOsd.label(OsdSlot.Aspect, playing, "1080p", "1.0x", "适应"))
-        assertEquals(
-            "字幕 开",
-            PlayerOsd.label(
-                OsdSlot.Subtitle,
-                playing.copy(hasSubtitles = true, subtitleOn = true),
-                "1080p", "1.0x", "适应",
-            ),
-        )
         assertEquals(
             "弹幕 关",
             PlayerOsd.label(OsdSlot.DanmakuToggle, playing.copy(hasDanmaku = true), "1080p", "1.0x", "适应"),
         )
+        assertEquals("更多", PlayerOsd.label(OsdSlot.More, playing, "1080p", "1.0x", "适应"))
         assertEquals("退出", PlayerOsd.label(OsdSlot.Exit, playing, "1080p", "1.0x", "适应"))
     }
 }

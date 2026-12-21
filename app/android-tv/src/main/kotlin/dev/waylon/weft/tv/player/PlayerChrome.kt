@@ -134,7 +134,7 @@ internal val ASPECT_MODES = listOf(
     AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
 )
 
-internal enum class Panel { Quality, Speed, Subtitle, Aspect, Danmaku }
+internal enum class Panel { Quality, Speed, Subtitle, Aspect, Danmaku, More }
 
 /** 控制条上的一个动作。选中态由应用自己维护的索引驱动，不依赖系统焦点。 */
 internal class OsdAction(
@@ -442,6 +442,7 @@ internal fun PanelOverlay(
                             Panel.Subtitle -> "SUBTITLE"
                             Panel.Aspect -> "ASPECT"
                             Panel.Danmaku -> "DANMAKU"
+                            Panel.More -> "MORE"
                         },
                         style = WeftType.Mono.copy(fontSize = 10.sp, letterSpacing = 2.2.sp),
                         color = WeftColors.Accent,
@@ -454,6 +455,7 @@ internal fun PanelOverlay(
                             Panel.Subtitle -> "字幕"
                             Panel.Aspect -> "画面比例"
                             Panel.Danmaku -> "弹幕样式"
+                            Panel.More -> "更多设置"
                         },
                         style = WeftType.Headline.copy(fontSize = 26.sp),
                         color = WeftColors.TextPrimary,
