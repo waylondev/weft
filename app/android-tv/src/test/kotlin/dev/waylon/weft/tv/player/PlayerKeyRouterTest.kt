@@ -175,4 +175,44 @@ class PlayerKeyRouterTest {
     fun `unknown keys fall through so the shell can handle them`() {
         assertFalse(route(RemoteKey.Other, controls).consumed)
     }
+
+    @Test
+    fun `up from the buttons lands on the hot moments row and center jumps`() {
+        // 电视上唯一能跳到「高能」的路径：控制条亮着时按上键爬到那一行
+        val bar = idle.copy(controlsVisible = true, controlCount = 4, hotCount = 3)
+        val up = route(RemoteKey.Up, bar)
+        assertTrue(up.state.controlsVisible, "爬到高能行时控制条不能收起来")
+        assertTrue(up.state.onHotRow)
+
+        val second = route(RemoteKey.Right, up.state)
+        assertEquals(1, second.state.hotIndex)
+        assertTrue(second.state.onHotRow, "左右键在高能行里选时间点")
+
+        assertEquals(PlayerCommand.JumpHot(1), route(RemoteKey.Center, second.state).command)
+    }
+
+    @Test
+    fun `down from the hot row goes back to the buttons instead of hiding the bar`() {
+        val onHot = idle.copy(controlsVisible = true, controlCount = 4, hotCount = 3, onHotRow = true)
+        val down = route(RemoteKey.Down, onHot)
+        assertTrue(down.state.controlsVisible)
+        assertFalse(down.state.onHotRow)
+        assertEquals(PlayerCommand.ClickControl(0), route(RemoteKey.Center, down.state).command)
+    }
+
+    @Test
+    fun `without hot moments up still hides the bar`() {
+        // 短视频、直播没有高能行：上键必须还是"收起控制条"，不能多出一次空按
+        val bar = idle.copy(controlsVisible = true, controlCount = 4, hotCount = 0)
+        assertFalse(route(RemoteKey.Up, bar).state.controlsVisible)
+    }
+
+    @Test
+    fun `hot row index stays inside its bounds`() {
+        val onHot = idle.copy(
+            controlsVisible = true, controlCount = 4, hotCount = 3, onHotRow = true, hotIndex = 2,
+        )
+        assertEquals(2, route(RemoteKey.Right, onHot).state.hotIndex)
+        assertEquals(0, route(RemoteKey.Left, onHot.copy(hotIndex = 0)).state.hotIndex)
+    }
 }

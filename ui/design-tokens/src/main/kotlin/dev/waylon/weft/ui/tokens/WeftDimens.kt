@@ -7,18 +7,20 @@ import androidx.compose.ui.unit.dp
  * 各厂电视的过扫描最多裁掉 5%，不能贴边。
  */
 object WeftDimen {
-    val ScreenPadding = 56.dp
-    val RowGap = 28.dp
-    val SectionGap = 44.dp
-    val CardGap = 20.dp
+    val ScreenPadding = 44.dp
+    val RowGap = 26.dp
+    val SectionGap = 40.dp
+    val CardGap = 16.dp
     val ContentGap = 12.dp
 
+    /** 窄卡默认宽度（手机/小屏兜底）。电视上一行放几张由 SectionRow 按实际宽度算，不再写死。 */
     val PosterWidth = 190.dp
     val PosterHeight = 285.dp
     val WideCardWidth = 330.dp
     val WideCardHeight = 186.dp
 
-    val NavRailWidth = 220.dp
+    /** 导航栏：220dp 在 960dp 宽的电视上吃掉近四分之一，收到 180dp，内容区多出两列视野。 */
+    val NavRailWidth = 180.dp
     val NavRailCollapsed = 96.dp
     val TopBarHeight = 88.dp
 
@@ -26,6 +28,7 @@ object WeftDimen {
     val RadiusPanel = 24.dp
     val GlassBorder = 1.dp
 
-    val FocusScale = 1.07f
+    /** 焦点放大：1.07 在 85 寸上会把卡片顶到邻座上，1.04 只做「被点亮」的暗示。 */
+    val FocusScale = 1.04f
     val FocusBorder = 2.dp
 }

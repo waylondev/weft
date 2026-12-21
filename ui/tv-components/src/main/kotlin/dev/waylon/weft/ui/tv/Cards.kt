@@ -44,7 +44,19 @@ fun PosterCard(
     focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     /** 本屏焦点入口：触摸滚过之后第一次按方向键，焦点落到这张卡上。 */
     entryFocus: Boolean = false,
+    /**
+     * 卡片宽度由所在行按「这一段能放几张」反算出来。
+     *
+     * 以前是写死 190dp：960dp 宽的电视上算下来一屏只有 3 张半，而 85 寸屏的
+     * 观看距离足够看清 5～6 张，白浪费了大半屏。手机端则由 SectionRow 算成 4 张左右。
+     */
+    width: Dp = WeftDimen.PosterWidth,
 ) {
+    val height = width * 1.5f
+    // 窄卡上字号、角标内边距都跟着收一档，否则两行标题会把卡片撑破、角标压住封面主体
+    val compactCard = width < 168.dp
+    val textBlock = if (compactCard) TextBlockCompact else TextBlockHeight
+    val badgePadding = if (compactCard) 7.dp else 10.dp
     // 文字区放在封面下方，而不是压在封面上。
     // 压在图上时，两行标题 + 年份/UP主/播放量大概要吃掉封面下半部分四成，
     // 中文长标题还会在词中间折断、被省略号截掉一半——首屏看上去像一墙被裁过的图。
@@ -52,20 +64,20 @@ fun PosterCard(
     FocusableSurface(
         onClick = onClick,
         modifier = modifier
-            .width(WeftDimen.PosterWidth)
-            .height(WeftDimen.PosterHeight),
+            .width(width)
+            .height(height),
         onFocused = onFocused,
         focusRequester = focusRequester,
         focusKey = item.id.toString(),
         entryFocus = entryFocus,
     ) {
         Column(Modifier.fillMaxSize()) {
-            // 封面高度写死、文字区留固定 60dp：用 weight 时文字多占一行就会把卡片撑破，
+            // 封面高度写死、文字区留固定高度：用 weight 时文字多占一行就会把卡片撑破，
             // 底线那行「2026 · UP主 · 播放量」正好被裁掉一半。
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(WeftDimen.PosterHeight - TextBlockHeight),
+                    .height(height - textBlock),
             ) {
                 PosterArt(
                     title = item.title,
@@ -75,17 +87,17 @@ fun PosterCard(
 
                 val badge = item.badge
                 if (item.live) {
-                    LiveBadge(modifier = Modifier.align(Alignment.TopEnd).padding(10.dp))
+                    LiveBadge(modifier = Modifier.align(Alignment.TopEnd).padding(badgePadding))
                 } else {
                     if (showBadge && badge != null && badge.isNotBlank()) {
-                        Badge(text = badge, modifier = Modifier.align(Alignment.TopStart).padding(10.dp))
+                        Badge(text = badge, modifier = Modifier.align(Alignment.TopStart).padding(badgePadding))
                     }
                     // 时长角标：卡片上最该被一眼看到的其实是「这条有多长」，
                     // 没有它，一屏海报墙就只是一堆图，看不出哪个是正片哪个是切片。
                     item.durationMs?.takeIf { it > 0 }?.let {
                         DurationBadge(
                             ms = it,
-                            modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                            modifier = Modifier.align(Alignment.TopEnd).padding(badgePadding),
                             parts = item.parts,
                         )
                     }
@@ -110,10 +122,10 @@ fun PosterCard(
                 }
             }
 
-            Spacer(Modifier.height(7.dp))
+            Spacer(Modifier.height(if (compactCard) 5.dp else 7.dp))
             FittedTitle(
                 text = item.title,
-                baseSize = 13.sp,
+                baseSize = if (compactCard) 12.sp else 13.sp,
                 style = WeftType.Label,
                 color = WeftColors.TextPrimary,
                 maxLines = 2,
@@ -144,6 +156,9 @@ fun PosterCard(
  * 76dp 是实测刚好放得下两行标题 + 元信息一行、又不至于让封面明显变矮的值。
  */
 private val TextBlockHeight = 76.dp
+
+/** 窄卡（电视上一行 5 张那种）的文字区：两行小标题 + 一行元信息，62dp 刚好。 */
+private val TextBlockCompact = 62.dp
 
 /** 宽卡的标题 + 元信息两行：比窄卡矮一档，16:9 封面才不会被文字吃掉比例。 */
 private val WideTextBlockHeight = 50.dp

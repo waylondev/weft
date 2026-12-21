@@ -3,6 +3,7 @@ package dev.waylon.weft.ui.tv
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -99,33 +100,52 @@ fun SectionRow(
         }
         Spacer(Modifier.height(18.dp))
         val showBadges = shouldShowBadges(items)
-        LazyRow(
-            state = listState,
-            modifier = Modifier.edgeFadeRight(),
-            horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-        ) {
-            itemsIndexed(items, key = { _, item -> item.id.toString() }) { index, item ->
-                val requester = if (index == 0) firstCardRequester else null
-                // 每张卡都报名当焦点入口：手指滚过之后按方向键，谁先被组合出来谁接住焦点。
-                // 只给"第一行第一张"报名的话，那一行滚出屏幕后已经被回收，没人能接——
-                // 结果就是列表在滚、底下一个描边都不出现。
-                val entry = true
-                if (wide) {
-                    WideCard(
-                        item = item,
-                        onClick = { onItemClick(item) },
-                        focusRequester = requester,
-                        entryFocus = entry,
-                    )
-                } else {
-                    PosterCard(
-                        item = item,
-                        onClick = { onItemClick(item) },
-                        showBadge = showBadges,
-                        focusRequester = requester,
-                        entryFocus = entry,
-                    )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // 一行放几张由「这一段有多宽」决定，而不是写死卡片宽度：
+            // 同一个 APK 要在 960dp 的电视盒子、1280dp 的 4K 电视和 800dp 的手机横屏上都成立。
+            // 末尾故意留 0.4 张的余量——半张卡露在边上，用户才知道往右还有内容。
+            val gap = WeftDimen.CardGap
+            val posterColumns = when {
+                maxWidth >= 1000.dp -> 6.4f
+                maxWidth >= 620.dp -> 5.4f
+                else -> 4.4f
+            }
+            val posterWidth = ((maxWidth - gap * (posterColumns - 1)) / posterColumns)
+                .coerceIn(104.dp, 232.dp)
+            // 直播/播单那类 16:9 宽卡：一屏 3 张 + 半张，正好是电视上「看一眼就知道在播什么」的量
+            val wideColumns = 3.4f
+            val wideHeight = (((maxWidth - gap * (wideColumns - 1)) / wideColumns) * 0.5625f)
+                .coerceIn(96.dp, 200.dp)
+            LazyRow(
+                state = listState,
+                modifier = Modifier.edgeFadeRight(),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+            ) {
+                itemsIndexed(items, key = { _, item -> item.id.toString() }) { index, item ->
+                    val requester = if (index == 0) firstCardRequester else null
+                    // 每张卡都报名当焦点入口：手指滚过之后按方向键，谁先被组合出来谁接住焦点。
+                    // 只给"第一行第一张"报名的话，那一行滚出屏幕后已经被回收，没人能接——
+                    // 结果就是列表在滚、底下一个描边都不出现。
+                    val entry = true
+                    if (wide) {
+                        WideCard(
+                            item = item,
+                            onClick = { onItemClick(item) },
+                            focusRequester = requester,
+                            entryFocus = entry,
+                            height = wideHeight,
+                        )
+                    } else {
+                        PosterCard(
+                            item = item,
+                            onClick = { onItemClick(item) },
+                            showBadge = showBadges,
+                            focusRequester = requester,
+                            entryFocus = entry,
+                            width = posterWidth,
+                        )
+                    }
                 }
             }
         }

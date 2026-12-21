@@ -62,8 +62,20 @@ class MainActivity : ComponentActivity() {
      */
     private val inputMode = mutableStateOf(InputMode.Key)
 
+    /**
+     * 上一次交互是不是手指。
+     *
+     * 「触摸滚完之后第一次按方向键没有描边」这个补偿只该在**这一步**发生：
+     * 手指不会移动 Compose 焦点，按方向键时焦点确实空着；
+     * 而遥控器连续按键时焦点早就在导航栏或卡片上，这时候再去「补焦点」就是抢焦点。
+     */
+    private var lastInputWasTouch = false
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) inputMode.value = InputMode.Touch
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            inputMode.value = InputMode.Touch
+            lastInputWasTouch = true
+        }
         return super.dispatchTouchEvent(event)
     }
 
@@ -79,7 +91,11 @@ class MainActivity : ComponentActivity() {
                 inputMode.value = InputMode.Key
                 // 手指刚滚完一屏、焦点其实还空着：这一下方向键必须让某个控件接住，
                 // 否则用户看到的是"列表会滚、但没有任何描边"，像遥控器半失灵。
-                FocusMemory.requestEntry()
+                // 只有「上一步是手指」才补——遥控器连按时焦点本来就在控件上，再补就是抢。
+                if (lastInputWasTouch) {
+                    lastInputWasTouch = false
+                    FocusMemory.requestEntry()
+                }
             }
         }
         val consumed = TvKeyBus.handler?.invoke(event.keyCode, event.action) ?: false

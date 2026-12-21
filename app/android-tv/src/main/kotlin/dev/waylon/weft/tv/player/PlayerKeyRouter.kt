@@ -24,6 +24,11 @@ data class PlayerKeyState(
     val panelCount: Int = 0,
     val controlIndex: Int = 0,
     val controlCount: Int = 0,
+    /** 进度条上方那条「高能 · 弹幕最密的三处」有几个时间点。 */
+    val hotCount: Int = 0,
+    val hotIndex: Int = 0,
+    /** 焦点是不是已经爬到高能那一行了（按钮行 ↔ 高能行，靠上下键切换）。 */
+    val onHotRow: Boolean = false,
 )
 
 /** 需要播放器执行的动作。状态更新由调用方落地。 */
@@ -41,6 +46,14 @@ sealed interface PlayerCommand {
      * 而不是先按出控制条、再用方向键在一排小按钮里找「下一集」。
      */
     data class SwitchVideo(val delta: Int) : PlayerCommand
+
+    /**
+     * 跳到第 index 个「高能时刻」。
+     *
+     * 这一行明明画在进度条上方、也写着时间点，但以前它压根不在按键状态机里：
+     * 遥控器怎么按都落不上去，等于一块纯装饰。电视上没有第二只手去点它。
+     */
+    data class JumpHot(val index: Int) : PlayerCommand
 }
 
 data class PlayerKeyResult(
@@ -67,7 +80,11 @@ object PlayerKeyRouter {
         return when (key) {
             RemoteKey.Menu -> PlayerKeyResult(
                 consumed = true,
-                state = state.copy(controlsVisible = !state.controlsVisible, panelOpen = false),
+                state = state.copy(
+                    controlsVisible = !state.controlsVisible,
+                    panelOpen = false,
+                    onHotRow = false,
+                ),
                 interacted = true,
             )
 
@@ -91,7 +108,12 @@ object PlayerKeyRouter {
             // 早先不管控制条是否展开，左右键一律当快进/快退，结果是一排水平按钮只能靠上下键翻，
             // 电视用户永远按不到「弹幕」「清晰度」——这就是"弹幕点了没反应"的根子。
             RemoteKey.Right -> when {
-                state.panelOpen -> PlayerKeyResult(consumed = true, state = state)
+                state.panelOpen -> PlayerKeyResult(true, state.copy(onHotRow = false))
+                state.controlsVisible && state.onHotRow && state.hotCount > 0 -> PlayerKeyResult(
+                    consumed = true,
+                    state = state.copy(hotIndex = clamp(state.hotIndex + 1, state.hotCount)),
+                    interacted = true,
+                )
                 state.controlsVisible -> PlayerKeyResult(
                     consumed = true,
                     state = state.copy(
@@ -103,7 +125,12 @@ object PlayerKeyRouter {
             }
 
             RemoteKey.Left -> when {
-                state.panelOpen -> PlayerKeyResult(true, state.copy(panelOpen = false))
+                state.panelOpen -> PlayerKeyResult(true, state.copy(panelOpen = false, onHotRow = false))
+                state.controlsVisible && state.onHotRow && state.hotCount > 0 -> PlayerKeyResult(
+                    consumed = true,
+                    state = state.copy(hotIndex = clamp(state.hotIndex - 1, state.hotCount)),
+                    interacted = true,
+                )
                 state.controlsVisible -> PlayerKeyResult(
                     consumed = true,
                     state = state.copy(
@@ -122,9 +149,10 @@ object PlayerKeyRouter {
                     state = state.copy(panelIndex = clamp(state.panelIndex + 1, state.panelCount)),
                 )
             } else if (state.controlsVisible) {
+                // 高能行 → 按钮行；已经在按钮行上再往下才是收起控制条。
                 PlayerKeyResult(
                     consumed = true,
-                    state = state.copy(controlsVisible = false),
+                    state = state.copy(controlsVisible = state.onHotRow, onHotRow = false),
                     interacted = true,
                 )
             } else {
@@ -137,11 +165,21 @@ object PlayerKeyRouter {
                     state = state.copy(panelIndex = (state.panelIndex - 1).coerceAtLeast(0)),
                 )
             } else if (state.controlsVisible) {
-                PlayerKeyResult(
-                    consumed = true,
-                    state = state.copy(controlsVisible = false),
-                    interacted = true,
-                )
+                // 控制条往上 = 先爬到「高能」那一行（有的话），再往上是收起控制条。
+                // 这一行以前只能看不能按，用户的原话是"选不上，只能看着它写时间点"。
+                if (!state.onHotRow && state.hotCount > 0) {
+                    PlayerKeyResult(
+                        consumed = true,
+                        state = state.copy(onHotRow = true),
+                        interacted = true,
+                    )
+                } else {
+                    PlayerKeyResult(
+                        consumed = true,
+                        state = state.copy(controlsVisible = false, onHotRow = false),
+                        interacted = true,
+                    )
+                }
             } else {
                 PlayerKeyResult(true, state, PlayerCommand.SwitchVideo(-1), interacted = true)
             }
@@ -152,7 +190,7 @@ object PlayerKeyRouter {
             RemoteKey.Center -> when {
                 !state.controlsVisible -> PlayerKeyResult(
                     consumed = true,
-                    state = state.copy(controlsVisible = true, controlIndex = 0),
+                    state = state.copy(controlsVisible = true, controlIndex = 0, onHotRow = false),
                     interacted = true,
                 )
 
@@ -160,6 +198,12 @@ object PlayerKeyRouter {
                     consumed = true,
                     state = state,
                     command = PlayerCommand.PickPanelItem(state.panelIndex),
+                )
+
+                state.onHotRow && state.hotCount > 0 -> PlayerKeyResult(
+                    consumed = true,
+                    state = state,
+                    command = PlayerCommand.JumpHot(state.hotIndex),
                 )
 
                 else -> PlayerKeyResult(

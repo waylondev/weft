@@ -197,7 +197,7 @@ object FocusMemory {
     var signal by mutableIntStateOf(0)
         private set
 
-    /** 当前真正持有焦点的控件数。触摸不会改它，只有焦点变化改它。 */
+    /** 当前真正持有焦点的控件数（仅诊断用，不再作为「要不要补焦点」的判断依据）。 */
     private var focusedCount = 0
 
     /** 触摸 → 按方向键的那一下：给「入口卡」发一次落点信号。 */
@@ -229,14 +229,16 @@ object FocusMemory {
     }
 
     /**
-     * 遥控器方向键按下时调用。
+     * 遥控器方向键按下时调用：给「入口卡」发一次落点信号。
      *
-     * 只有「此刻什么都没有焦点」才发信号：用户本来就在用遥控器走焦点时，
-     * 这一下不能把焦点从他手上抢走。返回 true 表示这次按键本该由入口卡接手。
+     * 调用方（MainActivity）只在**上一次交互是触摸**时才调它。
+     * 以前这里靠 `focusedCount == 0` 判断，而导航栏那五项不是 FocusableSurface、
+     * 从不给这个计数加一——于是在导航栏上按 ↓ 时计数仍是 0，每次都触发「补焦点」，
+     * 焦点被内容区抢走，搜索/我的/设置三格永远按不到。这个判断已经上移到宿主。
      */
     fun requestEntry() {
         debugSink?.invoke("entry request focused=$focusedCount")
-        if (focusedCount == 0) entrySignal += 1
+        entrySignal += 1
     }
 
     /** 入口卡认领：一轮信号只放一张卡。 */

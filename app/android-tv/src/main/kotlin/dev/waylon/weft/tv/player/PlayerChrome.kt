@@ -277,6 +277,8 @@ internal fun BottomBar(
     hotMoments: List<HotMoment> = emptyList(),
     onJumpTo: (Long) -> Unit = {},
     onSeek: ((Long) -> Unit)? = null,
+    /** 遥控器落在第几个高能时间点上；-1 表示焦点还在下面那排按钮上。 */
+    selectedHotIndex: Int = -1,
 ) {
     Column(
         modifier = Modifier
@@ -289,7 +291,7 @@ internal fun BottomBar(
                     1f to Color.Black.copy(alpha = 0.97f),
                 ),
             )
-            .padding(start = 48.dp, end = 48.dp, top = 40.dp, bottom = 38.dp),
+            .padding(start = 48.dp, end = 48.dp, top = 22.dp, bottom = 20.dp),
     ) {
         // 高能时刻：进度条上方一行，按下去直接跳到那一刻。
         // 长录播用遥控器拖进度条是折磨，这一行是"从哪开始看"的答案。
@@ -299,18 +301,19 @@ internal fun BottomBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "高能 · 弹幕最密的三处",
+                    text = if (selectedHotIndex >= 0) "高能 · 确认键跳转" else "高能 · 弹幕最密的三处",
                     style = WeftType.Mono.copy(fontSize = 11.sp, letterSpacing = 1.2.sp),
                     color = WeftColors.Accent,
                 )
-                hotMoments.forEach { moment ->
+                hotMoments.forEachIndexed { index, moment ->
                     FocusableSurface(
                         onClick = { onJumpTo(moment.startMs) },
-                        modifier = Modifier.height(34.dp),
+                        modifier = Modifier.height(32.dp),
                         shape = RoundedCornerShape(50),
-                        focusScale = 1.06f,
+                        focusScale = 1.02f,
                         glow = false,
                         focusBorderColor = Color.White,
+                        forceFocused = index == selectedHotIndex,
                     ) {
                         Row(
                             modifier = Modifier
@@ -365,11 +368,11 @@ internal fun BottomBar(
                 softWrap = false,
             )
         }
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(12.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             actions.forEachIndexed { index, action ->
                 if (action.trailing) return@forEachIndexed
@@ -680,8 +683,10 @@ internal fun ControlButton(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(50)
-    // 手机（密度被压到 0.78）上 50dp 的按钮只剩 39dp，手指按不稳；给到 58dp 回到 45dp。
-    val btnHeight = if (dev.waylon.weft.tv.ui.LocalUiScale.current < 0.95f) 58.dp else 50.dp
+    // 手机（密度被压到 0.78）上按钮要顶到 44dp 左右手指才按得稳；
+    // 电视 540dp 高，40dp 已经是"看得清、按得准"的上限——再大就吃掉小半个屏幕画面。
+    val onPhone = dev.waylon.weft.tv.ui.LocalUiScale.current < 0.95f
+    val btnHeight = if (onPhone) 48.dp else 40.dp
     val bg = if (primary) WeftColors.Accent else Color.White.copy(alpha = 0.10f)
     val fg = if (primary) WeftColors.Void else WeftColors.TextPrimary
 
@@ -698,20 +703,20 @@ internal fun ControlButton(
             modifier = Modifier
                 .clip(shape)
                 .background(bg)
-                .padding(horizontal = 18.dp)
+                .padding(horizontal = 14.dp)
                 .height(btnHeight),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = fg,
-                modifier = Modifier.size(19.dp),
+                modifier = Modifier.size(if (onPhone) 18.dp else 16.dp),
             )
             Text(
                 text = label,
-                style = WeftType.Label.copy(fontSize = 15.sp, letterSpacing = 0.2.sp),
+                style = WeftType.Label.copy(fontSize = if (onPhone) 15.sp else 13.sp, letterSpacing = 0.2.sp),
                 color = fg,
                 maxLines = 1,
                 softWrap = false,

@@ -16,11 +16,14 @@ object WeftMotion {
     val EaseOut: Easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
     val EaseInOut: Easing = CubicBezierEasing(0.65f, 0f, 0.35f, 1f)
 
-    /** 焦点放大：带一点回弹，让遥控器操作有触感。 */
-    fun <T> focus(): FiniteAnimationSpec<T> = spring(
-        dampingRatio = 0.62f,
-        stiffness = Spring.StiffnessMedium,
-    )
+    /**
+     * 焦点放大。
+     *
+     * 以前是 dampingRatio 0.62 的回弹 spring：遥控器每移一格，卡片先放大过头再缩回来，
+     * 85 寸屏上这种「过冲」会被放大成一跳一跳的抖动（连着按右键时尤其明显）。
+     * 电视端要的是「立刻到位」——120ms 的减速曲线，没有过冲，也没有回弹。
+     */
+    fun <T> focus(): FiniteAnimationSpec<T> = tween(120, easing = EaseOut)
 
     /** 浮层/面板入场。 */
     fun <T> enter(): FiniteAnimationSpec<T> = tween(240, easing = EaseOut)

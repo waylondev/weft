@@ -162,6 +162,9 @@ fun PlayerScreen(
     var renderedWidth by remember { mutableIntStateOf(0) }
     var controlIndex by remember { mutableIntStateOf(0) }
     var panelIndex by remember { mutableIntStateOf(0) }
+    // 进度条上方那行「高能」：遥控器上键爬上去之后，左右选、确认跳。
+    var hotIndex by remember { mutableIntStateOf(0) }
+    var onHotRow by remember { mutableStateOf(false) }
     var lastInteraction by remember { mutableLongStateOf(0L) }
     // 快进/快退时中央浮出的进度提示，1.4s 后自动消失
     var hudText by remember { mutableStateOf<String?>(null) }
@@ -532,6 +535,9 @@ fun PlayerScreen(
                     panelCount = entries.size,
                     controlIndex = controlIndex,
                     controlCount = current.size,
+                    hotCount = if (state.isLive) 0 else state.hotMoments.size,
+                    hotIndex = hotIndex,
+                    onHotRow = onHotRow,
                 ),
                 actionDown = action == android.view.KeyEvent.ACTION_DOWN,
             )
@@ -540,6 +546,8 @@ fun PlayerScreen(
             if (!result.state.panelOpen && panel != null) panel = null
             panelIndex = result.state.panelIndex
             controlIndex = result.state.controlIndex
+            hotIndex = result.state.hotIndex
+            onHotRow = result.state.onHotRow
             if (result.interacted) lastInteraction = System.currentTimeMillis()
             when (val command = result.command) {
                 PlayerCommand.TogglePlay -> togglePlay()
@@ -547,6 +555,10 @@ fun PlayerScreen(
                 is PlayerCommand.PickPanelItem -> entries.getOrNull(command.index)?.onPick()
                 is PlayerCommand.ClickControl -> current.getOrNull(command.index)?.onClick()
                 is PlayerCommand.SwitchVideo -> switchVideo(command.delta)
+                is PlayerCommand.JumpHot -> state.hotMoments.getOrNull(command.index)?.let {
+                    seekTo(it.startMs)
+                    controlsVisible = true
+                }
                 null -> Unit
             }
             true
@@ -940,6 +952,7 @@ fun PlayerScreen(
             BottomBar(
                 actions = actions,
                 selectedIndex = controlIndex,
+                selectedHotIndex = if (onHotRow) hotIndex else -1,
                 positionMs = positionMs,
                 durationMs = durationMs,
                 bufferedMs = bufferedMs,
