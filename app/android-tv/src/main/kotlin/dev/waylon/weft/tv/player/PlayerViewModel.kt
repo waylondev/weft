@@ -188,6 +188,7 @@ class PlayerViewModel(
             store.load()
             val settings = store.settings.value
             val enabled = settings.danmakuEnabled
+            Diag.log("player", "弹幕初始化 读store enabled=$enabled")
             _state.update {
                 it.copy(
                     danmakuEnabled = enabled,
@@ -304,7 +305,11 @@ class PlayerViewModel(
      */
     fun setDanmakuEnabled(enabled: Boolean) {
         _state.update { it.copy(danmakuEnabled = enabled) }
-        viewModelScope.launch { store.setDanmakuEnabled(enabled) }
+        viewModelScope.launch {
+            runCatching { store.setDanmakuEnabled(enabled) }
+                .onSuccess { Diag.log("player", "弹幕开关落盘=$enabled store当前=${store.settings.value.danmakuEnabled}") }
+                .onFailure { Diag.log("player", "弹幕开关落盘失败 ${it::class.simpleName}: ${it.message}") }
+        }
         if (enabled && _state.value.danmaku.isEmpty()) {
             loadDanmaku(request.mediaId)
         }

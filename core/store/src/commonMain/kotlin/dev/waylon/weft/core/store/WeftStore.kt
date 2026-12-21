@@ -1,11 +1,13 @@
 package dev.waylon.weft.core.store
 
 import dev.waylon.weft.core.model.Quality
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okio.FileSystem
 import okio.Path
@@ -188,12 +190,19 @@ class WeftStore(
         it.copy(playlists = it.playlists.filterNot { config -> config.id == id })
     }
 
+    /**
+     * 写操作一律跑在 [NonCancellable] 里。
+     *
+     * 起因是一个真机问题：播放页把弹幕开关的落盘放在 PlayerViewModel 的 viewModelScope 里，
+     * 用户点完开关紧接着按返回，VM 一清空协程就被取消，写了一半——
+     * 表现成"当场开着，下一次进视频又自己关了"。设置这类副作用不能随调用方生命周期陪葬。
+     */
     private suspend fun mutate(block: suspend () -> Unit) {
-        mutex.withLock { ensureLoaded(); block() }
+        withContext(NonCancellable) { mutex.withLock { ensureLoaded(); block() } }
     }
 
     private suspend fun <T> mutateReturning(block: suspend () -> T): T =
-        mutex.withLock { ensureLoaded(); block() }
+        withContext(NonCancellable) { mutex.withLock { ensureLoaded(); block() } }
 
     private suspend fun ensureLoaded() {
         if (loaded.value) return
@@ -215,8 +224,13 @@ class WeftStore(
     private inline fun <reified T> write(name: String, value: T) {
         val target = root / name
         val tmp = root / "$name.tmp"
-        fs.write(tmp) { writeUtf8(json.encodeToString(value)) }
-        fs.atomicMove(tmp, target)
+        try {
+            fs.write(tmp) { writeUtf8(json.encodeToString(value)) }
+            fs.atomicMove(tmp, target)
+        } catch (t: Throwable) {
+            println("WeftStore: 写入 $name 失败 ${t::class.simpleName}: ${t.message}")
+            throw t
+        }
     }
 
     private companion object {
