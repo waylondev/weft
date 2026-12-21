@@ -169,6 +169,9 @@ private fun SettingRow(
         focusScale = 1.01f,
         glow = false,
         entryFocus = entryFocus,
+        // 设置页的入口就是"第一条设置"本身：焦点空着时方向键不该把人弹到左边菜单去，
+        // 那一跳就是用户说的"一按下它从首页跳到源管理"。
+        entryPrimary = entryFocus,
         focusRequester = focusRequester,
     ) {
         Row(

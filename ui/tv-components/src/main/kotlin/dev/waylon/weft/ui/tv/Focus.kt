@@ -11,12 +11,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -59,6 +62,14 @@ fun FocusableSurface(
      * 一个描边都不出现——用户会以为遥控器失灵。这一项就是给那次按键准备的落点。
      */
     entryFocus: Boolean = false,
+    /**
+     * 入口是「本页唯一的主操作」（按钮式页面：我的、我的库、设置、搜索框）。
+     *
+     * 首页那种「入口=第一张卡」不是主操作：用户进首页想按方向键浏览，方向键不能被吞。
+     * 主操作页里焦点还空着时，方向键按下只会落进左边的菜单（几何推导，还会随机跳到「设置」），
+     * 用户看到的就是"明明高亮在这儿，一按就跳走"。所以这类页面在拿住焦点前先把方向键吃掉。
+     */
+    entryPrimary: Boolean = false,
     focusBorderColor: Color = WeftColors.Accent,
     forceFocused: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
@@ -66,25 +77,60 @@ fun FocusableSurface(
     var focusedState by remember { mutableStateOf(false) }
     val restoreRequester = remember { FocusRequester() }
     val effectiveRequester = focusRequester ?: restoreRequester
+    // 本节点在「谁持有焦点」里的身份。
+    // 节点被移出组合时（换页、列表回收）Compose 不会补发 onFocusChanged(false)，
+    // 靠计数器记账就会漏减、永远大于 0 —— 补落点逻辑从此全部失效。
+    val focusNodeId = remember { Any() }
+    DisposableEffect(focusNodeId) {
+        onDispose { FocusMemory.release(focusNodeId) }
+    }
+    // 入口动作登记。
+    // 真机上 FocusRequester.requestFocus() 对"刚进页面的节点"会正常返回、却不真的给焦点
+    // （16 次重试、间隔 90ms，onFocusChanged 一次都没触发），于是页面进来永远没有高亮、
+    // 确认键谁也不属于。所以入口不再依赖系统焦点：由根节点在"页面里一个焦点都没有"时
+    // 直接调用这里登记的动作用，视觉上的高亮也由同一个判断驱动（见 focused）。
+    val entryToken = remember { Any() }
+    val onClickLatest = rememberUpdatedState(onClick)
+    DisposableEffect(entryFocus) {
+        if (entryFocus) FocusMemory.pushEntry(entryToken, entryPrimary) { onClickLatest.value() }
+        onDispose { FocusMemory.popEntry(entryToken) }
+    }
     LaunchedEffect(focusKey, FocusMemory.signal) {
         if (focusKey != null && FocusMemory.claim(focusKey)) {
             runCatching { effectiveRequester.requestFocus() }
         }
     }
     val keyInput = LocalInputMode.current == InputMode.Key
+    // 页面里没有任何控件持有焦点时，入口卡自己亮起来：用户看到的仍是"进页面先有一块高亮"，
+    // 而且这时按确认键，根节点调用的就是同一个动作。
+    val entryHighlight = entryFocus && keyInput && FocusMemory.navCount == 0 &&
+        FocusMemory.contentCount == 0 && FocusMemory.topEntry === entryToken
     // 落点不看输入模式：换页本身就要给焦点一个去处。
     // 之前这里要求 keyInput，而"点导航栏换页"之后输入模式还是 Touch，于是落点永远不发，
     // 页面进来是空的——遥控器上第一下确认键谁也不属于，方向键还会把整页滚走。
     LaunchedEffect(entryFocus, FocusMemory.entrySignal) {
         if (entryFocus && FocusMemory.claimEntry()) {
-            val ok = runCatching { effectiveRequester.requestFocus() }.isSuccess
-            FocusMemory.debugSink?.invoke("entry focus key=$focusKey ok=$ok")
+            // 一次请求不够：节点可能还没被摆放（刚进页面时 Compose 还没跑完 measure），
+            // requestFocus 会「成功返回但不真的给焦点」——真机上表现就是高亮不出现、
+            // 确认键谁也不属于。这里以「本节点自己报告 isFocused」为唯一成功判据，重试到成立为止。
+            repeat(5) { attempt ->
+                if (focusedState) return@repeat
+                withFrameNanos { }
+                val err = runCatching { effectiveRequester.requestFocus() }.exceptionOrNull()
+                FocusMemory.debugSink?.invoke(
+                    "entry focus key=$focusKey try=$attempt ok=${err == null} err=${err?.javaClass?.simpleName}",
+                )
+                if (focusedState) return@repeat
+                kotlinx.coroutines.delay(90L)
+            }
         }
     }
     // forceFocused：电视端由应用自己的「选中索引」驱动高亮，不依赖系统焦点
     // 触摸态下系统焦点仍会停在最后一个点过的控件上，但那块描边+外扩光晕对拇指没有意义，
     // 反而像"这个按钮当前被选中了"。所以焦点视觉只在 keyInput 时生效。
-    val focused = forceFocused || (focusedState && keyInput)
+    val focused = forceFocused || (focusedState && keyInput) || entryHighlight
+    // 视觉与"能不能按"必须同一个来源：入口高亮也算"被选中"，按钮的底色/反白跟着它走。
+    LaunchedEffect(focused) { onFocused(focused) }
     val scale by animateFloatAsState(
         targetValue = if (focused) focusScale else 1f,
         animationSpec = WeftMotion.focus(),
@@ -171,12 +217,13 @@ fun FocusableSurface(
                 },
             )
             .onFocusChanged {
-                if (focusedState != it.isFocused) FocusMemory.onFocusChanged(it.isFocused)
-                FocusMemory.debugSink?.invoke("focus $focusKey=$focusKey on=${it.isFocused}")
+                if (focusedState != it.isFocused) FocusMemory.onContentFocus(focusNodeId, it.isFocused)
+                FocusMemory.debugSink?.invoke(
+                    "focus key=$focusKey node=${System.identityHashCode(focusNodeId)} on=${it.isFocused}",
+                )
                 if (it.isFocused && focusKey != null) FocusMemory.note(focusKey)
                 if (focusedState != it.isFocused) {
                     focusedState = it.isFocused
-                    onFocused(it.isFocused)
                 }
             }
             .clickable(
@@ -204,13 +251,24 @@ object FocusMemory {
     var signal by mutableIntStateOf(0)
         private set
 
-    /** 当前真正持有焦点的控件数（仅诊断用，不再作为「要不要补焦点」的判断依据）。 */
-    private var focusedCount = 0
+    /**
+     * 当前真正持有焦点的控件身份集合。
+     * 分成两份：内容区（卡片/按钮）与导航栏。换页后要判断的是「新页面里有没有落点」，
+     * 而导航栏是常驻的、清掉焦点后还会被 Compose 回填——把它算进"有人持有焦点"会让补落点永不触发。
+     */
+    private val contentNodes = java.util.Collections.newSetFromMap(
+        java.util.concurrent.ConcurrentHashMap<Any, Boolean>(),
+    )
+    private val navNodes = java.util.Collections.newSetFromMap(
+        java.util.concurrent.ConcurrentHashMap<Any, Boolean>(),
+    )
 
     /** 触摸 → 按方向键的那一下：给「入口卡」发一次落点信号。 */
     var entrySignal by mutableIntStateOf(0)
         private set
     private var entryClaimedFor = 0
+    /** 这一轮落点是不是换页强制的：强制时不看当前有没有焦点，直接接过焦点。 */
+    private var entryForce = false
 
     /** 诊断钩子：宿主接上以后，入口焦点的每次尝试都会留一行记录（遥控器问题只能这样查）。 */
     var debugSink: ((String) -> Unit)? = null
@@ -219,8 +277,68 @@ object FocusMemory {
         lastKey = key
     }
 
-    internal fun onFocusChanged(focused: Boolean) {
-        focusedCount = (focusedCount + if (focused) 1 else -1).coerceAtLeast(0)
+    /** 内容区（卡片/按钮）里持有焦点的节点数。入口卡的高亮与"确认键归谁"都看它。 */
+    var contentCount by mutableIntStateOf(0)
+        private set
+
+    /** 当前持有焦点的内容节点身份：左键"到底能不能往左走"靠它判断。 */
+    var focusedContentId: Any? = null
+        private set
+
+    internal fun onContentFocus(node: Any, focused: Boolean) {
+        if (focused) contentNodes.add(node) else contentNodes.remove(node)
+        contentCount = contentNodes.size
+        if (focused) focusedContentId = node else if (focusedContentId === node) focusedContentId = null
+    }
+
+    // ---- 入口动作（不依赖 Compose 焦点的那条路） ----
+    private val entryActions = java.util.Collections.synchronizedMap(LinkedHashMap<Any, Boolean>())
+    private val entryHandlers = java.util.Collections.synchronizedMap(LinkedHashMap<Any, () -> Unit>())
+
+    /** 最近的入口登记（页面叠层时，新页面的入口压在旧页面之上）。 */
+    var topEntry by mutableStateOf<Any?>(null)
+        private set
+
+    /** 最近的入口是不是「本页主操作」——决定方向键要不要先让给入口。 */
+    val hasPrimaryEntry: Boolean
+        get() = entryActions.values.lastOrNull() == true
+
+    internal fun pushEntry(token: Any, primary: Boolean, action: () -> Unit) {
+        entryActions[token] = primary
+        entryHandlers[token] = action
+        topEntry = entryActions.keys.lastOrNull()
+    }
+
+    internal fun popEntry(token: Any) {
+        entryActions.remove(token)
+        entryHandlers.remove(token)
+        topEntry = entryActions.keys.lastOrNull()
+    }
+
+    /** 页面里没有任何控件持有焦点时，把确认键交给入口动作。 */
+    fun invokeEntry(): Boolean {
+        val action = entryHandlers.values.lastOrNull() ?: return false
+        debugSink?.invoke("entry invoke")
+        action()
+        return true
+    }
+
+    internal fun onNavFocus(node: Any, focused: Boolean) {
+        if (focused) navNodes.add(node) else navNodes.remove(node)
+        navCount = navNodes.size
+    }
+
+    /** 焦点在菜单上的节点数：菜单一亮，入口卡就不再自己扮"选中"。 */
+    var navCount by mutableIntStateOf(0)
+        private set
+
+    /** 控件被移出组合时调用：撤掉它的焦点登记。 */
+    internal fun release(node: Any) {
+        contentNodes.remove(node)
+        navNodes.remove(node)
+        navCount = navNodes.size
+        contentCount = contentNodes.size
+        if (focusedContentId === node) focusedContentId = null
     }
 
     /** 返回动作发生时调用：下一次组合里命中 key 的控件会要回焦点。 */
@@ -235,6 +353,13 @@ object FocusMemory {
         return true
     }
 
+    /** 入口卡认领：一轮信号只放一张卡；非强制轮次在已经有焦点时不抢。 */
+    fun claimEntry(): Boolean {
+        if (entryClaimedFor == entrySignal) return false
+        entryClaimedFor = entrySignal
+        return entryForce || !hasContentFocus()
+    }
+
     /**
      * 遥控器方向键按下时调用：给「入口卡」发一次落点信号。
      *
@@ -243,19 +368,16 @@ object FocusMemory {
      * 从不给这个计数加一——于是在导航栏上按 ↓ 时计数仍是 0，每次都触发「补焦点」，
      * 焦点被内容区抢走，搜索/我的/设置三格永远按不到。这个判断已经上移到宿主。
      */
-    /** 当前是否有任何 FocusableSurface 真的持有焦点（导航栏不算）。 */
-    fun hasFocus(): Boolean = focusedCount > 0
+    /** 当前是否有控件真的持有焦点（内容卡、按钮、导航栏都算）。 */
+    fun hasFocus(): Boolean = contentNodes.isNotEmpty() || navNodes.isNotEmpty()
 
-    fun requestEntry() {
-        debugSink?.invoke("entry request focused=$focusedCount")
+    /** 内容区（卡片/按钮）里有没有落点——换页补落点只认这一种。 */
+    fun hasContentFocus(): Boolean = contentNodes.isNotEmpty()
+
+    fun requestEntry(force: Boolean = false) {
+        debugSink?.invoke("entry request content=${contentNodes.size} nav=${navNodes.size} force=$force")
+        entryForce = force
         entrySignal += 1
-    }
-
-    /** 入口卡认领：一轮信号只放一张卡。 */
-    fun claimEntry(): Boolean {
-        if (entryClaimedFor == entrySignal) return false
-        entryClaimedFor = entrySignal
-        return true
     }
 }
 
@@ -267,12 +389,15 @@ object FocusMemory {
  * 只要发现没有任何控件持有焦点就再要一次；拿到之后仍然继续盯一小会儿，抵消动画收尾的清空。
  */
 @Composable
-fun EntryFocusEffect(requester: FocusRequester, firstDelayMs: Long = 200) {
+fun EntryFocusEffect(requester: FocusRequester, firstDelayMs: Long = 160) {
     LaunchedEffect(requester) {
         kotlinx.coroutines.delay(firstDelayMs)
-        repeat(10) { attempt ->
-            if (!FocusMemory.hasFocus()) runCatching { requester.requestFocus() }
-            kotlinx.coroutines.delay(if (attempt < 6) 160L else 400L)
+        // 无条件要几次：导航栏是常驻的，清掉焦点后 Compose 会把焦点回填到导航栏第一项，
+        // 靠"现在有没有焦点"判断就永远不会补（实测进设置页后焦点挂在导航栏「首页」上）。
+        // 0.7 秒后不再干预，用户自己移过焦点就不会被拽回来。
+        repeat(5) { attempt ->
+            runCatching { requester.requestFocus() }
+            if (attempt < 4) kotlinx.coroutines.delay(160L)
         }
     }
 }

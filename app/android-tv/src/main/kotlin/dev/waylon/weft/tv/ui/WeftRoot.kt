@@ -31,6 +31,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -45,6 +51,7 @@ import dev.waylon.weft.tv.nav.Destination
 import dev.waylon.weft.tv.player.PlayerScreen
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tv.FocusMemory
+import dev.waylon.weft.ui.tv.NavFocusState
 import dev.waylon.weft.ui.tv.NavItem
 import dev.waylon.weft.ui.tv.NavRail
 import kotlinx.coroutines.delay
@@ -80,6 +87,16 @@ fun WeftRoot(
     var searchReselectTick by remember { mutableIntStateOf(0) }
     /** 这一次换页是"返回"，焦点要还给原卡片，不要再补入口落点。 */
     var skipEntryOnce by remember { mutableStateOf(false) }
+    /** 换页时要把焦点从导航栏收回来，这里需要独立的 FocusManager。 */
+    val focusManager = LocalFocusManager.current
+    // 导航栏焦点通道：左键从哪里进、进来落在哪一项，全部显式指定，不交给几何推导
+    val navFocus = remember { NavFocusState(NAV_ITEMS.size) }
+
+    // 内容区一旦真的拿到焦点，菜单就退出"焦点态"：导航项重新变成不可聚焦，
+    // 后面换页清焦点时 Compose 也就没处可以回填了。
+    LaunchedEffect(FocusMemory.contentCount) {
+        if (FocusMemory.contentCount > 0) navFocus.active = false
+    }
 
     fun push(destination: Destination) {
         backStack.add(destination)
@@ -102,10 +119,25 @@ fun WeftRoot(
         // 先快后稳：动画一开始就给一次落点（页面内容可能是本地缓存，立刻可见），
         // 动画结束再检查一次——页面切换时 Compose 会把入场前的焦点清掉，
         // 只发一次的话高亮会"闪一下又消失"，下一按确认键又石沉大海。
+        navFocus.active = false
         delay(90)
-        FocusMemory.requestEntry()
-        delay(380)
-        if (!FocusMemory.hasFocus()) FocusMemory.requestEntry()
+        // 导航栏是常驻的：从导航栏按确认键换页后，焦点还挂在那个导航项上，
+        // 新页面的入口就永远认领不到焦点——按确认键等于把导航项又点了一次
+        // （同页=回顶、别的页=再跳一次），用户看到的就是"菜单在乱跳、页内按钮点不动"。
+        // 换页成功要先把焦点交出来，再让新页面接住。
+        focusManager.clearFocus(force = true)
+        // 强制轮次：清焦点之后 Compose 往往把焦点回填给导航栏第一项，
+        // 这时"已经有焦点"不能成为拒绝落点的理由，否则页内永远是空的。
+        FocusMemory.requestEntry(force = true)
+        // 有些页面的入口按钮要等首屏数据才出现（例如「我的」的「打开我的库」），
+        // 固定补一次接不住。这里在 1.7 秒内持续盯着：内容区还没落点就要一次，
+        // 一拿到立刻收手，不会跟用户抢焦点。
+        delay(240)
+        repeat(10) {
+            if (FocusMemory.hasContentFocus()) return@LaunchedEffect
+            FocusMemory.requestEntry(force = true)
+            delay(150)
+        }
         Log.i("WeftNav", "at ${current::class.simpleName} stack=${backStack.size}")
     }
 
@@ -214,7 +246,55 @@ fun WeftRoot(
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .background(WeftColors.Void),
+            .background(WeftColors.Void)
+            // 根上的两个兜底，都不依赖 Compose 焦点：
+            //
+            // 1) 页面里一个焦点都没有时，确认键直接交给「本页入口」（进「我的」= 打开我的库、
+            //    进「设置」= 第一项）。FocusRequester 在真机上对这种"刚进页面的节点"
+            //    会成功返回却不给焦点，之前四版都在这一层反复失败。
+            // 2) 左键不再无条件抢走（那会让行内根本没法往左移、看起来"一跳一跳"）：
+            //    先让 Compose 正常做二维移动，只有在焦点确实没动过时，才把焦点送进导航栏，
+            //    并且落在「当前所在页」那一项上——几何距离推导会直接跳到最下面的「设置」。
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter ->
+                        !FocusMemory.hasFocus() && FocusMemory.invokeEntry()
+
+                    // 主操作页（我的/我的库/设置/搜索）在拿住焦点前，方向键先吃掉：
+                    // 否则几何推导会把人送进左边菜单，而且还是随机一格。
+                    // 首页那种"入口=第一张卡"的页面不在此列，方向键照常浏览。
+                    Key.DirectionUp, Key.DirectionDown, Key.DirectionRight ->
+                        !FocusMemory.hasFocus() && FocusMemory.hasPrimaryEntry
+
+                    Key.DirectionLeft -> {
+                        if (navFocus.focusedIndex >= 0) return@onPreviewKeyEvent false
+                        val before = FocusMemory.focusedContentId
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            if (FocusMemory.focusedContentId === before && navFocus.focusedIndex < 0) {
+                                // 先打开菜单的"可聚焦"，下一帧再把焦点送进当前页那一项：
+                                // 同一帧里改 canFocus 再 requestFocus，节点还没重建，请求会落空。
+                                navFocus.active = true
+                                android.os.Handler(android.os.Looper.getMainLooper())
+                                    .postDelayed({ navFocus.requestSelected() }, 32L)
+                            }
+                        }
+                        false
+                    }
+
+                    // 在菜单里按右键 = 回内容区：先把菜单退出焦点态，再让页面给个落点
+                    Key.DirectionRight -> {
+                        if (navFocus.focusedIndex < 0) return@onPreviewKeyEvent false
+                        navFocus.active = false
+                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                            FocusMemory.requestEntry(force = true)
+                        }, 32L)
+                        true
+                    }
+
+                    else -> false
+                }
+            },
     ) {
         val selectedRailKey = when {
             current.dimsRail -> null
@@ -224,6 +304,7 @@ fun WeftRoot(
         NavRail(
             items = NAV_ITEMS,
             selected = selectedRailKey,
+            focusState = navFocus,
             onSelect = { key ->
                 val root = destinationOf(key)
                 if (current != root) {

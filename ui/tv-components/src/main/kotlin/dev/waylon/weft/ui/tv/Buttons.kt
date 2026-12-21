@@ -57,6 +57,8 @@ fun WeftButton(
     active: Boolean = false,
     /** 本屏焦点入口：触摸之后第一次按方向键，焦点落到这个按钮上。 */
     entryFocus: Boolean = false,
+    /** 入口即本页主操作（不是首页卡片那种"可以继续浏览"的入口）。 */
+    entryPrimary: Boolean = false,
 ) {
     var focusedRaw by remember { mutableStateOf(false) }
     // 反白（白底深字）是电视焦点的"我在这"信号；触摸态下没有任何含义，
@@ -114,6 +116,7 @@ fun WeftButton(
         glow = false,
         focusRequester = focusRequester,
         entryFocus = entryFocus,
+        entryPrimary = entryPrimary,
         focusBorderColor = if (tone == ButtonTone.Primary) Color.White else WeftColors.Accent,
         onFocused = { focusedRaw = it },
     ) {

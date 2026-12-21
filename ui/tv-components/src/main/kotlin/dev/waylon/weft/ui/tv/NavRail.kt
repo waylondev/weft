@@ -23,13 +23,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -52,6 +59,39 @@ private val ITEM_HEIGHT = 56.dp
 private val ITEM_GAP = 6.dp
 
 /**
+ * 导航栏的焦点状态。
+ *
+ * 为什么需要它：从内容区按左键时，Compose 按「几何上最近」挑一项——
+ * 站在第 4 行按左会落到底部的「设置」，中间的搜索/我的被整段跳过，
+ * 再按上方向键又是往回走，用户看到的就是「菜单在乱跳、有格子永远进不去」。
+ * 这里把导航栏的 5 个 FocusRequester 交给外面持有：左键一律先落在**当前所在页**那一项，
+ * 项与项之间再显式连成一条上下链（不走几何推导，自然不会跳项）。
+ */
+class NavFocusState(count: Int) {
+    val requesters: List<FocusRequester> = List(count) { FocusRequester() }
+
+    /** 焦点现在落在第几项；-1 = 不在导航栏上。 */
+    var focusedIndex by mutableIntStateOf(-1)
+
+    /** 当前页面对应的项（高亮块所在位置）：方向键从内容区进导航栏时落在这里。 */
+    var selectedIndex by mutableIntStateOf(0)
+
+    /**
+     * 遥控器是不是"真的在菜单里"。
+     *
+     * 这几项以前一直可聚焦，于是换页把焦点清掉后 Compose 会把它回填到第一项「首页」：
+     * 用户进了「我的」，焦点其实挂在「首页」上，此时按确认键 = 又点了一次首页——
+     * 页面被踢回首页、页内按钮永远按不到。这正是"菜单乱跳、设置进不去"的根因。
+     * 现在只有用户主动按左进菜单时才允许导航项拿焦点（见 WeftRoot 的左键兜底）。
+     */
+    var active by mutableStateOf(false)
+
+    fun requestSelected() {
+        requesters.getOrNull(selectedIndex.coerceIn(0, requesters.lastIndex))?.requestFocus()
+    }
+}
+
+/**
  * 左侧常驻导航。TV 上不折叠：遥控器横向移动成本高，折叠态会多出一次展开操作。
  * 0.3 起改成「滑动高亮块」：选中项的背景不是逐个淡入，而是一整块在项之间滑动，视线跟着走。
  */
@@ -61,7 +101,9 @@ fun NavRail(
     selected: String?,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    focusState: NavFocusState? = null,
 ) {
+    val railFocusable = focusState?.active != false
     // 窄屏（<700dp 宽，低端盒子常见）下导航栏按比例收窄，把宽度留给内容
     val screenWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
     // 手机上 220dp 的导航占了近五分之一屏宽，字还是电视尺寸，观感"板报"。
@@ -84,6 +126,9 @@ fun NavRail(
     val focusedKey = if (keyInput) focusedKeyRaw else null
     val highlightKey = focusedKey ?: selected
     val highlightIndex = items.indexOfFirst { it.key == highlightKey }.coerceAtLeast(0)
+    // 当前页面对应的项，左键从内容区进来时落在这里
+    val selectedIndex = items.indexOfFirst { it.key == selected }.coerceAtLeast(0)
+    LaunchedEffect(selectedIndex) { focusState?.selectedIndex = selectedIndex }
     val highlightOffset by animateDpAsState(
         targetValue = (ITEM_HEIGHT + ITEM_GAP) * highlightIndex,
         animationSpec = WeftMotion.focus(),
@@ -206,7 +251,7 @@ fun NavRail(
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(ITEM_GAP)) {
-                items.forEach { item ->
+                items.forEachIndexed { index, item ->
                     NavRailItem(
                         item = item,
                         selected = item.key == selected,
@@ -214,7 +259,19 @@ fun NavRail(
                         onClick = { onSelect(item.key) },
                         onFocusChange = { focused ->
                             focusedKeyRaw = if (focused) item.key else null
+                            if (focusState != null) {
+                                focusState.focusedIndex = when {
+                                    focused -> index
+                                    focusState.focusedIndex == index -> -1
+                                    else -> focusState.focusedIndex
+                                }
+                            }
                         },
+                        focusRequester = focusState?.requesters?.getOrNull(index),
+                        upRequester = focusState?.requesters?.getOrNull(index - 1),
+                        downRequester = focusState?.requesters?.getOrNull(index + 1),
+                        debugTag = item.key,
+                        focusable = railFocusable,
                     )
                 }
             }
@@ -239,7 +296,16 @@ private fun NavRailItem(
     compact: Boolean,
     onClick: () -> Unit,
     onFocusChange: (Boolean) -> Unit,
+    focusRequester: FocusRequester? = null,
+    upRequester: FocusRequester? = null,
+    downRequester: FocusRequester? = null,
+    debugTag: String? = null,
+    focusable: Boolean = true,
 ) {
+    val focusNodeId = remember { Any() }
+    DisposableEffect(focusNodeId) {
+        onDispose { FocusMemory.release(focusNodeId) }
+    }
     var focused by remember { mutableStateOf(false) }
     val iconTint by animateColorAsState(
         targetValue = when {
@@ -271,8 +337,27 @@ private fun NavRailItem(
             .height(ITEM_HEIGHT)
             .padding(horizontal = if (compact) 12.dp else 14.dp)
             .clip(RoundedCornerShape(12.dp))
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            // 上下走的是一条显式链：几何推导在「内容区高度不一致 + 项高固定」时会跳项，
+            // 跳到哪一项取决于当时屏幕上的那一行落在什么高度，用户看到的就是"菜单在乱跳"。
+            .then(
+                if (upRequester != null || downRequester != null) {
+                    Modifier.focusProperties {
+                        up = upRequester ?: FocusRequester.Cancel
+                        down = downRequester ?: FocusRequester.Cancel
+                        // 已经在最左列，左键不再有去处（免得焦点被弹到别的段）
+                        left = FocusRequester.Cancel
+                        // 只有"用户在菜单里"时才可聚焦：否则换页清焦点后会被回填到这里
+                        canFocus = focusable
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .onFocusChanged {
                 focused = it.isFocused
+                FocusMemory.onNavFocus(focusNodeId, it.isFocused)
+                FocusMemory.debugSink?.invoke("nav focus tag=$debugTag on=${it.isFocused}")
                 onFocusChange(it.isFocused)
             }
             .clickable(

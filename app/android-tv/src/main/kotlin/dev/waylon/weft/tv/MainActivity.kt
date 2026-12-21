@@ -94,7 +94,9 @@ class MainActivity : ComponentActivity() {
                 // 只有「上一步是手指」才补——遥控器连按时焦点本来就在控件上，再补就是抢。
                 if (lastInputWasTouch) {
                     lastInputWasTouch = false
-                    FocusMemory.requestEntry()
+                    // 只在**真的没有人持有焦点**时才补：以前无条件补，方向键刚把焦点送进
+                    // 导航栏，这一下又会把它拽回内容区，于是"我的/设置进不去、菜单乱跳"。
+                    if (!FocusMemory.hasFocus()) FocusMemory.requestEntry()
                 }
             }
         }

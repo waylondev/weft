@@ -96,6 +96,7 @@ fun MineScreen(
                 onClick = onOpenLibrary,
                 focusRequester = libraryEntry,
                 entryFocus = true,
+                entryPrimary = true,
             )
             Spacer(Modifier.width(14.dp))
             Text(
