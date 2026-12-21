@@ -132,8 +132,13 @@ fun PosterCard(
     }
 }
 
-/** 卡片下方文字区高度：两行标题 + 一行元信息，写死才不会把卡片撑破。 */
-private val TextBlockHeight = 68.dp
+/**
+ * 卡片下方文字区高度：两行标题 + 一行元信息，写死才不会把卡片撑破。
+ *
+ * 68dp 在搜索结果墙里会把最后那行「2025」切掉半个字（那里卡片更宽、标题更容易排到两行），
+ * 76dp 是实测刚好放得下两行标题 + 元信息一行、又不至于让封面明显变矮的值。
+ */
+private val TextBlockHeight = 76.dp
 
 @Composable
 fun WideCard(

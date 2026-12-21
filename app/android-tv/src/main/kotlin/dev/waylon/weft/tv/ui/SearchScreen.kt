@@ -110,6 +110,10 @@ fun SearchScreen(
     var inputFocused by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
 
+    // 结果页按返回先退回「最近搜索 / 热搜」空态，而不是把整个应用退掉。
+    // 送回退栈的上一级由外层负责；这里只管「我在看结果，返回是想改关键词」这一层。
+    androidx.activity.compose.BackHandler(enabled = state.query.isNotBlank()) { vm.clearQuery() }
+
     // 遥控器上的焦点链必须自己写死，不能靠系统按几何位置猜：
     // 实测从输入框按"下"会直接跳到左侧导航（几何上它比筛选条更近），结果区和筛选条永远按不到。
     val inputRequester = remember { FocusRequester() }

@@ -92,7 +92,17 @@ fun WeftRoot(
         positionMs = ((item.durationMs ?: 0L) * (item.progress ?: 0f)).toLong(),
     )
 
-    BackHandler(enabled = backStack.size > 1) { back() }
+    // 返回语义：有上级页面就退一级；已经在「搜索/我的/设置」这些一级页时回首页，
+    // 而不是把应用直接退掉。手机上从结果页按返回被踢回桌面，是最容易被当成「应用崩了」的行为。
+    val atHomeTab = current is Destination.Home
+    BackHandler(enabled = backStack.size > 1 || !atHomeTab) {
+        if (backStack.size > 1) {
+            back()
+        } else {
+            backStack.clear()
+            backStack.add(Destination.Home)
+        }
+    }
 
     if (current is Destination.Player) {
         PlayerScreen(
