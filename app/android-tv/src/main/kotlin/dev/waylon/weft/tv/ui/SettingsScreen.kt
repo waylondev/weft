@@ -57,14 +57,7 @@ fun SettingsScreen(
 
         Spacer(Modifier.height(34.dp))
         val firstRow = remember { FocusRequester() }
-        LaunchedEffect(Unit) {
-            kotlinx.coroutines.delay(260)
-            runCatching { firstRow.requestFocus() }
-            kotlinx.coroutines.delay(600)
-            if (!dev.waylon.weft.ui.tv.FocusMemory.hasFocus()) {
-                runCatching { firstRow.requestFocus() }
-            }
-        }
+        dev.waylon.weft.ui.tv.EntryFocusEffect(firstRow)
         SettingRow(
             title = "清晰度上限",
             description = "只影响候选排序；若该内容只有超上限的地址，仍会正常播放",

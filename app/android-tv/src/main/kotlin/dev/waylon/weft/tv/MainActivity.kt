@@ -99,7 +99,14 @@ class MainActivity : ComponentActivity() {
             }
         }
         val consumed = TvKeyBus.handler?.invoke(event.keyCode, event.action) ?: false
-        return consumed || super.dispatchKeyEvent(event)
+        val handled = consumed || super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            android.util.Log.i(
+                "WeftKey",
+                "code=${event.keyCode} soft=${event.isSoftKeyboard()} bus=$consumed handled=$handled mode=${inputMode.value}",
+            )
+        }
+        return handled
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

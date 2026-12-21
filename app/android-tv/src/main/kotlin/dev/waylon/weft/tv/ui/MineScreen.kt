@@ -88,14 +88,7 @@ fun MineScreen(
         // 手指点导航栏进来时，Compose 不会把焦点放到内容区，
         // 空焦点下第一个确认键要么没反应，要么把手势交给导航栏（于是跳回首页）。
         val libraryEntry = remember { FocusRequester() }
-        LaunchedEffect(Unit) {
-            kotlinx.coroutines.delay(280)
-            runCatching { libraryEntry.requestFocus() }
-            kotlinx.coroutines.delay(600)
-            if (!dev.waylon.weft.ui.tv.FocusMemory.hasFocus()) {
-                runCatching { libraryEntry.requestFocus() }
-            }
-        }
+        dev.waylon.weft.ui.tv.EntryFocusEffect(libraryEntry)
         Row(verticalAlignment = Alignment.CenterVertically) {
             WeftButton(
                 text = "打开我的库",

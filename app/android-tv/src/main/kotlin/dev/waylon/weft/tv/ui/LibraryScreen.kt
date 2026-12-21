@@ -131,14 +131,7 @@ fun LibraryScreen(
         Spacer(Modifier.height(22.dp))
         // 落点放在页签上（不是"返回"）：进库就是要看内容，返回键本来就能退
         val tabEntry = remember { FocusRequester() }
-        LaunchedEffect(Unit) {
-            kotlinx.coroutines.delay(260)
-            runCatching { tabEntry.requestFocus() }
-            kotlinx.coroutines.delay(600)
-            if (!dev.waylon.weft.ui.tv.FocusMemory.hasFocus()) {
-                runCatching { tabEntry.requestFocus() }
-            }
-        }
+        dev.waylon.weft.ui.tv.EntryFocusEffect(tabEntry)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             KeywordChip(
                 text = "稍后再看 ${if (state.tab == LibraryViewModel.Tab.WATCH_LATER) state.items.size else ""}".trim(),

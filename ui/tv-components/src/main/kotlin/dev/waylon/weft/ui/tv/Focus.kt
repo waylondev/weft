@@ -172,6 +172,7 @@ fun FocusableSurface(
             )
             .onFocusChanged {
                 if (focusedState != it.isFocused) FocusMemory.onFocusChanged(it.isFocused)
+                FocusMemory.debugSink?.invoke("focus $focusKey=$focusKey on=${it.isFocused}")
                 if (it.isFocused && focusKey != null) FocusMemory.note(focusKey)
                 if (focusedState != it.isFocused) {
                     focusedState = it.isFocused
@@ -181,7 +182,10 @@ fun FocusableSurface(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onClick,
+                onClick = {
+                    FocusMemory.debugSink?.invoke("click key=$focusKey")
+                    onClick()
+                },
             ),
         content = content,
     )
@@ -252,6 +256,24 @@ object FocusMemory {
         if (entryClaimedFor == entrySignal) return false
         entryClaimedFor = entrySignal
         return true
+    }
+}
+
+/**
+ * 让页面自己把焦点放到「本页主操作」上。
+ *
+ * 为什么不能只请求一次：换页动画结束、数据到达都会让入场时拿到的焦点被清掉，
+ * 而用户按确认键的那一刻焦点必须是"还在"，不是"曾经在"。这里在一段时间内反复检查，
+ * 只要发现没有任何控件持有焦点就再要一次；拿到之后仍然继续盯一小会儿，抵消动画收尾的清空。
+ */
+@Composable
+fun EntryFocusEffect(requester: FocusRequester, firstDelayMs: Long = 200) {
+    LaunchedEffect(requester) {
+        kotlinx.coroutines.delay(firstDelayMs)
+        repeat(10) { attempt ->
+            if (!FocusMemory.hasFocus()) runCatching { requester.requestFocus() }
+            kotlinx.coroutines.delay(if (attempt < 6) 160L else 400L)
+        }
     }
 }
 
