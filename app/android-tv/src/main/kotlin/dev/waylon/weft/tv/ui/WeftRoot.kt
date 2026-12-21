@@ -9,6 +9,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,7 +23,9 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Modifier
@@ -38,6 +42,7 @@ import dev.waylon.weft.tv.di.koinGet
 import dev.waylon.weft.tv.nav.Destination
 import dev.waylon.weft.tv.player.PlayerScreen
 import dev.waylon.weft.ui.tokens.WeftColors
+import dev.waylon.weft.ui.tv.FocusMemory
 import dev.waylon.weft.ui.tv.NavItem
 import dev.waylon.weft.ui.tv.NavRail
 
@@ -62,12 +67,25 @@ fun WeftRoot(
     }
     val current = backStack.last()
 
+    // 首页与「我的」的滚动位置挂在根上：进详情/播放会把这两个页面整棵移出组合，
+    // 状态留在页面内部的话，返回后永远回到顶部，看到第 8 行再往回走等于重来一遍。
+    val homeListState = rememberLazyListState()
+    val mineScrollState = rememberScrollState()
+    // 再点一次当前导航项 = 回顶（电视与手机端都是肌肉记忆级的期待）
+    var homeReselectTick by remember { mutableIntStateOf(0) }
+    var mineReselectTick by remember { mutableIntStateOf(0) }
+
     fun push(destination: Destination) {
         backStack.add(destination)
     }
 
     fun back() {
-        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+        if (backStack.size > 1) {
+            backStack.removeAt(backStack.lastIndex)
+            // 返回后焦点要落回刚才那张卡：留在详情页那层已经销毁，不主动要回来，
+            // 遥控器用户回到列表时没有任何高亮，按方向键会跳到别的行。
+            FocusMemory.requestRestore()
+        }
     }
 
     fun openDetail(item: MediaItem) {
@@ -166,16 +184,27 @@ fun WeftRoot(
             .fillMaxSize()
             .background(WeftColors.Void),
     ) {
+        val selectedRailKey = when {
+            current.dimsRail -> null
+            current.railKey != null -> current.railKey
+            else -> backStack.dropLast(1).lastOrNull()?.railKey
+        }
         NavRail(
             items = NAV_ITEMS,
-            selected = when {
-                current.dimsRail -> null
-                current.railKey != null -> current.railKey
-                else -> backStack.dropLast(1).lastOrNull()?.railKey
-            },
+            selected = selectedRailKey,
             onSelect = { key ->
-                backStack.clear()
-                backStack.add(destinationOf(key))
+                val root = destinationOf(key)
+                if (current != root) {
+                    // 在二级页点导航 = 回该段首页（不是再压一层）
+                    backStack.clear()
+                    backStack.add(root)
+                } else {
+                    // 已经在这一段首页：再点一次回顶，而不是什么都不发生
+                    when (key) {
+                        "home" -> homeReselectTick += 1
+                        "mine" -> mineReselectTick += 1
+                    }
+                }
             },
         )
 
@@ -199,6 +228,8 @@ fun WeftRoot(
                     LaunchedEffect(Unit) { vm.refresh() }
                     HomeScreen(
                         vm = vm,
+                        listState = homeListState,
+                        reselectTick = homeReselectTick,
                         onOpen = { openDetail(it) },
                         onResume = { item ->
                             val position = ((item.durationMs ?: 0L) * (item.progress ?: 0f)).toLong()
@@ -232,6 +263,8 @@ fun WeftRoot(
                     )
                     MineScreen(
                         vm = vm,
+                        scrollState = mineScrollState,
+                        reselectTick = mineReselectTick,
                         onOpenLibrary = { push(Destination.Library) },
                         onOpen = { openDetail(it) },
                         onResume = { item ->

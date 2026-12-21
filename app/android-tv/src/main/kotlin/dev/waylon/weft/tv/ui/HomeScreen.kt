@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -89,12 +90,20 @@ fun HomeScreen(
     vm: HomeViewModel,
     onOpen: (MediaItem) -> Unit,
     onResume: (MediaItem) -> Unit,
+    /** 滚动位置由外层持有：进详情再返回时，用户还停在原来那一行。 */
+    listState: LazyListState = rememberLazyListState(),
+    /** 再点一次「首页」= 回顶。 */
+    reselectTick: Int = 0,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
 
     if (state.loading && state.sections.isEmpty()) {
         AmbientBackdrop(Modifier.fillMaxSize()) { HomeSkeleton() }
         return
+    }
+
+    LaunchedEffect(reselectTick) {
+        if (reselectTick > 0) listState.scrollToItem(0)
     }
 
     // 手机横屏只有 ~390dp 高，电视约 540dp：顶部留白按视口给，别把第一排挤出去。
@@ -127,6 +136,7 @@ fun HomeScreen(
 
     AmbientBackdrop(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 top = if (shortViewport) 14.dp else 22.dp,
@@ -148,6 +158,7 @@ fun HomeScreen(
                     section = section,
                     onOpen = onOpen,
                     vm = vm,
+                    listState = vm.rowState(section.key),
                     firstCardRequester = if (index == 0) firstRowRequester else null,
                 )
             }
@@ -220,7 +231,7 @@ private fun HomeSkeleton() {
     ) {
         Spacer(Modifier.height(70.dp))
         Text(
-            text = "本次精选",
+            text = "WEFT · 首页",
             style = WeftType.Mono.copy(fontSize = 11.sp, letterSpacing = 2.4.sp),
             color = WeftColors.Accent,
         )
@@ -242,13 +253,14 @@ private fun SectionRowBlock(
     firstCardRequester: FocusRequester? = null,
     onOpen: (MediaItem) -> Unit,
     vm: HomeViewModel,
+    listState: LazyListState,
 ) {
     Spacer(Modifier.height(WeftDimen.SectionGap))
     SectionRow(
         title = section.title,
         items = section.items,
         onItemClick = onOpen,
-        listState = rememberLazyListState(),
+        listState = listState,
         modifier = Modifier.padding(horizontal = WeftDimen.ScreenPadding),
         onReachEnd = { vm.loadMore(section.key) },
         firstCardRequester = firstCardRequester,

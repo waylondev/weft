@@ -33,8 +33,8 @@ android {
         applicationId = "dev.waylon.weft.tv"
         minSdk = 26
         targetSdk = 37
-        versionCode = 161
-        versionName = "0.55.68"
+        versionCode = 162
+        versionName = "0.55.69"
     }
 
     // 签名口令可用 -PweftStorePassword=... 覆盖；keystore 不入库（会泄漏更新签名），
@@ -46,6 +46,11 @@ android {
                 storePassword = secret("weftStorePassword")
                 keyAlias = secret("weftKeyAlias").ifEmpty { "weft" }
                 keyPassword = secret("weftKeyPassword")
+                // 产品级分发：v2 + v3 都开。只开 v2 时拿不到密钥轮换/签名证明，
+                // 部分商店与 Play 上传校验也会挑刺；v4 是增量安装用的，分发非必需。
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = false
             }
         }
     }

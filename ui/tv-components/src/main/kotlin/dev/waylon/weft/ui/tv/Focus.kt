@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,11 +50,20 @@ fun FocusableSurface(
     glow: Boolean = true,
     onFocused: (Boolean) -> Unit = {},
     focusRequester: FocusRequester? = null,
+    /** 稳定标识（一般是卡片 id）：用于从详情页返回时把焦点放回这张卡。 */
+    focusKey: String? = null,
     focusBorderColor: Color = WeftColors.Accent,
     forceFocused: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     var focusedState by remember { mutableStateOf(false) }
+    val restoreRequester = remember { FocusRequester() }
+    val effectiveRequester = focusRequester ?: restoreRequester
+    LaunchedEffect(focusKey, FocusMemory.signal) {
+        if (focusKey != null && FocusMemory.claim(focusKey)) {
+            runCatching { effectiveRequester.requestFocus() }
+        }
+    }
     val keyInput = LocalInputMode.current == InputMode.Key
     // forceFocused：电视端由应用自己的「选中索引」驱动高亮，不依赖系统焦点
     // 触摸态下系统焦点仍会停在最后一个点过的控件上，但那块描边+外扩光晕对拇指没有意义，
@@ -137,9 +148,14 @@ fun FocusableSurface(
                 },
             )
             .then(
-                if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier,
+                if (focusRequester != null || focusKey != null) {
+                    Modifier.focusRequester(effectiveRequester)
+                } else {
+                    Modifier
+                },
             )
             .onFocusChanged {
+                if (it.isFocused && focusKey != null) FocusMemory.note(focusKey)
                 if (focusedState != it.isFocused) {
                     focusedState = it.isFocused
                     onFocused(it.isFocused)
@@ -152,6 +168,36 @@ fun FocusableSurface(
             ),
         content = content,
     )
+}
+
+/**
+ * 焦点记忆：从详情页/播放页返回时，把焦点放回刚才那张卡。
+ *
+ * 返回后焦点丢失是电视端最伤的一种"半失灵"——遥控器按右键跳到别的行、
+ * 或者直接卡在导航栏上，用户会以为应用卡住了。这里只记一个 key（卡片 id），
+ * 返回时发一次信号，命中 key 的那张卡自己把焦点要回去。
+ */
+object FocusMemory {
+    private var lastKey: String? = null
+    private var claimedFor = -1
+    var signal by mutableIntStateOf(0)
+        private set
+
+    fun note(key: String) {
+        lastKey = key
+    }
+
+    /** 返回动作发生时调用：下一次组合里命中 key 的控件会要回焦点。 */
+    fun requestRestore() {
+        signal += 1
+    }
+
+    /** 同一轮信号只放一张卡认领，避免多行同名 id（同一视频出现在两行）互相抢焦点。 */
+    fun claim(key: String): Boolean {
+        if (lastKey != key || claimedFor == signal) return false
+        claimedFor = signal
+        return true
+    }
 }
 
 /** 玻璃面板：半透明底 + 顶部高光边，电视上的「磨砂卡片」靠这两层就够。 */

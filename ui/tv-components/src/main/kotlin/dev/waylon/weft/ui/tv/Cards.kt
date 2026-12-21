@@ -54,6 +54,7 @@ fun PosterCard(
             .height(WeftDimen.PosterHeight),
         onFocused = onFocused,
         focusRequester = focusRequester,
+        focusKey = item.id.toString(),
     ) {
         Column(Modifier.fillMaxSize()) {
             // 封面高度写死、文字区留固定 60dp：用 weight 时文字多占一行就会把卡片撑破，
@@ -154,6 +155,7 @@ fun WideCard(
     FocusableSurface(
         onClick = onClick,
         focusRequester = focusRequester,
+        focusKey = item.id.toString(),
         modifier = modifier
             .width(WeftDimen.WideCardWidth * (height.value / WeftDimen.WideCardHeight.value))
             .height(height),

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,22 +52,30 @@ fun MineScreen(
     onOpenLibrary: () -> Unit,
     onOpen: (MediaItem) -> Unit,
     onResume: (MediaItem) -> Unit,
+    /** 滚动位置由外层持有：进详情再返回，位置不丢。 */
+    scrollState: ScrollState = rememberScrollState(),
+    /** 再点一次「我的」= 回顶。 */
+    reselectTick: Int = 0,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
+
+    LaunchedEffect(reselectTick) {
+        if (reselectTick > 0) scrollState.animateScrollTo(0)
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(WeftColors.Void)
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = WeftDimen.ScreenPadding),
     ) {
         Spacer(Modifier.height(40.dp))
         Text("我的", style = WeftType.Display.copy(fontSize = 42.sp), color = WeftColors.TextPrimary)
         Spacer(Modifier.height(6.dp))
         Text(
-            "收藏与观看记录只保存在本机 · B 站的稍后再看、收藏夹、点赞在「我的库」里",
+            "收藏、缓存、观看记录存在本机 · 稍后再看与收藏、点赞、历史在「我的库」里",
             style = WeftType.Body,
             color = WeftColors.TextSecondary,
         )
@@ -80,7 +90,7 @@ fun MineScreen(
             )
             Spacer(Modifier.width(14.dp))
             Text(
-                "稍后再看 · 收藏夹，来自 B 站账号",
+                "来自 B 站账号，登录后同步",
                 style = WeftType.Body,
                 color = WeftColors.TextDisabled,
             )

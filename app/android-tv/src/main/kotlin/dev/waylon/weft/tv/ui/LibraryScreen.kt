@@ -120,7 +120,7 @@ fun LibraryScreen(
         Text(
             text = buildString {
                 append(state.providerLabel ?: "B站")
-                append(" · 稍后再看、收藏夹、点赞都在云端，登录后任何设备都能看到")
+                append(" · 稍后再看、收藏夹、点赞、历史都来自 B 站账号，登录后任何设备都能看到")
             },
             style = WeftType.Body,
             color = WeftColors.TextSecondary,

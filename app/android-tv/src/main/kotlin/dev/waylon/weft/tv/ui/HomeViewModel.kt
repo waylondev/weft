@@ -1,6 +1,7 @@
 package dev.waylon.weft.tv.ui
 
 import android.util.Log
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.waylon.weft.core.model.FeedSection
@@ -31,6 +32,15 @@ class HomeViewModel(
         /** 正在续页的分区 key，横排尾部状态条用得到。 */
         val loadingMore: Set<String> = emptySet(),
     )
+
+    /**
+     * 每行横向滚动位置。放在 VM 里而不是 Composable 里：
+     * 进详情会把首页整棵移出组合，行位置存在 composable 里就跟着没了，
+     * 返回后同一行永远停在第一张。
+     */
+    private val rowStates = mutableMapOf<String, LazyListState>()
+
+    fun rowState(key: String): LazyListState = rowStates.getOrPut(key) { LazyListState() }
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
