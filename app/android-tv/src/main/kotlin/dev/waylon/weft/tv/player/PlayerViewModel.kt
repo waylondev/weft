@@ -25,11 +25,26 @@ import dev.waylon.weft.core.store.WeftStore
 import dev.waylon.weft.tv.di.PlayerRequest
 import dev.waylon.weft.tv.download.OfflineDownloads
 import dev.waylon.weft.tv.ui.toUserMessage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/**
+ * 历史落盘用的作用域，**故意不跟播放页的 ViewModel 绑**。
+ *
+ * 播完自动切下一条时，旧 ViewModel 会被 `clear()`，`viewModelScope` 随之取消；
+ * 如果这次"写历史"刚发出去就撞上取消，它会被直接砍掉——真机上的表现是
+ * "看完的视频还留在首页"，而单测里因为不切页永远看不出来。
+ * 落盘只做一次很小的事，交给一个长活作用域更符合它的语义。
+ */
+internal object HistoryWrites {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+}
 
 /**
  * 播放页状态机：解析 → 候选编排 → 失败降级 → 进度落盘。
@@ -39,6 +54,8 @@ class PlayerViewModel(
     private val hub: ProviderHub,
     private val store: WeftStore,
     private val request: PlayerRequest,
+    /** 历史落盘作用域，默认用 [HistoryWrites]；单测传入测试调度器。 */
+    private val writeScope: CoroutineScope = HistoryWrites.scope,
 ) : ViewModel() {
 
     data class UiState(
@@ -90,6 +107,16 @@ class PlayerViewModel(
     /** 播放中的真实位置，切候选时用它续播，避免每次降级都从头开始。 */
     private var livePositionMs: Long = request.positionMs
     private var savedPositionMs: Long = -1
+
+    /**
+     * 这一条已经播完了。
+     *
+     * `PlayerScreen` 在切换下一条时会 dispose，`DisposableEffect` 里那次
+     * `saveProgress(latestPosition, …)` 拿到的位置是**新播放器**的 0，
+     * 于是刚写好的"看完"被覆盖成"一秒没看"——真机上的表现就是看完的视频
+     * 还留在首页，而单测里因为没有 dispose 永远看不出来。
+     */
+    private var finished: Boolean = false
 
     /**
      * 上一次回写云端的秒数。心跳 30 秒一次：再密只是白烧流量和撞服务端限流，
@@ -274,13 +301,15 @@ class PlayerViewModel(
     /**
      * 播完之后写历史。
      *
-     * 这里**不能**用当前位置（= 时长）落盘：那样下次从首页/详情页点进来，
-     * 续播位置就是片尾，播放器一开就直接结束，等于把这条内容变成了"看不了"。
-     * 正确语义是"看完了，下次从头"。
+     * 落盘位置写满进度（position = 时长），而不是 0：0 会让「看完」和「一秒没看」
+     * 在数据上完全一样，首页就没法把看过的收起来。续播不受影响——
+     * [HistoryEntry.resumePosition] 里"离片尾 5 秒内即算看完、从头开始"这条兜底
+     * 正是为了这种情况，下次点进来仍然从片头播。
      */
     fun markFinished(durationMs: Long) {
         if (_state.value.isLive) return
-        savedPositionMs = 0
+        finished = true
+        savedPositionMs = durationMs
         val entry = HistoryEntry(
             providerId = request.mediaId.providerId,
             mediaId = request.mediaId.value,
@@ -288,10 +317,10 @@ class PlayerViewModel(
             posterUrl = request.coverUrl,
             episodeId = request.episodeId,
             episodeTitle = request.episodeTitle,
-            positionMs = 0,
+            positionMs = durationMs,
             durationMs = durationMs,
         )
-        viewModelScope.launch { store.recordProgress(entry) }
+        writeScope.launch { store.recordProgress(entry) }
     }
 
     fun nextRequest(): dev.waylon.weft.tv.di.PlayerRequest? =
@@ -340,11 +369,13 @@ class PlayerViewModel(
     /** 每 10 秒与退出时各落一次，避免频繁写盘。 */
     fun saveProgress(positionMs: Long, durationMs: Long) {
         if (_state.value.isLive) return
+        // 已经播完的这条不许被后来的 dispose 写回低进度，见 [finished]
+        if (finished) return
         if (positionMs <= 0 || durationMs <= 0) return
         if (kotlin.math.abs(positionMs - savedPositionMs) < 3_000) return
         savedPositionMs = positionMs
         val episodeTitle = request.episodeTitle
-        viewModelScope.launch {
+        writeScope.launch {
             store.recordProgress(
                 HistoryEntry(
                     providerId = request.mediaId.providerId,

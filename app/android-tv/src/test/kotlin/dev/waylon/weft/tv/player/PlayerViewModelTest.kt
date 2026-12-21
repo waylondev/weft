@@ -19,6 +19,7 @@ import dev.waylon.weft.core.provider.VideoProvider
 import dev.waylon.weft.core.store.WeftStore
 import dev.waylon.weft.tv.di.PlayerEpisode
 import dev.waylon.weft.tv.di.PlayerRequest
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -114,7 +115,12 @@ class PlayerViewModelTest {
         store: WeftStore = store(),
     ): Triple<PlayerViewModel, WeftStore, FakeProvider> {
         val hub = ProviderHub(listOf(provider), enabledIds = { setOf(provider.id) })
-        return Triple(PlayerViewModel(hub, store, request), store, provider)
+        // 落盘作用域跟页面生命周期解耦了，测试里挂到同一个测试调度器上才能 advanceUntilIdle
+        return Triple(
+            PlayerViewModel(hub, store, request, writeScope = CoroutineScope(dispatcher)),
+            store,
+            provider,
+        )
     }
 
     // --- 起播 ---------------------------------------------------------------
@@ -210,7 +216,7 @@ class PlayerViewModelTest {
     // --- 进度写入 ------------------------------------------------------------
 
     @Test
-    fun `finishing writes position zero so next visit starts over`() = runTest(dispatcher) {
+    fun `finishing writes full progress but resumes from the head`() = runTest(dispatcher) {
         val (viewModel, store, _) = vm()
         advanceUntilIdle()
 
@@ -218,9 +224,30 @@ class PlayerViewModelTest {
         advanceUntilIdle()
 
         val entry = store.history.value.single()
-        assertEquals(0, entry.positionMs, "写成片尾的话，下次点开就等于直接结束")
+        // 写满进度：这样"看完了"和"一秒没看"在数据上才分得开，首页才能把看过的收起来
+        assertEquals(600_000, entry.positionMs)
+        assertEquals(1f, entry.progress)
+        // 但续播仍然是 0：离片尾 5 秒内即算看完、从头开始
+        assertEquals(0, entry.resumePosition(), "续播位置必须是片头，否则一进去就结束")
         assertEquals(600_000, entry.durationMs)
         assertEquals("测试片", entry.title)
+    }
+
+    @Test
+    fun `dispose after finishing must not write the finished entry back to zero`() = runTest(dispatcher) {
+        val (viewModel, store, _) = vm()
+        advanceUntilIdle()
+
+        viewModel.markFinished(durationMs = 600_000)
+        advanceUntilIdle()
+        // 切下一条时 PlayerScreen 会 dispose，旧 VM 的 saveProgress 拿到的是新播放器的 0
+        viewModel.saveProgress(positionMs = 0, durationMs = 0)
+        viewModel.saveProgress(positionMs = 1_200, durationMs = 600_000)
+        advanceUntilIdle()
+
+        val entry = store.history.value.single()
+        assertEquals(600_000, entry.positionMs, "播完的记录不能被 dispose 覆盖成低进度")
+        assertEquals(0, entry.resumePosition())
     }
 
     @Test
