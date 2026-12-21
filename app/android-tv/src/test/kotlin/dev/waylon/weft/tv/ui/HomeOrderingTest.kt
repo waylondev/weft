@@ -6,14 +6,13 @@ import dev.waylon.weft.core.model.MediaItem
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
  * 首页该先给谁看。
  *
- * 这里每一条都对应真机上"第一眼就是废的"的那类情况：
- * 门面是演示测试片、门面没有封面、门面是一张塞满弹幕的直播截图、真实内容被挤到屏幕外。
+ * 首页只有分类行，顺序就是用户最常看的东西的先后：
+ * 真实点播在前、直播在后、演示源垫底，源内相对顺序不动。
  */
 class HomeOrderingTest {
 
@@ -56,54 +55,7 @@ class HomeOrderingTest {
     }
 
     @Test
-    fun `hero never picks the demo item when real content exists`() {
-        assertEquals("P1", HomeOrdering.hero(mixed)?.title, "门面必须是真实点播内容，不能是测试片")
-    }
-
-    @Test
-    fun `hero prefers vod over live even when only the live one has artwork`() {
-        val sections = listOf(
-            section("bili/live", liveItem("fancy-live", poster = "p")),
-            section("bili/popular", item("plain-vod")),
-        )
-        assertEquals(
-            "plain-vod",
-            HomeOrdering.hero(sections)?.title,
-            "宁可门面没图，也不要把直播截图铺满第一屏",
-        )
-    }
-
-    @Test
-    fun `hero falls back to live when there is no vod at all`() {
-        assertEquals("room", HomeOrdering.hero(listOf(section("bili/live", liveItem("room", poster = "p"))))?.title)
-    }
-
-    @Test
-    fun `hero prefers the first vod item that actually has artwork`() {
-        val sections = listOf(section("bili/popular", item("noart-1"), item("withposter", poster = "p")))
-        assertEquals("withposter", HomeOrdering.hero(sections)?.title)
-    }
-
-    @Test
-    fun `backdrop counts as artwork`() {
-        assertEquals(
-            "backdrop-only",
-            HomeOrdering.hero(listOf(section("bili/popular", item("backdrop-only", backdrop = "b"))))?.title,
-        )
-    }
-
-    @Test
-    fun `falls back through real-without-art then demo`() {
-        val realNoArt = listOf(section("bili/popular", item("noart")))
-        assertEquals("noart", HomeOrdering.hero(realNoArt)?.title, "没图也要用真实内容，别退回演示片")
-
-        val onlyDemo = listOf(section("demo/featured", demoItem("bbb")))
-        assertEquals("bbb", HomeOrdering.hero(onlyDemo)?.title, "只有演示源时只能用它")
-    }
-
-    @Test
-    fun `empty home yields no hero instead of a placeholder`() {
-        assertNull(HomeOrdering.hero(emptyList()))
+    fun `empty home yields no sections instead of a placeholder`() {
         assertTrue(HomeOrdering.sections(emptyList()).isEmpty())
     }
 

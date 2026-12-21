@@ -70,6 +70,7 @@ import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
+import dev.waylon.weft.tv.diag.Diag
 import dev.waylon.weft.ui.tv.AmbientBackdrop
 import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.ErrorPane
@@ -96,88 +97,42 @@ fun HomeScreen(
         return
     }
 
-    // hero 用视口比例而不是固定 dp：手机横屏只有 ~390dp 高，电视约 540dp。
-    // 之前写死 468dp，在手机上直接高出视口，把下面每一行都顶到了屏幕外。
-    //
-    // 矮屏（手机横屏）按 40% 取，给下面第一行内容留出可见的一行；否则 47%。
-    val viewportHeight = LocalConfiguration.current.screenHeightDp.dp
-    val shortViewport = viewportHeight.value < 500f
-    // 手机上整套密度被压到 0.78（见 AdaptedDensity），Hero 如果还按布局 dp 取比例，
-    // 视觉上只剩三分之一屏——像一条被切掉的横幅。这里按「视觉高度」反算布局高度：
-    // 布局 = 目标视觉高度 / 缩放系数，电视系数为 1 时行为不变。
-    val uiScale = LocalUiScale.current
-    // 手机上按 0.60 取：0.44 时 Hero 只有约 150dp 视觉高度，眉行/徽章/简介三档全部被挤掉，
-    // 首屏只剩一行标题加两个按钮，像一张没做完的横幅。0.60 能放下「眉行+两行标题+徽章+按钮」，
-    // 下面第一行内容仍然露得出标题行。
-    // 高度只留「眉行 + 两行标题 + 一排按钮」：大图再高也只是背景，
-    // 首屏必须看得见下面第一排内容，否则用户以为整个首页就这一条。
-    val visualHero = viewportHeight * if (shortViewport) 0.50f else 0.42f
-    val heroHeight = (visualHero / uiScale).coerceIn(176.dp, 480.dp)
-    val heroVisualHeight = heroHeight * uiScale
-    val heroTitleSize = (heroVisualHeight.value * 0.115f).coerceIn(24f, 54f).sp
-
-    // 首屏大图 → 第一排内容 的焦点链：遥控器按 ↓ 必须掉进内容，不能被几何导航送到左侧栏。
+    // 手机横屏只有 ~390dp 高，电视约 540dp：顶部留白按视口给，别把第一排挤出去。
+    val shortViewport = LocalConfiguration.current.screenHeightDp < 500
+    // 第一排第一张卡片的落点：遥控器冷启动直接停在这里。
     val firstRowRequester = remember { FocusRequester() }
 
-    // 冷启动焦点：落在首屏「立即播放」，而不是左侧导航。
-    // 电视用户的第一个动作几乎总是"看点东西"；焦点停在栏目图标上，按确定就跳去别的页面，
-    // 这是"打开就能用"和"打开还要先摸方向键"的区别。等首屏数据到位再要，避免 requester 还没绑上。
-    val heroPlayFocus = remember { FocusRequester() }
-    val heroReady = HomeOrdering.heroes(state.sections, limit = 1).isNotEmpty()
-    LaunchedEffect(heroReady) {
-        if (!heroReady) return@LaunchedEffect
-        kotlinx.coroutines.delay(700)
-        runCatching { heroPlayFocus.requestFocus() }
+    // 只有一行行内容，没有大图门面：首页就是"内容本身"，不做编辑推荐位。
+    // 大图曾经存在的理由是"电视首屏需要一张能直接播的门面"，但它天然会和下面第一行重复，
+    // 重复的东西越多，用户越觉得"这页是拿列表拼出来的"。删掉之后，打开就看内容。
+    val ordered = remember(state.sections) {
+        HomeOrdering.sections(state.sections).filter { it.items.isNotEmpty() }
     }
 
-    // 轮播门面与下面的行必须在同一个作用域里算：函数体是 @Composable，
-    // LazyColumn 的 DSL 不是，在里面 remember 会直接编译不过。
-    // 每天换一批门面：同一天内稳定，隔天打开是新面孔。
-    val dayIndex = remember { (System.currentTimeMillis() / 86_400_000L).toInt() }
-    val heroes = remember(state.sections, dayIndex) {
-        HomeOrdering.heroes(state.sections, limit = 5, dayIndex = dayIndex)
-    }
-    val heroIds = remember(heroes) { heroes.map { it.id.toString() }.toSet() }
-    val ordered = remember(state.sections, heroIds) {
-        HomeOrdering.sections(state.sections)
-            .map { section ->
-                section.copy(items = section.items.filterNot { heroIds.contains(it.id.toString()) })
-            }
-            .filter { it.items.isNotEmpty() }
+    // 冷启动焦点：直接落在第一排第一张卡片上，按确定就开始看。
+    // 停在左侧导航的话，用户得先摸方向键才能开始，这是"打开就能用"和"打开还要找"的区别。
+    //
+    // 数据是异步回来的，卡片也才刚进入组合，一次性 request 经常打在"还没绑上"的空档里，
+    // 而且失败会被静默吞掉——表现就是"打开后没有任何焦点，按右键反而跳到左侧栏"。
+    // 所以这里重试几次，谁先成功谁算。
+    LaunchedEffect(ordered.isNotEmpty()) {
+        if (ordered.isEmpty()) return@LaunchedEffect
+        repeat(6) { attempt ->
+            kotlinx.coroutines.delay(if (attempt == 0) 400L else 300L)
+            val ok = runCatching { firstRowRequester.requestFocus() }.isSuccess
+            Diag.log("home", "冷启动焦点 attempt=$attempt ok=$ok")
+            if (ok) return@LaunchedEffect
+        }
     }
 
     AmbientBackdrop(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 72.dp),
+            contentPadding = PaddingValues(
+                top = if (shortViewport) 14.dp else 22.dp,
+                bottom = 72.dp,
+            ),
         ) {
-            item {
-                // 多条轮播：一条精选不合口味时，用户可以左右换一张，而不是整屏废掉。
-                if (heroes.isNotEmpty()) {
-                    HeroCarousel(
-                        items = heroes,
-                        height = heroHeight,
-                        visualHeight = heroVisualHeight,
-                        titleSize = heroTitleSize,
-                        onPlay = onResume,
-                        onDetail = onOpen,
-                        onDown = { runCatching { firstRowRequester.requestFocus() } },
-                        playFocus = heroPlayFocus,
-                    )
-                } else {
-                    Spacer(Modifier.height(WeftDimen.ScreenPadding))
-                    Column(Modifier.padding(horizontal = WeftDimen.ScreenPadding)) {
-                        Text("今晚看点什么", style = WeftType.Display, color = WeftColors.TextPrimary)
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "当前启用了 ${state.activeSources} 个内容源",
-                            style = WeftType.Body,
-                            color = WeftColors.TextSecondary,
-                        )
-                    }
-                }
-            }
-
             if (state.error != null) {
                 item {
                     Box(Modifier.padding(horizontal = WeftDimen.ScreenPadding)) {
@@ -186,10 +141,8 @@ fun HomeScreen(
                 }
             }
 
-            // heroIds 已经把大图上出现过的片子从下面每一行里剔掉了：
-            // 以前同一支视频既是门面、又是「热门」第一张，往下滑一次就撞见同一张封面。
-            // 「继续观看」不在首页出现：那是"我的进度"，属于个人历史，不是首页编辑推荐。
-            // 首页只放内容，进度统一收在「我的 · 观看记录」里，两边不再互相打架。
+            // 首页只有分类行：热门 → 各分区排行 → 全站 → 正在直播，和 B 站的浏览习惯一致。
+            // 没有大图推荐位，也没有「继续观看」——进度属于「我的 · 观看记录」。
             itemsIndexed(ordered, key = { _, s -> s.key }) { index, section ->
                 SectionRowBlock(
                     section = section,
@@ -259,297 +212,6 @@ fun SectionHeader(
 }
 
 @Composable
-private fun Hero(
-    item: MediaItem,
-    height: Dp,
-    visualHeight: Dp,
-    titleSize: TextUnit,
-    onPlay: () -> Unit,
-    onDetail: () -> Unit,
-    onDown: () -> Unit = {},
-    /** 冷启动焦点用：由 HomeScreen 统一持有，Hero 会随轮播重建，requester 不能放在这一层。 */
-    playFocus: FocusRequester? = null,
-) {
-    val compact = visualHeight < 300.dp
-    // 阈值按「视觉高度」判：手机上布局高度被放大过（见 HomeScreen 里的反算），
-    // 直接用布局高度会误判。三档分别是：眉行 ~195dp、徽章 ~160dp、副标题 ~235dp。
-    // 三档按「内容能不能放下」定，而不是按电视的经验值定：
-    // 眉行约需 150dp、徽章约需 150dp、简介要再往上到 230dp 才不挤。
-    val showEyebrow = visualHeight >= 150.dp
-    val showBadges = visualHeight >= 150.dp
-    val showSubtitle = visualHeight >= 230.dp
-    val tight = !showBadges
-    // 焦点由 HomeScreen 持有（playFocus）：Hero 在 Crossfade 里会随轮播重建，
-    // requester 放在这里会随之换实例，外面的"冷启动聚焦"就再也追不上它。
-    val localPlayFocus = remember { FocusRequester() }
-    val buttonFocus = playFocus ?: localPlayFocus
-    // 极慢推镜：20s 一个来回，静止时几乎察觉不到，但画面不会「钉死」
-    val kenBurns by rememberInfiniteTransition(label = "hero").animateFloat(
-        initialValue = 1f,
-        targetValue = 1.045f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(20_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "kenBurns",
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(height)
-            .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp)),
-    ) {
-        PosterArt(
-            title = item.title,
-            imageUrl = item.backdropUrl ?: item.posterUrl,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = kenBurns
-                    scaleY = kenBurns
-                },
-        )
-        // 全屏一层薄纱：B 站的横版封面经常是高亮度外景/白棚，
-        // 直接铺满在深色界面里会「炸」出来，压一层之后画面才归位成背景。
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.12f)))
-        // 左侧压暗保证标题可读，但右侧要留出画面本身
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        0f to Color.Black.copy(alpha = 0.88f),
-                        0.34f to Color.Black.copy(alpha = 0.62f),
-                        0.66f to Color.Black.copy(alpha = 0.08f),
-                        1f to Color.Transparent,
-                    ),
-                ),
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.30f),
-                        0.40f to Color.Transparent,
-                        0.78f to WeftColors.Void.copy(alpha = 0.55f),
-                        1f to WeftColors.Void,
-                    ),
-                ),
-        )
-        // 左下角极光，让 Hero 有「光从画面里透出来」的层次
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            WeftColors.Accent.copy(alpha = 0.18f),
-                            Color.Transparent,
-                        ),
-                        center = Offset(120f, 900f),
-                        radius = 900f,
-                    ),
-                ),
-        )
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth(0.60f)
-                .padding(start = WeftDimen.ScreenPadding, bottom = if (tight) 14.dp else if (compact) 20.dp else 44.dp),
-        ) {
-            if (showEyebrow) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = "本次精选",
-                        style = WeftType.Mono.copy(fontSize = 11.sp, letterSpacing = 2.4.sp),
-                        color = WeftColors.Accent,
-                    )
-                    Box(
-                        Modifier
-                            .width(36.dp)
-                            .height(1.dp)
-                            .background(WeftColors.Accent.copy(alpha = 0.35f)),
-                    )
-                }
-                Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
-            }
-            HeroTitle(text = item.title, baseSize = titleSize)
-            if (showBadges) {
-                Spacer(Modifier.height(12.dp))
-                val kind = if (item.live) "直播" else "点播"
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // 源给的 badge 经常就是"直播"，再拼一个同字徽章会并排出现两个"直播"
-                    item.badge?.takeIf { it != kind && it.isNotBlank() }?.let { MetaChip(it) }
-                    item.year?.let { MetaChip(it.toString()) }
-                    MetaChip(kind)
-                }
-            }
-            item.subtitle?.takeIf { showSubtitle }?.let {
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = it,
-                    style = WeftType.Body,
-                    color = WeftColors.TextSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.height(if (compact) 16.dp else 26.dp))
-            // 正在看的那条：门面上直接给「看到哪儿了」。没有这一行，Hero 和一张普通海报
-            // 没区别——用户得点进去才知道上次停在哪。
-            item.progress?.takeIf { it > 0.01f && !item.live }?.let { progress ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(
-                        Modifier
-                            .width(if (compact) 140.dp else 190.dp)
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(Color.White.copy(alpha = 0.18f)),
-                    ) {
-                        Box(
-                            Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(progress.coerceIn(0f, 1f))
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(WeftColors.Accent, WeftColors.Cyan),
-                                    ),
-                                ),
-                        )
-                    }
-                    Text(
-                        text = "已看 ${(progress * 100).toInt()}%",
-                        style = WeftType.Mono.copy(fontSize = 11.sp, letterSpacing = 0.6.sp),
-                        color = WeftColors.TextSecondary,
-                    )
-                }
-                Spacer(Modifier.height(if (compact) 12.dp else 16.dp))
-            }
-            // 焦点在两个按钮之间的移动由这里显式处理：真机上几何导航在这一排完全不生效
-            // （按右键毫无反应，「详情」永远聚焦不到）。Compose 的 requestFocus 是确定的，
-            // 不依赖布局测量出来的相对位置。
-            var onPlayButton by remember { mutableStateOf(true) }
-            val detailButtonFocus = remember { FocusRequester() }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (event.key) {
-                        // 遥控器从首屏大图按 ↓ 应该掉进第一排内容，而不是被几何导航送到左侧导航栏
-                        Key.DirectionDown -> {
-                            onDown()
-                            true
-                        }
-                        Key.DirectionRight -> {
-                            if (!onPlayButton) return@onPreviewKeyEvent false
-                            onPlayButton = false
-                            runCatching { detailButtonFocus.requestFocus() }
-                            true
-                        }
-                        Key.DirectionLeft -> {
-                            if (onPlayButton) return@onPreviewKeyEvent false
-                            onPlayButton = true
-                            runCatching { buttonFocus.requestFocus() }
-                            true
-                        }
-                        else -> false
-                    }
-                },
-            ) {
-                WeftButton(
-                    text = "立即播放",
-                    icon = Icons.Rounded.PlayArrow,
-                    onClick = onPlay,
-                    focusRequester = buttonFocus,
-                )
-                WeftButton(
-                    text = "详情",
-                    icon = Icons.Rounded.Info,
-                    onClick = onDetail,
-                    tone = ButtonTone.Ghost,
-                    focusRequester = detailButtonFocus,
-                )
-            }
-        }
-    }
-}
-
-/**
- * Hero 标题。
- *
- * 真机上出现过「给我花钱的男人不会伤／心」这种第二行只剩一个字的折行：标题宽度是固定的，
- * 字号又是固定的，长标题就被自动换行切得很丑。这里用 TextMeasurer 从小到大试几档字号，
- * 挑第一个「一行放得下」或「两行且第二行不短于宽度三分之一」的；都不行时用最小字号省略。
- * 纯前端手段，但它是电视大屏上最显眼的一行字，值得为它多测几次。
- */
-@Composable
-private fun HeroTitle(text: String, baseSize: TextUnit) {
-    val measurer = rememberTextMeasurer()
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val maxWidthPx = constraints.maxWidth
-        val size = remember(text, baseSize, maxWidthPx) {
-            fitTitleSize(measurer, text, baseSize, maxWidthPx)
-        }
-        Text(
-            text = text,
-            style = WeftType.Display.copy(
-                fontSize = size,
-                lineHeight = size * 1.12f,
-                letterSpacing = (-1).sp,
-                // B 站横版封面经常是白棚/外景，标题压到亮部会发虚。
-                // 不继续压暗整张图（画面会闷），只给文字一层柔和投影，暗底上几乎看不见。
-                shadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.62f),
-                    offset = Offset(0f, 3f),
-                    blurRadius = 22f,
-                ),
-            ),
-            color = WeftColors.TextPrimary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-/** 见 [HeroTitle]。除首档外每档缩 6%，最多缩到 70%，再小就失去门面的气势。 */
-private fun fitTitleSize(
-    measurer: TextMeasurer,
-    text: String,
-    baseSize: TextUnit,
-    maxWidthPx: Int,
-): TextUnit {
-    if (maxWidthPx <= 0) return baseSize
-    for (step in listOf(1f, 0.94f, 0.88f, 0.82f, 0.76f, 0.70f)) {
-        val size = (baseSize.value * step).sp
-        val result = measurer.measure(
-            text = AnnotatedString(text),
-            style = WeftType.Display.copy(
-                fontSize = size,
-                lineHeight = size * 1.12f,
-                letterSpacing = (-1).sp,
-            ),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            constraints = Constraints(maxWidth = maxWidthPx),
-        )
-        val fitsOneLine = result.lineCount <= 1
-        val tailLongEnough =
-            result.lineCount == 2 && (result.getLineRight(1) - result.getLineLeft(1)) >= maxWidthPx * 0.34f
-        if (fitsOneLine || tailLongEnough) return size
-    }
-    return (baseSize.value * 0.70f).sp
-}
-
-@Composable
 private fun HomeSkeleton() {
     Column(
         modifier = Modifier
@@ -591,72 +253,4 @@ private fun SectionRowBlock(
         onReachEnd = { vm.loadMore(section.key) },
         firstCardRequester = firstCardRequester,
     )
-}
-
-/**
- * 首屏推荐位轮播。
- *
- * 不做自动轮播：电视端焦点就在这一屏，自动切图会把用户正在读的标题换掉，
- * 也会让「立即播放」按到另一条上。换成明确的左右切换 + 计数，行为可预测。
- */
-@Composable
-private fun HeroCarousel(
-    items: List<MediaItem>,
-    height: Dp,
-    visualHeight: Dp,
-    titleSize: TextUnit,
-    onPlay: (MediaItem) -> Unit,
-    onDetail: (MediaItem) -> Unit,
-    onDown: () -> Unit = {},
-    playFocus: FocusRequester? = null,
-) {
-    var index by remember(items) { mutableIntStateOf(0) }
-    val safeIndex = index.coerceIn(0, items.lastIndex)
-    val current = items[safeIndex]
-    Box(Modifier.fillMaxWidth()) {
-        Crossfade(targetState = current, animationSpec = tween(320), label = "heroFade") { item ->
-            Hero(
-                item = item,
-                height = height,
-                visualHeight = visualHeight,
-                titleSize = titleSize,
-                onPlay = { onPlay(item) },
-                onDetail = { onDetail(item) },
-                onDown = onDown,
-                playFocus = playFocus,
-            )
-        }
-        if (items.size > 1) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = WeftDimen.ScreenPadding, bottom = 26.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                HeroStepButton(text = "‹") { index = (safeIndex - 1 + items.size) % items.size }
-                Text(
-                    text = "${safeIndex + 1}/${items.size}",
-                    style = WeftType.Mono,
-                    color = WeftColors.TextPrimary,
-                )
-                HeroStepButton(text = "›") { index = (safeIndex + 1) % items.size }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeroStepButton(text: String, onClick: () -> Unit) {
-    FocusableSurface(
-        onClick = onClick,
-        shape = CircleShape,
-        focusScale = 1.08f,
-        glow = false,
-        modifier = Modifier.size(44.dp),
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(text = text, style = WeftType.Title, color = WeftColors.TextPrimary)
-        }
-    }
 }

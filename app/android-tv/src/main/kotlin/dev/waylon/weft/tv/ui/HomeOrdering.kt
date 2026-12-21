@@ -32,70 +32,6 @@ object HomeOrdering {
         return vod + live + demo
     }
 
-    /**
-     * 首屏门面。
-     *
-     * 优先级：点播有图 → 点播第一条 → 直播有图 → 直播第一条 → 演示源有图 → 演示源第一条 → null。
-     * "有图"指 backdrop 或 poster 至少一个非空：两者都没有时，Hero 只能画渐变，
-     * 那一屏等于告诉用户"你的应用连封面都加载不出来"。
-     */
-    fun hero(all: List<FeedSection>, demoProvider: String = DEMO_PROVIDER): MediaItem? {
-        val ordered = sections(all, demoProvider)
-        val vod = ordered.filter { !isDemo(it, demoProvider) && !isLive(it) }
-        val live = ordered.filter { !isDemo(it, demoProvider) && isLive(it) }
-        val demo = ordered.filter { isDemo(it, demoProvider) }
-        return vod.firstNotNullOfOrNull { it.firstWithArt() }
-            ?: vod.firstNotNullOfOrNull { it.items.firstOrNull() }
-            ?: live.firstNotNullOfOrNull { it.firstWithArt() }
-            ?: live.firstNotNullOfOrNull { it.items.firstOrNull() }
-            ?: demo.firstNotNullOfOrNull { it.firstWithArt() }
-            ?: demo.firstNotNullOfOrNull { it.items.firstOrNull() }
-    }
-
-    /**
-     * 首屏推荐位（多条轮播）。
-     *
-     * 这不是"把第一行的第一条放大"，那是把列表复制一遍，用户往下滑一次就会撞见同一张封面。
-     * 拿它当门面必须满足三个条件，否则不如不要：
-     * 1. **必须是作品，不是直播**：直播封面是弹幕、表情包、贴纸拼出来的图，拉满一屏又糊又乱；
-     * 2. **必须有横向大图**：只有竖版封面的条目放大后上下留空，看起来像加载失败；
-     * 3. **不能是碎片**：一分半以内的切片没有"今晚看这个"的分量，放大只是噪音。
-     *
-     * 在满足条件的候选里按天轮换：同一批内容不会天天霸占首屏，用户隔天打开能看到新面孔，
-     * 同时又保留确定性和可测性（同一天同一份数据给同一张）。
-     */
-    fun heroes(
-        all: List<FeedSection>,
-        limit: Int = 5,
-        dayIndex: Int = 0,
-        demoProvider: String = DEMO_PROVIDER,
-    ): List<MediaItem> {
-        if (limit <= 0) return emptyList()
-        val ordered = sections(all, demoProvider)
-        val vod = ordered.filter { !isDemo(it, demoProvider) && !isLive(it) }
-        val picked = LinkedHashSet<MediaItem>()
-        // 每个分区贡献一张，选谁按日期轮换，避免"永远是各区的第一条"。
-        vod.forEach { section ->
-            val candidates = section.items.filter { it.isHeroGrade() }
-            if (candidates.isNotEmpty()) {
-                val index = Math.floorMod(dayIndex + section.key.hashCode(), candidates.size)
-                picked += candidates[index]
-            }
-        }
-        // 键不够就回到"有图即可"，但依然不动直播。
-        if (picked.size < limit) {
-            vod.forEach { section ->
-                section.items.firstOrNull { it.hasArt() }?.let { picked += it }
-            }
-        }
-        // 实在没有点播可挑（例如只挂了播单源），才让直播兜底，保证首屏不空。
-        if (picked.isEmpty()) {
-            ordered.filter { !isDemo(it, demoProvider) }
-                .forEach { section -> section.items.firstOrNull { it.hasArt() }?.let { picked += it } }
-        }
-        return picked.take(limit)
-    }
-
     fun providerOf(section: FeedSection): String = section.key.substringBefore('/')
 
     fun isDemo(section: FeedSection, demoProvider: String = DEMO_PROVIDER): Boolean =
@@ -107,20 +43,4 @@ object HomeOrdering {
      */
     fun isLive(section: FeedSection): Boolean =
         section.items.firstOrNull()?.live ?: section.key.contains("live")
-
-    private fun FeedSection.firstWithArt(): MediaItem? = items.firstOrNull { it.hasArt() }
-
-    private fun MediaItem.hasArt(): Boolean =
-        !backdropUrl.isNullOrBlank() || !posterUrl.isNullOrBlank()
-
-    /** 能当首屏门面的条目：作品、有横图、不是碎片。 */
-    private fun MediaItem.isHeroGrade(): Boolean {
-        if (live) return false
-        if (backdropUrl.isNullOrBlank()) return false
-        val duration = durationMs ?: return true
-        return duration >= HERO_MIN_DURATION_MS
-    }
-
-    /** 一分半以内的切片不足以撑"今晚看这个"的门面。 */
-    private const val HERO_MIN_DURATION_MS = 90_000L
 }
