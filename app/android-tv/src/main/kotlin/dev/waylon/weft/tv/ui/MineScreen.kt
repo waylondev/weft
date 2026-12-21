@@ -28,6 +28,8 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,11 +84,24 @@ fun MineScreen(
 
         // 云端库放在最上面：本机收藏是空的，用户进来第一眼只看到空卡片会以为坏了
         Spacer(Modifier.height(26.dp))
+        // 这一页唯一的"下一次动作"就是「打开我的库」。焦点必须主动要回来：
+        // 手指点导航栏进来时，Compose 不会把焦点放到内容区，
+        // 空焦点下第一个确认键要么没反应，要么把手势交给导航栏（于是跳回首页）。
+        val libraryEntry = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(280)
+            runCatching { libraryEntry.requestFocus() }
+            kotlinx.coroutines.delay(600)
+            if (!dev.waylon.weft.ui.tv.FocusMemory.hasFocus()) {
+                runCatching { libraryEntry.requestFocus() }
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             WeftButton(
                 text = "打开我的库",
                 icon = Icons.Rounded.BookmarkBorder,
                 onClick = onOpenLibrary,
+                focusRequester = libraryEntry,
                 entryFocus = true,
             )
             Spacer(Modifier.width(14.dp))

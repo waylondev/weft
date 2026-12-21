@@ -18,7 +18,10 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -53,12 +56,22 @@ fun SettingsScreen(
         Text("播放偏好与本地数据", style = WeftType.Body, color = WeftColors.TextSecondary)
 
         Spacer(Modifier.height(34.dp))
+        val firstRow = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(260)
+            runCatching { firstRow.requestFocus() }
+            kotlinx.coroutines.delay(600)
+            if (!dev.waylon.weft.ui.tv.FocusMemory.hasFocus()) {
+                runCatching { firstRow.requestFocus() }
+            }
+        }
         SettingRow(
             title = "清晰度上限",
             description = "只影响候选排序；若该内容只有超上限的地址，仍会正常播放",
             value = settings.maxQuality.label,
             onClick = vm::cycleQuality,
             entryFocus = true,
+            focusRequester = firstRow,
         )
         Spacer(Modifier.height(14.dp))
         SettingRow(
@@ -154,6 +167,7 @@ private fun SettingRow(
     value: String,
     onClick: () -> Unit,
     entryFocus: Boolean = false,
+    focusRequester: FocusRequester? = null,
 ) {
     FocusableSurface(
         onClick = onClick,
@@ -162,6 +176,7 @@ private fun SettingRow(
         focusScale = 1.01f,
         glow = false,
         entryFocus = entryFocus,
+        focusRequester = focusRequester,
     ) {
         Row(
             modifier = Modifier

@@ -31,6 +31,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -127,6 +129,16 @@ fun LibraryScreen(
         )
 
         Spacer(Modifier.height(22.dp))
+        // 落点放在页签上（不是"返回"）：进库就是要看内容，返回键本来就能退
+        val tabEntry = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(260)
+            runCatching { tabEntry.requestFocus() }
+            kotlinx.coroutines.delay(600)
+            if (!dev.waylon.weft.ui.tv.FocusMemory.hasFocus()) {
+                runCatching { tabEntry.requestFocus() }
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             KeywordChip(
                 text = "稍后再看 ${if (state.tab == LibraryViewModel.Tab.WATCH_LATER) state.items.size else ""}".trim(),
@@ -134,6 +146,7 @@ fun LibraryScreen(
                 forceFocused = state.tab == LibraryViewModel.Tab.WATCH_LATER,
                 // 进「我的库」把落点放在第一枚页签上：遥控器用户不用先猜焦点在哪
                 entryFocus = true,
+                focusRequester = tabEntry,
             )
             KeywordChip(
                 text = if (state.folders.isEmpty()) "收藏夹" else "收藏夹 ${state.folders.size}",
