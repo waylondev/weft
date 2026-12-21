@@ -95,12 +95,17 @@ fun WeftRoot(
      * 延迟一拍等 `AnimatedContent` 把旧页面从树上摘掉，否则旧页面的入口节点会抢走这次落点。
      */
     LaunchedEffect(current) {
-        delay(90)
         if (skipEntryOnce) {
             skipEntryOnce = false
             return@LaunchedEffect
         }
+        // 先快后稳：动画一开始就给一次落点（页面内容可能是本地缓存，立刻可见），
+        // 动画结束再检查一次——页面切换时 Compose 会把入场前的焦点清掉，
+        // 只发一次的话高亮会"闪一下又消失"，下一按确认键又石沉大海。
+        delay(90)
         FocusMemory.requestEntry()
+        delay(380)
+        if (!FocusMemory.hasFocus()) FocusMemory.requestEntry()
         Log.i("WeftNav", "at ${current::class.simpleName} stack=${backStack.size}")
     }
 

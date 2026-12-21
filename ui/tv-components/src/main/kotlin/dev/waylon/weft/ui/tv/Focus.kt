@@ -239,6 +239,9 @@ object FocusMemory {
      * 从不给这个计数加一——于是在导航栏上按 ↓ 时计数仍是 0，每次都触发「补焦点」，
      * 焦点被内容区抢走，搜索/我的/设置三格永远按不到。这个判断已经上移到宿主。
      */
+    /** 当前是否有任何 FocusableSurface 真的持有焦点（导航栏不算）。 */
+    fun hasFocus(): Boolean = focusedCount > 0
+
     fun requestEntry() {
         debugSink?.invoke("entry request focused=$focusedCount")
         entrySignal += 1
