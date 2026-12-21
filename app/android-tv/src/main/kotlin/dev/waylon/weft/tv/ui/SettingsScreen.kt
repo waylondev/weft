@@ -58,6 +58,7 @@ fun SettingsScreen(
             description = "只影响候选排序；若该内容只有超上限的地址，仍会正常播放",
             value = settings.maxQuality.label,
             onClick = vm::cycleQuality,
+            entryFocus = true,
         )
         Spacer(Modifier.height(14.dp))
         SettingRow(
@@ -152,6 +153,7 @@ private fun SettingRow(
     description: String,
     value: String,
     onClick: () -> Unit,
+    entryFocus: Boolean = false,
 ) {
     FocusableSurface(
         onClick = onClick,
@@ -159,6 +161,7 @@ private fun SettingRow(
         shape = RoundedCornerShape(12.dp),
         focusScale = 1.01f,
         glow = false,
+        entryFocus = entryFocus,
     ) {
         Row(
             modifier = Modifier

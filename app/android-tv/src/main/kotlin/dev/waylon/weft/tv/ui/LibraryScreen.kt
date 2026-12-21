@@ -132,6 +132,8 @@ fun LibraryScreen(
                 text = "稍后再看 ${if (state.tab == LibraryViewModel.Tab.WATCH_LATER) state.items.size else ""}".trim(),
                 onClick = { vm.selectTab(LibraryViewModel.Tab.WATCH_LATER) },
                 forceFocused = state.tab == LibraryViewModel.Tab.WATCH_LATER,
+                // 进「我的库」把落点放在第一枚页签上：遥控器用户不用先猜焦点在哪
+                entryFocus = true,
             )
             KeywordChip(
                 text = if (state.folders.isEmpty()) "收藏夹" else "收藏夹 ${state.folders.size}",

@@ -191,6 +191,8 @@ fun KeywordChip(
     focusRequester: FocusRequester? = null,
     /** 选中态由应用自己的筛选状态驱动，不依赖系统焦点（遥控器上焦点只有一个）。 */
     forceFocused: Boolean = false,
+    /** 本屏入口：进页面 / 触摸后第一次按键时，焦点落到这一枚上。 */
+    entryFocus: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(24.dp)
@@ -214,6 +216,7 @@ fun KeywordChip(
         focusRequester = focusRequester,
         focusBorderColor = WeftColors.Accent,
         forceFocused = forceFocused,
+        entryFocus = entryFocus,
         onFocused = { focused = it },
     ) {
         Row(

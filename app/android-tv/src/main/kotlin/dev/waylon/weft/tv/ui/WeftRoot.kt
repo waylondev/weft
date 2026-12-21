@@ -20,10 +20,12 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
@@ -45,6 +47,7 @@ import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tv.FocusMemory
 import dev.waylon.weft.ui.tv.NavItem
 import dev.waylon.weft.ui.tv.NavRail
+import kotlinx.coroutines.delay
 
 private val NAV_ITEMS = listOf(
     NavItem("home", "首页", Icons.Rounded.Home),
@@ -75,13 +78,36 @@ fun WeftRoot(
     var homeReselectTick by remember { mutableIntStateOf(0) }
     var mineReselectTick by remember { mutableIntStateOf(0) }
     var searchReselectTick by remember { mutableIntStateOf(0) }
+    /** 这一次换页是"返回"，焦点要还给原卡片，不要再补入口落点。 */
+    var skipEntryOnce by remember { mutableStateOf(false) }
 
     fun push(destination: Destination) {
         backStack.add(destination)
+        Log.i("WeftNav", "push ${destination::class.simpleName} -> stack=${backStack.size}")
+    }
+
+    /**
+     * 换页之后给新页面一个可见落点。
+     *
+     * 电视上的肌肉记忆是「进页面，先看见一块高亮」；进「我的」「我的库」「设置」这类
+     * 以按钮为主的页面时，如果焦点空着，用户按确认键什么都不会发生——真机上表现为
+     * 「这个按钮点不动 / 按了跳回首页」。
+     * 延迟一拍等 `AnimatedContent` 把旧页面从树上摘掉，否则旧页面的入口节点会抢走这次落点。
+     */
+    LaunchedEffect(current) {
+        delay(90)
+        if (skipEntryOnce) {
+            skipEntryOnce = false
+            return@LaunchedEffect
+        }
+        FocusMemory.requestEntry()
+        Log.i("WeftNav", "at ${current::class.simpleName} stack=${backStack.size}")
     }
 
     fun back() {
         if (backStack.size > 1) {
+            // 返回时焦点由 FocusMemory 还给"刚才那张卡"，这里不要再发入口落点去抢它
+            skipEntryOnce = true
             backStack.removeAt(backStack.lastIndex)
             // 返回后焦点要落回刚才那张卡：留在详情页那层已经销毁，不主动要回来，
             // 遥控器用户回到列表时没有任何高亮，按方向键会跳到别的行。
