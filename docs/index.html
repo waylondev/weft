@@ -347,7 +347,15 @@
     background: #0b0d12;
   }
 
-  .shot img { display: block; width: 100%; height: auto; }
+  /* 显式锁比例：不加 aspect-ratio 时，lazy 图在 grid 里会先按 0 高度排一次，
+     首次打开会看到"三条扁片"，得等图片解码完才恢复。 */
+  .shot img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    object-fit: cover;
+    background: #0b0d12;
+  }
 
   .shot figcaption {
     padding: 10px 14px;
