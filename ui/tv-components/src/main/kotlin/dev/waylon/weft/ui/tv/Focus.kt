@@ -112,17 +112,19 @@ fun FocusableSurface(
         if (entryFocus && FocusMemory.claimEntry()) {
             // 一次请求不够：节点可能还没被摆放（刚进页面时 Compose 还没跑完 measure），
             // requestFocus 会「成功返回但不真的给焦点」——真机上表现就是高亮不出现、
-            // 确认键谁也不属于。这里以「本节点自己报告 isFocused」为唯一成功判据，重试到成立为止。
-            repeat(5) { attempt ->
-                if (focusedState) return@repeat
-                withFrameNanos { }
-                val err = runCatching { effectiveRequester.requestFocus() }.exceptionOrNull()
-                FocusMemory.debugSink?.invoke(
-                    "entry focus key=$focusKey try=$attempt ok=${err == null} err=${err?.javaClass?.simpleName}",
-                )
-                if (focusedState) return@repeat
-                kotlinx.coroutines.delay(90L)
-            }
+            // 确认键谁也不属于。这里以「本节点自己报告 isFocused」为唯一成功判据，
+            // 节奏与放弃条件交给 FocusRecovery（原来是 5 次、固定 90ms 的裸循环）。
+            FocusRecovery.PageEntry.recover(
+                pause = { kotlinx.coroutines.delay(it) },
+                demand = {
+                    withFrameNanos { }
+                    val err = runCatching { effectiveRequester.requestFocus() }.exceptionOrNull()
+                    FocusMemory.debugSink?.invoke(
+                        "entry focus key=$focusKey ok=${err == null} err=${err?.javaClass?.simpleName}",
+                    )
+                },
+                hasContentFocus = { focusedState },
+            )
         }
     }
     // forceFocused：电视端由应用自己的「选中索引」驱动高亮，不依赖系统焦点
@@ -391,14 +393,17 @@ object FocusMemory {
 @Composable
 fun EntryFocusEffect(requester: FocusRequester, firstDelayMs: Long = 160) {
     LaunchedEffect(requester) {
-        kotlinx.coroutines.delay(firstDelayMs)
-        // 无条件要几次：导航栏是常驻的，清掉焦点后 Compose 会把焦点回填到导航栏第一项，
+        // 导航栏是常驻的，清掉焦点后 Compose 会把焦点回填到导航栏第一项，
         // 靠"现在有没有焦点"判断就永远不会补（实测进设置页后焦点挂在导航栏「首页」上）。
-        // 0.7 秒后不再干预，用户自己移过焦点就不会被拽回来。
-        repeat(5) { attempt ->
-            runCatching { requester.requestFocus() }
-            if (attempt < 4) kotlinx.coroutines.delay(160L)
-        }
+        // 所以这里不检查导航栏、只看内容区，且 0.96s 后不再干预：
+        // 用户自己移过焦点就不会被拽回来。
+        FocusRecovery.PageEntry.recover(
+            pause = { kotlinx.coroutines.delay(it) },
+            demand = { runCatching { requester.requestFocus() } },
+            // 这一层拿不到"内容区是否有焦点"的语义，只能靠调用方后续再补；
+            // 保持与旧行为一致：不因已有焦点而提前收手，问满次数就停。
+            hasContentFocus = { false },
+        )
     }
 }
 

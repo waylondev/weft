@@ -51,6 +51,7 @@ import dev.waylon.weft.tv.nav.Destination
 import dev.waylon.weft.tv.player.PlayerScreen
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tv.FocusMemory
+import dev.waylon.weft.ui.tv.FocusRecovery
 import dev.waylon.weft.ui.tv.NavFocusState
 import dev.waylon.weft.ui.tv.NavItem
 import dev.waylon.weft.ui.tv.NavRail
@@ -123,39 +124,37 @@ fun WeftRoot(
         // 动画结束再检查一次——页面切换时 Compose 会把入场前的焦点清掉，
         // 只发一次的话高亮会"闪一下又消失"，下一按确认键又石沉大海。
         navFocus.deactivate()
-        delay(90)
         // 导航栏是常驻的：从导航栏按确认键换页后，焦点还挂在那个导航项上，
         // 新页面的入口就永远认领不到焦点——按确认键等于把导航项又点了一次
         // （同页=回顶、别的页=再跳一次），用户看到的就是"菜单在乱跳、页内按钮点不动"。
         // 换页成功要先把焦点交出来，再让新页面接住。
-        focusManager.clearFocus(force = true)
         // 强制轮次：清焦点之后 Compose 往往把焦点回填给导航栏第一项，
         // 这时"已经有焦点"不能成为拒绝落点的理由，否则页内永远是空的。
-        FocusMemory.requestEntry(force = true)
-        // 有些页面的入口按钮要等首屏数据才出现（例如「我的」的「打开我的库」），
-        // 固定补一次接不住。这里在 1.7 秒内持续盯着：内容区还没落点就要一次，
-        // 一拿到立刻收手，不会跟用户抢焦点。
-        delay(240)
-        repeat(10) {
-            if (FocusMemory.hasContentFocus()) return@LaunchedEffect
-            FocusMemory.requestEntry(force = true)
-            delay(150)
-        }
-        Log.i("WeftNav", "at ${current::class.simpleName} stack=${backStack.size}")
+        //
+        // 节奏和放弃条件都在 FocusRecovery 里，不再是一串裸 delay + repeat：
+        // 拿到落点立刻收手，1.83s 还没拿到就把选择权还给用户。
+        val result = FocusRecovery.PageChange.recover(
+            pause = { delay(it) },
+            demand = {
+                focusManager.clearFocus(force = true)
+                FocusMemory.requestEntry(force = true)
+            },
+            hasContentFocus = { FocusMemory.hasContentFocus() },
+        )
+        Log.i("WeftNav", "at ${current::class.simpleName} stack=${backStack.size} focus=${result.stop} asks=${result.asks}")
     }
 
     LaunchedEffect(navReselectTick) {
         if (navReselectTick == 0) return@LaunchedEffect
         navFocus.deactivate()
-        delay(60)
-        focusManager.clearFocus(force = true)
-        FocusMemory.requestEntry(force = true)
-        delay(200)
-        repeat(6) {
-            if (FocusMemory.hasContentFocus()) return@LaunchedEffect
-            FocusMemory.requestEntry(force = true)
-            delay(150)
-        }
+        FocusRecovery.NavReselect.recover(
+            pause = { delay(it) },
+            demand = {
+                focusManager.clearFocus(force = true)
+                FocusMemory.requestEntry(force = true)
+            },
+            hasContentFocus = { FocusMemory.hasContentFocus() },
+        )
     }
 
     fun back() {
