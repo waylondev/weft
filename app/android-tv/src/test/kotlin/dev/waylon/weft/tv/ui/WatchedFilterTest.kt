@@ -27,29 +27,28 @@ class WatchedFilterTest {
     )
 
     @Test
-    fun `看完的视频被判为已看`() {
-        val keys = WatchedFilter.keys(listOf(history("BV1", 258_000, 260_000)))
+    fun `播过的都进 seen，不管看了多少`() {
+        val keys = WatchedFilter.seenKeys(
+            listOf(
+                history("BV1", 258_000, 260_000), // 几乎看完
+                history("BV2", 120_000, 600_000), // 只看了两分钟
+            ),
+        )
         assertTrue("bilibili:BV1" in keys)
+        assertTrue("bilibili:BV2" in keys, "播过就算见过，接续的地方是「继续观看」")
     }
 
     @Test
-    fun `看了两分钟就退出来的不算看过`() {
-        // 中途退出说明还想看，首页要留着它，否则用户再也找不回来
-        val keys = WatchedFilter.keys(listOf(history("BV2", 120_000, 600_000)))
-        assertTrue(keys.isEmpty(), "只看了一部分不该被藏起来，实际 $keys")
-    }
-
-    @Test
-    fun `首页过滤只去掉已看的条目`() {
+    fun `首页过滤去掉所有播过的条目`() {
         val items = listOf(item("BV1"), item("BV2"), item("BV3"))
-        val watched = WatchedFilter.keys(
+        val seen = WatchedFilter.seenKeys(
             listOf(
                 history("BV1", 259_000, 260_000),
                 history("BV3", 10_000, 260_000),
             ),
         )
-        val left = WatchedFilter.visible(items, watched).map { it.id.value }
-        assertEquals(listOf("BV2", "BV3"), left)
+        val left = WatchedFilter.visible(items, seen).map { it.id.value }
+        assertEquals(listOf("BV2"), left)
     }
 
     @Test
@@ -68,6 +67,6 @@ class WatchedFilterTest {
             positionMs = 100,
             durationMs = 100,
         )
-        assertTrue(WatchedFilter.keys(listOf(dirty)).isEmpty())
+        assertTrue(WatchedFilter.seenKeys(listOf(dirty)).isEmpty())
     }
 }

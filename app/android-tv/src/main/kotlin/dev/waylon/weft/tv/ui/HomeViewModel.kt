@@ -45,8 +45,12 @@ class HomeViewModel(
 
     fun rowState(key: String): LazyListState = rowStates.getOrPut(key) { LazyListState() }
 
-    /** 已看完的视频：首页各行与续页都要按它过滤，见 [WatchedFilter]。 */
-    private fun watchedKeys(): Set<String> = WatchedFilter.keys(store.history.value)
+    /**
+     * 播过的视频：首页各行与续页都要按它过滤，见 [WatchedFilter]。
+     *
+     * 用 seenKeys 而不是"看完"：播过的已经在「继续观看」里，不该再占推荐行的位置。
+     */
+    private fun seenKeys(): Set<String> = WatchedFilter.seenKeys(store.history.value)
 
     /**
      * 未经过滤的原始分区。过滤是展示层的事，必须留住原始数据：
@@ -88,7 +92,7 @@ class HomeViewModel(
         // 看完一条回到首页，它必须立刻从推荐里消失；不用等下一次手动刷新。
         viewModelScope.launch {
             store.history
-                .map { WatchedFilter.keys(it) }
+                .map { WatchedFilter.seenKeys(it) }
                 .distinctUntilChanged()
                 .collect { watched ->
                     if (rawSections.isEmpty()) return@collect
@@ -114,7 +118,7 @@ class HomeViewModel(
                 rendered = stableMerge(rendered, progress.sections)
                 progress.sections.forEach { pageOf.putIfAbsent(it.key, 1); hasMore.putIfAbsent(it.key, true) }
                 rawSections = rendered
-                val watched = watchedKeys()
+                val watched = seenKeys()
                 val shown = rendered.hideWatched(watched)
                 val history = store.history.value.take(12).map { it.toMediaItem() }
                 val deadNames = progress.failed.mapNotNull { id ->
@@ -132,7 +136,7 @@ class HomeViewModel(
                     )
                 }
             }
-            val shown = rendered.hideWatched(watchedKeys())
+            val shown = rendered.hideWatched(seenKeys())
             val history = store.history.value.take(12).map { it.toMediaItem() }
             _state.update {
                 it.copy(
@@ -205,7 +209,7 @@ class HomeViewModel(
                     loadingMore = st.loadingMore - sectionKey,
                     sections = st.sections.map {
                         if (it.key == sectionKey) {
-                            it.copy(items = it.items + WatchedFilter.visible(merged, watchedKeys()))
+                            it.copy(items = it.items + WatchedFilter.visible(merged, seenKeys()))
                         } else {
                             it
                         }

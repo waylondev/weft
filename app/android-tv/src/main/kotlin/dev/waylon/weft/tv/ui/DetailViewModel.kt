@@ -79,7 +79,7 @@ class DetailViewModel(
             runCatching { hub.related(mediaId, limit = 30) }
                 .onSuccess { items ->
                     // 已经看完的不再推荐（同首页口径），否则"接着看"里全是刚看过的
-                    val watched = WatchedFilter.keys(store.history.value)
+                    val watched = WatchedFilter.seenKeys(store.history.value)
                     _state.update {
                         it.copy(
                             related = WatchedFilter.visible(items, watched)
