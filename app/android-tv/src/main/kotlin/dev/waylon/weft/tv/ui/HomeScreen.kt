@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.key
@@ -76,6 +77,7 @@ import dev.waylon.weft.ui.tv.AmbientBackdrop
 import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.ErrorPane
 import dev.waylon.weft.ui.tv.FocusableSurface
+import dev.waylon.weft.ui.tv.HistoryCard
 import dev.waylon.weft.ui.tv.MetaChip
 import dev.waylon.weft.ui.tv.PosterArt
 import dev.waylon.weft.ui.tv.SectionRow
@@ -124,8 +126,9 @@ fun HomeScreen(
     // 数据是异步回来的，卡片也才刚进入组合，一次性 request 经常打在"还没绑上"的空档里，
     // 而且失败会被静默吞掉——表现就是"打开后没有任何焦点，按右键反而跳到左侧栏"。
     // 所以这里重试几次，谁先成功谁算。
-    LaunchedEffect(ordered.isNotEmpty()) {
-        if (ordered.isEmpty()) return@LaunchedEffect
+    val hasContinue = state.continueWatching.isNotEmpty()
+    LaunchedEffect(ordered.isNotEmpty(), hasContinue) {
+        if (ordered.isEmpty() && !hasContinue) return@LaunchedEffect
         repeat(6) { attempt ->
             kotlinx.coroutines.delay(if (attempt == 0) 400L else 300L)
             val ok = runCatching { firstRowRequester.requestFocus() }.isSuccess
@@ -151,15 +154,28 @@ fun HomeScreen(
                 }
             }
 
-            // 首页只有分类行：热门 → 各分区排行 → 全站 → 正在直播，和 B 站的浏览习惯一致。
-            // 没有大图推荐位，也没有「继续观看」——进度属于「我的 · 观看记录」。
+            // 播过的已经在下面各推荐行里被拿掉了（WatchedFilter.seenKeys），
+            // 那"看到一半的怎么回去"就必须有一个明确入口，否则藏掉等于丢掉。
+            // 这一行只放本机历史，不掺任何源的内容，因此不是编辑推荐位；
+            // 顺序按最近看过的排，最多 12 条，滑到底也不会翻页。
+            if (hasContinue) {
+                item(key = "continue-watching") {
+                    ContinueWatchingRow(
+                        items = state.continueWatching,
+                        onResume = onResume,
+                        firstCardRequester = firstRowRequester,
+                    )
+                }
+            }
+
+            // 首页其余只有分类行：热门 → 各分区排行 → 全站 → 正在直播，和 B 站的浏览习惯一致。
             itemsIndexed(ordered, key = { _, s -> s.key }) { index, section ->
                 SectionRowBlock(
                     section = section,
                     onOpen = onOpen,
                     vm = vm,
                     listState = vm.rowState(section.key),
-                    firstCardRequester = if (index == 0) firstRowRequester else null,
+                    firstCardRequester = if (index == 0 && !hasContinue) firstRowRequester else null,
                 )
             }
 
@@ -259,6 +275,66 @@ private fun HomeSkeleton() {
 }
 
 /** 一行内容区（标题 + 横向卡片）。 */
+/**
+ * 首页顶部的「继续观看」。
+ *
+ * 为什么它必须存在：首页已经把播过的内容从各推荐行里滤掉了（见 [WatchedFilter]），
+ * 如果不给一个续播入口，"看了一半想接着看"就变成要去「我的 · 观看记录」翻——
+ * 多两层导航，电视上用遥控器就是很贵的事。云视听、YouTube TV 也都是把续播放在首行。
+ *
+ * 用 HistoryCard 而不是普通海报卡：那张卡自带进度条和"还剩多少"，
+ * 用户一眼就能分清哪条是刚看了一半的。
+ */
+@Composable
+private fun ContinueWatchingRow(
+    items: List<MediaItem>,
+    onResume: (MediaItem) -> Unit,
+    firstCardRequester: FocusRequester? = null,
+) {
+    val listState = rememberLazyListState()
+    Column {
+        Spacer(Modifier.height(WeftDimen.SectionGap))
+        Row(
+            modifier = Modifier.padding(horizontal = WeftDimen.ScreenPadding),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "继续观看",
+                style = WeftType.Title,
+                color = WeftColors.TextPrimary,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Spacer(Modifier.width(14.dp))
+            Text(
+                text = "${items.size} 条",
+                style = WeftType.Mono.copy(fontSize = 12.sp, letterSpacing = 1.sp),
+                color = WeftColors.TextSecondary,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        LazyRow(
+            state = listState,
+            contentPadding = PaddingValues(horizontal = WeftDimen.ScreenPadding),
+            horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
+            modifier = Modifier.edgeFadeRight(),
+        ) {
+            itemsIndexed(items, key = { _, item -> item.id.toString() }) { index, item ->
+                val modifier = if (index == 0 && firstCardRequester != null) {
+                    Modifier.focusRequester(firstCardRequester)
+                } else {
+                    Modifier
+                }
+                HistoryCard(
+                    item = item,
+                    onClick = { onResume(item) },
+                    modifier = modifier,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun SectionRowBlock(
     section: FeedSection,
