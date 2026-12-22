@@ -324,16 +324,30 @@ class PlayerViewModelTest {
     }
 
     @Test
-    fun `turning danmaku off means no request at all`() = runTest(dispatcher) {
+    fun `turning danmaku off still fetches once for hot moments`() = runTest(dispatcher) {
+        // 0.58.7 改了取舍：关弹幕只关"飘屏"，不关"高能时间点"。
+        // 用户把弹幕关掉多半是嫌挡画面，但"这一集哪儿最热闹"仍是独立需求；
+        // 不拉这一次数据，播放页那条「高能」整行就永远是空的。
         val store = store()
         store.load()
         store.setDanmakuEnabled(false)
 
-        val (viewModel, _, provider) = vm(FakeProvider(danmaku = emptyList()), store = store)
+        val (viewModel, _, provider) = vm(
+            FakeProvider(
+                danmaku = listOf(
+                    DanmakuComment(progressMs = 120_000, text = "a"),
+                    DanmakuComment(progressMs = 125_000, text = "b"),
+                    DanmakuComment(progressMs = 128_000, text = "c"),
+                    DanmakuComment(progressMs = 320_000, text = "d"),
+                ),
+            ),
+            store = store,
+        )
         advanceUntilIdle()
 
-        assertEquals(0, provider.danmakuCalls, "关掉了就别再为看不见的弹幕付流量")
-        assertFalse(viewModel.state.value.danmakuEnabled)
+        assertEquals(1, provider.danmakuCalls, "为了算高能，弹幕数据仍只拉一次")
+        assertFalse(viewModel.state.value.danmakuEnabled, "显示开关保持关闭，别把飘屏放出来")
+        assertTrue(viewModel.state.value.hotMoments.isNotEmpty(), "关了弹幕也要有高能时间点")
     }
 
     @Test

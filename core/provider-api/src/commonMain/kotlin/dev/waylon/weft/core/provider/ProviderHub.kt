@@ -39,7 +39,10 @@ class ProviderHub(
     // 首页是首屏，等不起：单个源超过这个时间就这轮不出现，
     // 上层还有渐进式重试（拿到的分区已经渲染，缺的下一轮补）。
     private val homeTimeoutMs: Long = 12_000,
-    private val searchTimeoutMs: Long = 10_000,
+    // 搜索在移动网络下真要时间：B 站一次搜索回 25–30 KB，
+    // 加上取 wbi 密钥，实测 6–10 秒是常态。原来的 10 秒会把"慢"判成"没结果"，
+    // 片单页的五组词于是整轮全空、还错说成"这几个词太偏了"。
+    private val searchTimeoutMs: Long = 20_000,
     private val resolveTimeoutMs: Long = 8_000,
     private val danmakuTimeoutMs: Long = 8_000,
     private val subtitleTimeoutMs: Long = 10_000,

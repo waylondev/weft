@@ -255,7 +255,13 @@ internal class BiliApi(private val http: WeftHttp) {
             val tail = extra.entries.joinToString("") { "&${it.key}=${Wbi.encode(it.value)}" }
             "search_type=video&keyword=${Wbi.encode(keyword)}&page=$page$tail"
         }
-        val body = http.getText("$API/x/web-interface/wbi/search/type?$query", headers())
+        // 搜索是片单的主链路，一条被 412 挡住就等于一整行消失；
+        // 和 popular/ranking 一样走一次"脱 Referer 重试"的兜底。
+        val body = getTextNoRisk("$API/x/web-interface/wbi/search/type?$query", headers())
+        log.w {
+            "search k=$keyword len=${body.length} soft=${softBlockedBody(body)} " +
+                "hasResult=${body.contains("\"result\"")} body=${body.take(180)}"
+        }
         return parseVideoList(body, "data.result")
     }
 
@@ -1040,7 +1046,8 @@ internal class BiliApi(private val http: WeftHttp) {
         timeoutMs: Long = 9_000,
     ): String {
         val first = http.getText(url, headers, timeoutMs)
-        if (!RISK_BLOCKED.containsMatchIn(first)) return first
+        val risky = RISK_BLOCKED.containsMatchIn(first) || softBlockedBody(first)
+        if (!risky) return first
         return http.getText(url, headers - "Referer", timeoutMs)
     }
 
@@ -1109,8 +1116,15 @@ internal class BiliApi(private val http: WeftHttp) {
     private fun root(body: String): JsonObject = runCatching {
         Json.parseToJsonElement(body).jsonObject
     }.getOrElse {
+        // 风控拦下来时不是 JSON，而是一张 412 的 HTML 页面。
+        // 当成"上游变了"会把原因说错：用户看到的是"这个功能坏了"，
+        // 实际是"过几分钟再试就好"。
+        if (RISK_PAGE.containsMatchIn(body)) {
+            throw ProviderError.RateLimited(message = "B 站风控拦了这次请求（412）")
+        }
         throw ProviderError.UpstreamChanged("响应不是 JSON: ${body.take(120)}")
     }
+
 
     private fun parseVideoList(body: String, path: String): List<BiliVideo> {
         val root = root(body)
@@ -1127,7 +1141,16 @@ internal class BiliApi(private val http: WeftHttp) {
         val list = when {
             path.endsWith("list") -> data["list"] as? JsonArray
             else -> data["result"] as? JsonArray
-        } ?: return emptyList()
+        }
+        if (list == null) {
+            // 软风控：code 是 0，但 data 里只有一张 v_voucher 校验凭证、没有结果。
+            // 以前这里当成"这组词真的没搜到"，用户看到的是"这几个词太偏了"——
+            // 其实是被拦了，过几分钟再来就有。两种说法差很多，所以在这里分开。
+            if (data.string("v_voucher") != null) {
+                throw ProviderError.RateLimited(message = "B 站只回了校验凭证、没给搜索结果")
+            }
+            return emptyList()
+        }
         return list.mapNotNull { element ->
             val node = element as? JsonObject ?: return@mapNotNull null
             val bvid = node.string("bvid")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
@@ -1226,6 +1249,8 @@ internal class BiliApi(private val http: WeftHttp) {
 
         /** `-352`：请求被判成"未签名的网页请求"。只认 code 字段，别误伤正文里的数字。 */
         private val RISK_BLOCKED = Regex("\"code\"\\s*:\\s*-352")
+        /** 412 拦截页的特征串；只用来分辨"被拦"和"真的坏了"。 */
+        val RISK_PAGE = Regex("错误号: 412|security control policy", RegexOption.IGNORE_CASE)
 
         /** 与指纹无关、只为让请求看起来像正常网页的最小 cookie 集。 */
         private val BOOK_COOKIE_FALLBACK = mapOf("Origin" to "https://www.bilibili.com")
@@ -1257,3 +1282,12 @@ internal class BiliApi(private val http: WeftHttp) {
         )
     }
 }
+
+/**
+ * code=0、只回一张 `v_voucher` 校验凭证、不给 `result`——B 站的软拦法。
+ *
+ * 用来决定"要不要脱 Referer 再试一次"，也用来把这种空结果和"真的没这片子"分开。
+ * 正常的搜索响应里 data 没有这个字段，误判风险很低。
+ */
+internal fun softBlockedBody(body: String): Boolean =
+    body.contains("v_voucher") && !body.contains("\"result\"")

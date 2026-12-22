@@ -3,7 +3,9 @@ package dev.waylon.weft.tv.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.waylon.weft.core.ai.Curator
+import dev.waylon.weft.core.ai.IntentFilter
 import dev.waylon.weft.core.provider.ProviderHub
+import dev.waylon.weft.core.provider.SearchFilter
 import dev.waylon.weft.tv.ai.PlanRow
 import dev.waylon.weft.tv.ai.ScenePlanner
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,17 +71,76 @@ class PlanViewModel(
                 _state.update { it.copy(running = false, message = "这句话没拆成能搜的词，换个说法再试一次") }
                 return@launch
             }
-            val rows = ScenePlanner.build(intents) { intent -> hub.search(intent.keywords, page = 1) }
+            // 边搜边长：每排出一行就先给界面，剩下的在后台继续。
+            // 五组词五路搜索，等齐再显示的话"正在编排"要挂半分钟。
+            val grown = mutableListOf<PlanRow>()
+            val outcome = try {
+                ScenePlanner.planStreaming(
+                    intents = intents,
+                    search = { intent ->
+                        // 模型给的时长约束要真的送去筛：服务端按档位粗筛，
+                        // 回来再用同一个约束精修一遍，否则"十分钟以内"会排出三小时的片。
+                        try {
+                            val page = hub.searchPaged(
+                                query = intent.keywords,
+                                page = 1,
+                                filter = SearchFilter(maxDurationSec = intent.maxDurationSec),
+                            )
+                            val items = IntentFilter.apply(page.items, intent)
+                            android.util.Log.w(
+                                "WeftPlan",
+                                "row '${intent.keywords}' page=${page.items.size} afterFilter=${items.size}",
+                            )
+                            items
+                        } catch (e: Throwable) {
+                            android.util.Log.w("WeftPlan", "row '${intent.keywords}' FAILED", e)
+                            throw e
+                        }
+                    },
+                    onRow = { row ->
+                        grown += row
+                        _state.update { it.copy(rows = grown.toList()) }
+                    },
+                )
+            } finally {
+                // 无论成功、失败还是被取消，"正在编排"都必须能退出：
+                // 卡在这个状态上，用户唯一的出路是杀掉 App。
+                _state.update { it.copy(running = false) }
+            }
             _state.update {
                 it.copy(
                     running = false,
-                    rows = rows,
-                    message = when {
-                        rows.isNotEmpty() -> null
-                        else -> "拆出来的词都没搜到片子——要么换个说法，要么这几个词太偏了"
-                    },
+                    rows = outcome.rows,
+                    message = explain(outcome.rows.size, outcome.failures.map { f -> f.blocked }),
                 )
             }
+        }
+    }
+
+    /**
+     * 一轮跑完之后的那一句话。
+     *
+     * 只说实话：被风控挡住的，告诉用户过会儿再试；真搜不到的，让他换个说法。
+     * 两者都混成"没搜到"，用户会以为片库里没有，其实是这次没请求成功。
+     */
+    private fun explain(rowCount: Int, blockedFlags: List<Boolean>): String? {
+        val blocked = blockedFlags.count { it }
+        val empty = blockedFlags.size - blocked
+        return when {
+            rowCount > 0 && blockedFlags.isEmpty() -> null
+            rowCount > 0 -> buildString {
+                append("还有 ")
+                append(blockedFlags.size)
+                append(" 组词这次没排出来（")
+                if (blocked > 0) append("$blocked 组被 B 站风控拦了")
+                if (blocked > 0 && empty > 0) append("、")
+                if (empty > 0) append("$empty 组什么也没搜到")
+                append("），上面的照常能点。")
+                if (blocked > 0) append("过几分钟再生成一次，被拦的那几组多半就有了。")
+            }
+            blocked == 0 -> "拆出来的词都没搜到片子——要么换个说法，要么这几个词太偏了"
+            empty == 0 -> "B 站这次把搜索拦了（风控 412）：不是没这片子，是这会儿不让查。过几分钟再点一次生成。"
+            else -> "这次有几组词被风控拦、有几组没搜到，所以一行都没排出来。过几分钟再试，或者换个说法。"
         }
     }
 

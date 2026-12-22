@@ -293,7 +293,10 @@ internal fun BottomBar(
                     1f to Color.Black.copy(alpha = 0.97f),
                 ),
             )
-            .padding(start = 48.dp, end = 48.dp, top = 22.dp, bottom = 20.dp),
+            // 控制条以前总高约 160dp（540dp 高的电视上占三成），用户的原话是
+            // "下面的按钮太大，占了 1/4 屏幕"。这里把上下留白、行距、按钮一起收，
+            // 目标是 ~120dp（两成出头），既保住"两米外看得清"，又把画面还回去。
+            .padding(start = 48.dp, end = 48.dp, top = 12.dp, bottom = 12.dp),
     ) {
         // 高能时刻：进度条上方一行，按下去直接跳到那一刻。
         // 长录播用遥控器拖进度条是折磨，这一行是"从哪开始看"的答案。
@@ -303,10 +306,12 @@ internal fun BottomBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
+                    // 只写"弹幕最密的 3 处"用户不知道能不能按——电视上没有第二只手去点。
+                    // 提示里必须出现按键，才有人会按一次 ↑。
                     text = when {
                         selectedHotIndex >= 0 -> "高能 · 确认键跳转"
-                        hotMoments.size == 1 -> "高能 · 这一处最刷屏"
-                        else -> "高能 · 弹幕最密的 ${hotMoments.size} 处"
+                        hotMoments.size == 1 -> "高能 · 按 ↑ 跳到最刷屏处"
+                        else -> "高能 · 按 ↑ 走向最热的 ${hotMoments.size} 处"
                     },
                     style = WeftType.Mono.copy(fontSize = 11.sp, letterSpacing = 1.2.sp),
                     color = WeftColors.Accent,
@@ -314,7 +319,7 @@ internal fun BottomBar(
                 hotMoments.forEachIndexed { index, moment ->
                     FocusableSurface(
                         onClick = { onJumpTo(moment.startMs) },
-                        modifier = Modifier.height(32.dp),
+                        modifier = Modifier.height(30.dp),
                         shape = RoundedCornerShape(50),
                         focusScale = 1.02f,
                         glow = false,
@@ -343,7 +348,7 @@ internal fun BottomBar(
                     }
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(8.dp))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -374,7 +379,7 @@ internal fun BottomBar(
                 softWrap = false,
             )
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -692,7 +697,7 @@ internal fun ControlButton(
     // 手机（密度被压到 0.78）上按钮要顶到 44dp 左右手指才按得稳；
     // 电视 540dp 高，40dp 已经是"看得清、按得准"的上限——再大就吃掉小半个屏幕画面。
     val onPhone = dev.waylon.weft.tv.ui.LocalUiScale.current < 0.95f
-    val btnHeight = if (onPhone) 48.dp else 40.dp
+    val btnHeight = if (onPhone) 42.dp else 34.dp
     val bg = if (primary) WeftColors.Accent else Color.White.copy(alpha = 0.10f)
     val fg = if (primary) WeftColors.Void else WeftColors.TextPrimary
 
@@ -709,7 +714,7 @@ internal fun ControlButton(
             modifier = Modifier
                 .clip(shape)
                 .background(bg)
-                .padding(horizontal = 14.dp)
+                .padding(horizontal = 13.dp)
                 .height(btnHeight),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -718,11 +723,11 @@ internal fun ControlButton(
                 imageVector = icon,
                 contentDescription = label,
                 tint = fg,
-                modifier = Modifier.size(if (onPhone) 18.dp else 16.dp),
+                modifier = Modifier.size(if (onPhone) 17.dp else 15.dp),
             )
             Text(
                 text = label,
-                style = WeftType.Label.copy(fontSize = if (onPhone) 15.sp else 13.sp, letterSpacing = 0.2.sp),
+                style = WeftType.Label.copy(fontSize = if (onPhone) 14.sp else 12.5.sp, letterSpacing = 0.2.sp),
                 color = fg,
                 maxLines = 1,
                 softWrap = false,

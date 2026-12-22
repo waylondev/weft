@@ -163,6 +163,21 @@ fun PlanScreen(
             )
         }
 
+        // 这一句一定要紧跟在按钮下面：以前它排在页面最底部，
+        // 一行都没排出来时用户眼前只有那几个场景按钮，看不到任何解释。
+        state.message?.let { msg ->
+            Spacer(Modifier.height(18.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(WeftColors.Glass)
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+            ) {
+                Text(msg, style = WeftType.Body, color = WeftColors.TextSecondary)
+            }
+        }
+
         if (state.rows.isEmpty()) {
             Spacer(Modifier.height(30.dp))
             Text(
@@ -179,19 +194,6 @@ fun PlanScreen(
                         onClick = { vm.setSample(sample) },
                     )
                 }
-            }
-        }
-
-        state.message?.let { msg ->
-            Spacer(Modifier.height(24.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(WeftColors.Glass)
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-            ) {
-                Text(msg, style = WeftType.Body, color = WeftColors.TextSecondary)
             }
         }
 

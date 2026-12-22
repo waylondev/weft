@@ -224,7 +224,9 @@ class PlayerViewModel(
                     danmakuAreaRatio = settings.danmakuAreaRatio,
                 )
             }
-            if (!enabled) return@launch
+            // 弹幕关着也要拉一次：这一趟的产出不只是飘屏，还有「高能 · 弹幕最密的几处」
+            // 那三个时间点。用户把弹幕关掉（嫌挡画面）是非常常见的，但"这一集哪儿最热闹"
+            // 是另一件事——关掉弹幕不该等于放弃跳转入口。一次 ~100KB，只拉一次。
             val comments = hub.danmaku(target)
             Diag.log("danmaku", "loaded ${target.value} -> ${comments.size} 条")
             // 高能时刻在弹幕到手的这一刻顺手算掉：没有额外请求，列表也只遍历一次

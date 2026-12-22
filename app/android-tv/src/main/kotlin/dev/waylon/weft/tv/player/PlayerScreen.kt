@@ -558,6 +558,12 @@ fun PlayerScreen(
                 is PlayerCommand.JumpHot -> state.hotMoments.getOrNull(command.index)?.let {
                     seekTo(it.startMs)
                     controlsVisible = true
+                    // 跳完必须给个回声：电视上画面一变就是"刚才那一下生效了"，
+                    // 但用户不知道跳到了哪儿；中央胶囊顺手报一下时间点。
+                    hudHeadline = "高能 · ${formatTime(it.startMs)}"
+                    hudLastText = "这一段 ${it.count} 条弹幕"
+                    hudText = hudLastText
+                    hudKey++
                 }
                 null -> Unit
             }
@@ -961,6 +967,11 @@ fun PlayerScreen(
                 onJumpTo = { target ->
                     seekTo(target)
                     controlsVisible = true
+                    lastInteraction = System.currentTimeMillis()
+                    hudHeadline = "高能 · ${formatTime(target)}"
+                    hudLastText = "已跳到弹幕最密处"
+                    hudText = hudLastText
+                    hudKey++
                 },
                 onSeek = { target ->
                     seekTo(target)

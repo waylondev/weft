@@ -3,9 +3,13 @@ package dev.waylon.weft.tv.ai
 import dev.waylon.weft.core.ai.SearchIntent
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.model.ProviderError
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -88,5 +92,70 @@ class ScenePlannerTest {
             listOf(item("x"))
         }
         assertEquals(1, calls, "空词不该浪费一次请求")
+    }
+
+    @Test
+    fun `a blocked search is reported as blocked, not as an empty word`() = runTest {
+        val outcome = ScenePlanner.planStreaming(
+            intents = listOf(intent("猫"), intent("被拦"), intent("没有")),
+            search = { intent ->
+                when (intent.keywords) {
+                    "猫" -> listOf(item("a"))
+                    "被拦" -> throw ProviderError.RateLimited(message = "风控拦截")
+                    else -> emptyList()
+                }
+            },
+            onRow = {},
+        )
+        assertEquals(listOf("猫"), outcome.rows.map { it.intent.keywords })
+        assertEquals(1, outcome.failures.size, "只有真抛错的词才算失败")
+        assertTrue(outcome.failures.single().blocked, "412 要和\"搜不到\"分开报")
+    }
+
+    @Test
+    fun `rows are handed over one by one, in intent order`() = runTest {
+        val handed = mutableListOf<String>()
+        val outcome = ScenePlanner.planStreaming(
+            intents = listOf(intent("一"), intent("二"), intent("三")),
+            search = { intent -> listOf(item(intent.keywords)) },
+            onRow = { row -> handed += row.intent.keywords },
+        )
+        assertEquals(listOf("一", "二", "三"), handed, "每排出一行立刻交出，顺序仍是模型给的顺序")
+        assertEquals(3, outcome.rows.size)
+    }
+
+    @Test
+    fun `a cancelled wave stops searching further waves`() = runTest {
+        val intents = (1..9).map { intent("词$it") }
+        var calls = 0
+        ScenePlanner.planStreaming(
+            intents = intents,
+            search = { intent ->
+                calls++
+                (1..ScenePlanner.MAX_PER_ROW).map { item("${intent.keywords}-$it") }
+            },
+            onRow = {},
+        )
+        // 发车按波走：排满第 5 行时，同一波里已经发出的那一路收不回来，
+        // 但之后的波一个都不会再发。所以请求数少于词数，且不超过 MAX_ROWS + 一波。
+        assertTrue(calls < intents.size, "够 MAX_ROWS 行就不再往下搜（实际 $calls 次 / ${intents.size} 个词）")
+        assertTrue(calls <= ScenePlanner.MAX_ROWS + ScenePlanner.WAVE, "最多多打一波的量")
+    }
+
+    @Test
+    fun `a timed out search loses only its own row`() = runTest {
+        // 超时是 CancellationException 的子类，最容易被误当成"页面被关掉"而中断整轮；
+        // 真机上的表现就是永远停在"正在编排"。这里把它钉住。
+        val outcome = ScenePlanner.planStreaming(
+            intents = listOf(intent("慢"), intent("快")),
+            search = { intent ->
+                if (intent.keywords == "慢") withTimeout(10) { delay(5_000) }
+                listOf(item(intent.keywords))
+            },
+            onRow = {},
+        )
+        assertEquals(listOf("快"), outcome.rows.map { it.intent.keywords }, "超时只丢自己那一行")
+        assertEquals(1, outcome.failures.size)
+        assertFalse(outcome.failures.single().blocked, "超时不是风控")
     }
 }
