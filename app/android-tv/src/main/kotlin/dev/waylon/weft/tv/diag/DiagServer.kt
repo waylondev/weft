@@ -49,6 +49,16 @@ object DiagServer {
         start()
     }
 
+    /** 关掉监听（设置里关诊断端口时调用）。关完要把状态改回"未启动"，否则诊断页会显示一个假地址。 */
+    fun stop() {
+        runCatching { server?.close() }
+        server = null
+        worker = null
+        Diag.serverPort = 0
+        Diag.serverError = null
+        Diag.log("diag", "上报服务已关")
+    }
+
     // 客户端随时可能半路断掉（浏览器刷新、健康检查探测、扫码工具扫一下就关）。
     // 早期这里没有兜底，写 socket 抛 Broken pipe 会变成未捕获异常，
     // 非主线程未捕获异常会直接杀掉整个进程——用户在播放页点一下「评论」就闪退过一次。

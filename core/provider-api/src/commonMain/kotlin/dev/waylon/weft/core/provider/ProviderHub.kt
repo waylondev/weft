@@ -16,7 +16,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -74,17 +79,77 @@ class ProviderHub(
     fun supports(providerId: String, capability: Capability): Boolean =
         provider(providerId)?.capabilities?.contains(capability) == true
 
-    suspend fun home(): List<FeedSection> = coroutineScope {
-        val jobs = active().map { provider ->
-            async {
-                val sections = runCatching {
-                    withTimeout(homeTimeoutMs) { provider.home() }
-                }.getOrElse { emptyList() }
-                sections.map { it.copy(key = "${provider.id}/${it.key}") }
+    /**
+     * 首页的「谁先回来先给谁」。
+     *
+     * 以前是 `awaitAll`：一个源卡到超时（12s），整页就空等 12s，首页等于打不开。
+     * 现在每源独立发车、独立超时，谁回来就把当时能给的整页快照发出去。
+     *
+     * 顺序**固定按 [active] 的声明顺序**，不按到达顺序：
+     * 慢源回来后插进它自己的槽位，不会因为"谁先到"把整页重排。
+     * 但上层仍要按 key 保持已渲染行的位置（见 HomeViewModel.stableMerge），
+     * 否则慢源插在可视区上方时，用户眼睁睁看着内容往下跳。
+     *
+     * [HomeProgress.failed] 只是本轮的临时状态，不参与缓存，也不当成"这个源坏了"。
+     */
+    data class HomeProgress(
+        val sections: List<FeedSection>,
+        /** 本轮没给出内容（超时/抛错）的源 id，用于行级提示。 */
+        val failed: List<String>,
+        /** 还没回来的源 id。界面据此决定"还要不要等"。 */
+        val pending: List<String>,
+        val done: Boolean,
+    )
+
+    fun homeUpdates(timeoutMs: Long = homeTimeoutMs): Flow<HomeProgress> = channelFlow {
+        val providers = active()
+        if (providers.isEmpty()) {
+            send(HomeProgress(emptyList(), emptyList(), emptyList(), true))
+            return@channelFlow
+        }
+        val events = Channel<Pair<String, List<FeedSection>?>>(Channel.BUFFERED)
+        coroutineScope {
+            providers.forEach { provider ->
+                launch {
+                    val sections = try {
+                        withTimeoutOrNull(timeoutMs) { provider.home() }
+                    } catch (cancel: CancellationException) {
+                        // 页面切走要立刻停手，不要把取消翻译成"这个源失败"
+                        throw cancel
+                    } catch (error: Throwable) {
+                        null
+                    }
+                    // 下游可能已经取消（用户切页），send 会抛关闭异常，这里允许丢弃
+                    events.trySend(
+                        provider.id to sections?.map { it.copy(key = "${provider.id}/${it.key}") },
+                    )
+                }
+            }
+            launch {
+                val arrived = LinkedHashMap<String, List<FeedSection>>()
+                val failed = ArrayList<String>()
+                val pending = providers.map { it.id }.toMutableSet()
+                repeat(providers.size) {
+                    val (id, sections) = events.receive()
+                    pending -= id
+                    if (sections == null) failed += id else arrived[id] = sections
+                    send(
+                        HomeProgress(
+                            sections = providers
+                                .flatMap { arrived[it.id].orEmpty() }
+                                .filter { it.items.isNotEmpty() },
+                            failed = failed.toList(),
+                            pending = pending.toList(),
+                            done = pending.isEmpty(),
+                        ),
+                    )
+                }
             }
         }
-        jobs.awaitAll().flatten().filter { it.items.isNotEmpty() }
     }
+
+    /** 一次拿全（首屏不需要逐源渲染的场景，比如预热、测试）。 */
+    suspend fun home(): List<FeedSection> = homeUpdates().last().sections
 
     /**
      * 跨源搜索的一页。

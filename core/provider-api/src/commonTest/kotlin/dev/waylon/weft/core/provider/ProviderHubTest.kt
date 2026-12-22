@@ -11,10 +11,12 @@ import dev.waylon.weft.core.model.PlaybackCandidate
 import dev.waylon.weft.core.model.PlaybackSpec
 import dev.waylon.weft.core.model.Quality
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 private class FakeProvider(
@@ -283,4 +285,68 @@ private class CancellingProvider(override val id: String) : VideoProvider {
 
     override suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec =
         PlaybackSpec(listOf(PlaybackCandidate("https://x/y.m3u8", Container.HLS)))
+}
+
+/**
+ * 首屏不再等最慢的那个源。
+ *
+ * 以前 `home()` 是 awaitAll：一个源卡到 12s 超时，整页空等 12s，
+ * 用户看到的是"打开 App 什么都没有"。现在每源独立发车，先回来的先上屏。
+ * 顺序仍按声明顺序，慢源回来后插回自己的位置——但上层要不要重排是上层的事。
+ */
+class ProviderHubStreamTest {
+
+    private fun hub(vararg providers: VideoProvider, timeoutMs: Long = 5_000) = ProviderHub(
+        providers.toList(),
+        enabledIds = { providers.map { it.id }.toSet() },
+        homeTimeoutMs = timeoutMs,
+    )
+
+    @Test
+    fun `fast source shows up before the slow one returns`() = runTest {
+        val fast = FakeProvider("fast", delayMs = 100)
+        val slow = FakeProvider("slow", delayMs = 3_000)
+        val seen = hub(fast, slow).homeUpdates().toList()
+
+        val first = seen.first()
+        assertEquals(listOf("fast/trending"), first.sections.map { it.key }, "慢源没回来之前，快源的内容必须已经能看")
+        assertEquals(listOf("slow"), first.pending, "还没回来的源要明确标成 pending，界面才知道还要不要等")
+        assertFalse(first.done)
+
+        val last = seen.last()
+        assertEquals(listOf("fast/trending", "slow/trending"), last.sections.map { it.key }, "两源都到齐时顺序按声明顺序，不按到达顺序")
+        assertTrue(last.done)
+        assertTrue(last.failed.isEmpty())
+    }
+
+    @Test
+    fun `a failing source is named instead of silently missing`() = runTest {
+        val ok = FakeProvider("ok", delayMs = 0)
+        val dead = FakeProvider("dead", delayMs = 0, fail = true)
+        val last = hub(ok, dead).homeUpdates().toList().last()
+
+        assertEquals(listOf("ok/trending"), last.sections.map { it.key })
+        assertEquals(listOf("dead"), last.failed, "源挂了要能指名道姓，界面才有东西可提示")
+        assertTrue(last.done)
+    }
+
+    @Test
+    fun `a hung source times out by itself and stops holding the page`() = runTest {
+        val ok = FakeProvider("ok", delayMs = 0)
+        val hung = FakeProvider("hung", delayMs = 60_000)
+        val seen = hub(ok, hung, timeoutMs = 2_000).homeUpdates().toList()
+
+        assertEquals(listOf("ok/trending"), seen.first().sections.map { it.key })
+        assertEquals(listOf("hung"), seen.last().failed, "超时等于这一轮这个源没内容，不是永远卡住")
+        assertTrue(seen.last().done)
+    }
+
+    @Test
+    fun `no enabled source finishes immediately with an empty page`() = runTest {
+        val hub = ProviderHub(listOf(FakeProvider("x")), enabledIds = { emptySet() })
+        val seen = hub.homeUpdates().toList()
+        assertEquals(1, seen.size)
+        assertTrue(seen.single().done)
+        assertTrue(seen.single().sections.isEmpty())
+    }
 }

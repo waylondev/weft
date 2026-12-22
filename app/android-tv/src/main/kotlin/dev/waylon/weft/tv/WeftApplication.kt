@@ -22,6 +22,7 @@ import dev.waylon.weft.tv.di.appModule
 import dev.waylon.weft.tv.diag.CrashCatcher
 import dev.waylon.weft.tv.diag.DeviceProbe
 import dev.waylon.weft.tv.diag.Diag
+import dev.waylon.weft.tv.diag.DiagGate
 import dev.waylon.weft.tv.diag.DiagServer
 import dev.waylon.weft.tv.diag.LogTee
 import dev.waylon.weft.tv.download.OfflineDownloads
@@ -36,7 +37,9 @@ class WeftApplication : Application(), SingletonImageLoader.Factory {
         CrashCatcher.install(this)
         Diag.log("boot", "进程启动 v${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE})")
         DeviceProbe.collect(this)
-        DiagServer.start()
+        // 正式包默认不起 8388：那是无鉴权的局域网只读诊断页，属于攻击面而不是功能。
+        // debug 包默认开（BuildConfig.DEBUG），正式包要在「设置 · 诊断」里主动打开。
+        if (DiagGate.enabled(this)) DiagServer.start()
 
         startKoin {
             androidContext(this@WeftApplication)

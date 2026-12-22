@@ -163,6 +163,17 @@ fun HomeScreen(
                 )
             }
 
+            // 单个源挂了不盖整页，只在行首交代一句「谁没来」，点一下重试。
+            // 以前是静默缺席：用户以为这个源里就这些片，实际是请求失败了。
+            if (state.failedSources.isNotEmpty() && !state.loading) {
+                item {
+                    SourceHealthBar(
+                        names = state.failedSources,
+                        onRetry = vm::refresh,
+                    )
+                }
+            }
+
             item {
                 Spacer(Modifier.height(WeftDimen.SectionGap))
                 Row(
@@ -266,4 +277,47 @@ private fun SectionRowBlock(
         onReachEnd = { vm.loadMore(section.key) },
         firstCardRequester = firstCardRequester,
     )
+}
+
+/**
+ * 源级健康提示。
+ *
+ * 多源聚合最容易骗人的地方：某个源超时了，那一行就静默消失，
+ * 用户以为"这个源里就这么点内容"，实际是没拿到。
+ * 这里只交代"谁没来"和给一个重试，不弹红框、不盖内容——
+ * 别的源还好好的，没必要用一条错误把整页变成故障现场。
+ */
+@Composable
+private fun SourceHealthBar(
+    names: List<String>,
+    onRetry: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = WeftDimen.ScreenPadding, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .width(6.dp)
+                .height(6.dp)
+                .background(WeftColors.Amber, RoundedCornerShape(50)),
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = "${names.joinToString("、")} 这次没响应，其他源的内容照常显示",
+            style = WeftType.Label,
+            color = WeftColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Spacer(Modifier.width(14.dp))
+        WeftButton(
+            text = "重试",
+            onClick = onRetry,
+            tone = ButtonTone.Ghost,
+        )
+    }
 }

@@ -20,13 +20,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.platform.LocalContext
+import dev.waylon.weft.tv.diag.DiagGate
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
@@ -120,6 +124,21 @@ fun SettingsScreen(
             description = "设备 / 解码器 / 起播耗时 / 丢帧，一屏可拍照；也可用浏览器取日志",
             value = "打开",
             onClick = onOpenDiagnostics,
+        )
+        Spacer(Modifier.height(14.dp))
+        // 正式包里这个端口是默认关的：无鉴权、同网段谁都能看。
+        // 需要取日志时在这里开，用完可以关掉，不用为了一次排障留一个常开端口。
+        val context = LocalContext.current
+        var portOn by remember { mutableStateOf(DiagGate.enabled(context)) }
+        SettingRow(
+            title = "局域网诊断端口",
+            description = "在同一 Wi-Fi 下用浏览器打开 电视IP:8388 取日志；正式包默认关闭",
+            value = if (portOn) "已开启" else "已关闭",
+            onClick = {
+                val next = !portOn
+                portOn = next
+                DiagGate.setEnabled(context, next)
+            },
         )
 
         Spacer(Modifier.height(34.dp))

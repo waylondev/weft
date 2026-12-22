@@ -8,6 +8,7 @@ import dev.waylon.weft.core.model.FeedSection
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.store.WeftStore
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +32,8 @@ class HomeViewModel(
         val error: String? = null,
         /** 正在续页的分区 key，横排尾部状态条用得到。 */
         val loadingMore: Set<String> = emptySet(),
+        /** 本轮没给出内容的源（显示名）。行级提示用，不是整页错误。 */
+        val failedSources: List<String> = emptyList(),
     )
 
     /**
@@ -60,6 +63,9 @@ class HomeViewModel(
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
+
+    /** 刷新可能在切换源时被连点几次，旧的那次必须停，否则两次快照会打架。 */
+    private var refreshJob: Job? = null
 
     init {
         // 在「源管理」里关掉某个源之后，首页必须立刻只剩其余源的内容。
@@ -96,54 +102,68 @@ class HomeViewModel(
     private val hasMore = mutableMapOf<String, Boolean>()
 
     fun refresh() {
-        viewModelScope.launch {
-            _state.update { it.copy(loading = true, error = null) }
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            _state.update { it.copy(loading = true, error = null, failedSources = emptyList()) }
             store.load()
             Log.d("WeftHome", "enabled=" + hub.active().map { it.id })
-            var best: List<FeedSection> = emptyList()
-            // 渐进式：先出能出的分区，再在后台补抓（provider 内有分区级缓存，只补缺失的）。
-            // 模拟器/弱网下单个分区可能要十几秒，等全部拿齐再渲染会让首页空等到超时。
-            for (pass in 0 until 3) {
-                val sections = runCatching { hub.home() }.getOrElse {
-                    Log.d("WeftHome", "home pass$pass failed: " + it)
-                    emptyList()
+            var rendered: List<FeedSection> = emptyList()
+            // 逐源到达就渲染：以前是 3 轮 for + delay(900) 重试，一个源卡到 12s 超时，
+            // 首页就得空等 12s；现在最快的源 1~2s 就能上屏，慢的回来再说。
+            hub.homeUpdates().collect { progress ->
+                rendered = stableMerge(rendered, progress.sections)
+                progress.sections.forEach { pageOf.putIfAbsent(it.key, 1); hasMore.putIfAbsent(it.key, true) }
+                rawSections = rendered
+                val watched = watchedKeys()
+                val shown = rendered.hideWatched(watched)
+                val history = store.history.value.take(12).map { it.toMediaItem() }
+                val deadNames = progress.failed.mapNotNull { id ->
+                    hub.descriptors().firstOrNull { it.id == id }?.displayName
                 }
-                Log.d("WeftHome", "pass$pass sections=" + sections.map { it.key + "(" + it.items.size + ")" })
-                val grew = sections.size > best.size
-                if (grew) {
-                    sections.forEach { pageOf.putIfAbsent(it.key, 1); hasMore.putIfAbsent(it.key, true) }
-                    rawSections = sections
-                    best = sections.hideWatched(watchedKeys())
-                    val history = store.history.value.take(12).map { it.toMediaItem() }
-                    _state.update {
-                        it.copy(
-                            loading = false,
-                            sections = best,
-                            continueWatching = history,
-                            activeSources = hub.active().size,
-                            error = null,
-                        )
-                    }
+                Log.d("WeftHome", "progress done=${progress.done} rows=${shown.size} failed=$deadNames")
+                _state.update {
+                    it.copy(
+                        loading = rendered.isEmpty() && !progress.done,
+                        sections = shown,
+                        continueWatching = history,
+                        activeSources = hub.active().size,
+                        failedSources = deadNames,
+                        error = null,
+                    )
                 }
-                if (pass > 0 && !grew) break
-                if (!grew) delay(900)
             }
+            val shown = rendered.hideWatched(watchedKeys())
             val history = store.history.value.take(12).map { it.toMediaItem() }
-            rawSections = best
             _state.update {
                 it.copy(
                     loading = false,
-                    sections = best.hideWatched(watchedKeys()),
+                    sections = shown,
                     continueWatching = history,
                     activeSources = hub.active().size,
+                    // 整页空才说"哪里出了问题"；单个源挂了由 failedSources 那一行交代，
+                    // 不要用一条红字盖掉还能看的内容。
                     error = when {
-                        best.isNotEmpty() || history.isNotEmpty() -> null
+                        shown.isNotEmpty() || history.isNotEmpty() -> null
                         hub.active().isEmpty() -> "还没有启用任何内容源（或播单为空）。去「源管理」打开一个，或在「演示源」里先看片。"
                         else -> "内容源暂时没有响应，检查网络后重试。"
                     },
                 )
             }
         }
+    }
+
+    /**
+     * 行位稳定合并：已经上屏的行保持原位，新到的行一律追加到尾部。
+     *
+     * 慢源如果按 provider 顺序插到前面，用户会看到整页往下跳一格——
+     * 这正是"换页/换行一跳一跳"的来源。宁可把它放到末尾，也不动用户已经看住的位置。
+     * 已经从新快照里消失的行（源关闭/行清空）照样移除，不留幽灵。
+     */
+    private fun stableMerge(old: List<FeedSection>, incoming: List<FeedSection>): List<FeedSection> {
+        val byKey = incoming.associateBy { it.key }
+        val kept = old.mapNotNull { byKey[it.key] }
+        val seen = kept.mapTo(HashSet()) { it.key }
+        return kept + incoming.filter { it.key !in seen }
     }
 
     /**
