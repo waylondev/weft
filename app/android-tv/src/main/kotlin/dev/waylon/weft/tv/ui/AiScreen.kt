@@ -73,7 +73,7 @@ fun AiScreen(vm: AiViewModel, onBack: () -> Unit = {}) {
         Text("AI 助手", style = WeftType.Display.copy(fontSize = 42.sp), color = WeftColors.TextPrimary)
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "只用来把一句话翻成检索条件。不猜内容、不生成片单、不上传观看历史。",
+            text = "只用来把一句话翻成检索条件或片单骨架。不猜片名、不编内容，看到的每一行都来自真实搜索；不上传观看历史。",
             style = WeftType.Body,
             color = WeftColors.TextSecondary,
         )

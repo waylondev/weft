@@ -48,7 +48,8 @@ class PlanViewModel(
     /** 页面上列出来的场景例子：点一下就填进输入框，比「换个例子」盲按更有方向。 */
     fun setSample(sample: String) = _state.update { it.copy(input = sample) }
 
-    val samples: List<String> get() = SAMPLES
+    /** 输入框里已经预填了第一条，列表里就不再重复它。 */
+    val samples: List<String> get() = SAMPLES.drop(1)
 
     fun run() {
         val request = _state.value.input.trim()
