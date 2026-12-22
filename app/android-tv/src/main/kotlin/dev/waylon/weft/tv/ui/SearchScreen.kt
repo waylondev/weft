@@ -106,6 +106,8 @@ fun SearchScreen(
     onOpen: (MediaItem) -> Unit,
     /** 再点一次「搜索」= 回顶（结果墙滚到中间时尤其需要）。 */
     reselectTick: Int = 0,
+    /** 「一句话片单」：不知道搜什么的时候，按场景描述让 AI 拆词。 */
+    onOpenPlan: () -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val keyboard = LocalSoftwareKeyboardController.current
@@ -145,11 +147,14 @@ fun SearchScreen(
     val hotRequester = remember { FocusRequester() }
     var focusResultsAfterSubmit by remember { mutableStateOf(false) }
 
-    // 进搜索页第一件事就是打字：默认焦点必须落在输入框。
+    // 进页面不抢输入框：BasicTextField 一拿到焦点就弹软键盘，手机横屏直接吃掉半屏，
+    // 电视上则是"还没想好搜什么，键盘先糊上来"。
+    // 所以默认焦点给「一句话片单」，用户真想打字时按一次上就到输入框。
     // 交给系统按几何位置猜的话会落在左侧导航（首页图标亮着，用户以为按错了页）。
+    val planRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(220)
-        runCatching { inputRequester.requestFocus() }
+        runCatching { planRequester.requestFocus() }
     }
 
     // 提交搜索后把焦点直接交给结果墙：电视端用户按完"搜索"就到选片这一步，
@@ -276,6 +281,27 @@ fun SearchScreen(
                     KeywordChip(text = "清除", onClick = vm::clearQuery)
                 }
             }
+        }
+
+        // 一句话片单：不依赖 AI 也可以进（进去会告诉你去哪配置），
+        // 因为"不知道搜什么"本身就是搜索页最常见的起点。
+        Spacer(Modifier.height(14.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            WeftButton(
+                text = "一句话片单",
+                icon = Icons.Rounded.AutoAwesome,
+                tone = ButtonTone.Ghost,
+                focusRequester = planRequester,
+                entryFocus = true,
+                entryPrimary = true,
+                onClick = onOpenPlan,
+            )
+            Spacer(Modifier.width(14.dp))
+            Text(
+                text = "不想打关键词？说个场景，让它拆成几组检索词",
+                style = WeftType.Body,
+                color = WeftColors.TextDisabled,
+            )
         }
 
         // AI 入口：只有配好了才出现。位置紧贴输入框——它是"另一种提交方式"，不是另一个页面。
@@ -496,7 +522,7 @@ private fun DiscoveryHeader(
         Text(title, style = WeftType.Headline.copy(fontSize = 22.sp), color = WeftColors.TextPrimary)
         if (count != null) {
             Spacer(Modifier.width(10.dp))
-            MetaChip(text = "$count")
+            MetaChip(text = "$count 条")
         }
         if (trailing != null) {
             Spacer(Modifier.weight(1f))

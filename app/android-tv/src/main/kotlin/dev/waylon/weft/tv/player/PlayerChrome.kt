@@ -194,7 +194,9 @@ internal fun TopBar(
                         color = WeftColors.TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 720.dp),
+                        // 上限按"十来个汉字"给：以前 720dp 在手机横屏上等于没限制，
+                        // 长标题会一路顶到画面正中间，把清晰度那枚小标签挤出胶囊。
+                        modifier = Modifier.widthIn(max = 380.dp),
                     )
                     Box(
                         Modifier

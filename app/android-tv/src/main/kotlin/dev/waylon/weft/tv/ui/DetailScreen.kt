@@ -348,9 +348,15 @@ fun DetailScreen(
                             )
                             Spacer(Modifier.width(12.dp))
                             Text(
-                                text = "接着看 · 相关推荐",
+                                text = "相关推荐",
                                 style = WeftType.Title,
                                 color = WeftColors.TextPrimary,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = "看这条的人也常看这些（源站推荐，不能翻页）",
+                                style = WeftType.Label,
+                                color = WeftColors.TextDisabled,
                             )
                         }
                         Spacer(Modifier.height(16.dp))

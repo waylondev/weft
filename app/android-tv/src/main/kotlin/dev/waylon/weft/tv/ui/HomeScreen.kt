@@ -213,9 +213,10 @@ fun SectionHeader(
         Text(text = title, style = WeftType.Title, color = WeftColors.TextPrimary)
         count?.let {
             Spacer(Modifier.width(10.dp))
+            // 裸数字（"16"）看着像编号，加个单位才读得懂"这一行有 16 条"
             Text(
-                text = it.toString().padStart(2, '0'),
-                style = WeftType.Mono.copy(fontSize = 11.sp, letterSpacing = 1.sp),
+                text = "$it 条",
+                style = WeftType.Mono.copy(fontSize = 11.sp, letterSpacing = 0.6.sp),
                 color = WeftColors.TextDisabled,
             )
         }

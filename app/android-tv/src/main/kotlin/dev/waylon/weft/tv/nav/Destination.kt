@@ -46,6 +46,12 @@ sealed interface Destination {
         override val dimsRail: Boolean = true
     }
 
+    /** 一句话片单：挂在搜索的子页，返回后回到搜索。 */
+    data object Plan : Destination {
+        override val railKey: String = "search"
+        override val dimsRail: Boolean = true
+    }
+
     /** AI 助手配置：挂在设置的子页，返回后回到设置。 */
     data object Ai : Destination {
         override val railKey: String = "settings"

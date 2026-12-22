@@ -389,7 +389,21 @@ fun WeftRoot(
                     SearchScreen(
                         vm = vm,
                         onOpen = { openDetail(it) },
+                        onOpenPlan = { push(Destination.Plan) },
                         reselectTick = searchReselectTick,
+                    )
+                }
+
+                Destination.Plan -> {
+                    val vm: PlanViewModel = viewModel(
+                        factory = viewModelFactory {
+                            initializer { PlanViewModel(hub = koinGet(), curator = koinGet()) }
+                        },
+                    )
+                    PlanScreen(
+                        vm = vm,
+                        onOpen = { openDetail(it) },
+                        onBack = { back() },
                     )
                 }
 

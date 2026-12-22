@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Weft — 把多个视频源，织进一块屏幕</title>
+<meta name="description" content="Weft 是一个电视优先的 Android 多源播放器：源是插件，遥控器优先，AI 只做人话到检索的翻译，内容一律来自真实搜索。" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2306070A'/%3E%3Ctext x='32' y='44' font-size='34' font-family='monospace' fill='%235BE0BE' text-anchor='middle'%3EW%3C/text%3E%3C/svg%3E" />
+
+<style>
+  :root {
+    --void: #06070a;
+    --surface: #101319;
+    --surface-hi: #181d25;
+    --outline: #2b323c;
+    --text: #f3f6f8;
+    --text-2: #98a4b3;
+    --text-3: #5c6673;
+    --accent: #5be0be;
+    --accent-deep: #1b6b57;
+    --violet: #7c6bff;
+    --cyan: #4fd3ff;
+    --radius: 20px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html { scroll-behavior: smooth; }
+
+  body {
+    margin: 0;
+    background: var(--void);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", Roboto, Helvetica, Arial, sans-serif;
+    line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* 全站背景：两团极光，固定在视口，滚动时不跟着跑 */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: -20% -10% auto -10%;
+    height: 120vh;
+    background:
+      radial-gradient(52vw 40vw at 18% 8%, rgba(91, 224, 190, 0.16), transparent 68%),
+      radial-gradient(46vw 36vw at 88% 2%, rgba(124, 107, 255, 0.16), transparent 68%);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .wrap {
+    position: relative;
+    z-index: 1;
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 0 24px 96px;
+  }
+
+  a { color: inherit; }
+
+  /* ── 顶栏 ── */
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    backdrop-filter: blur(18px);
+    background: rgba(6, 7, 10, 0.72);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  }
+
+  .bar {
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 14px 24px;
+    display: flex;
+    align-items: center;
+    gap: 18px;
+  }
+
+  .logo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 650;
+    letter-spacing: 0.02em;
+    text-decoration: none;
+  }
+
+  .logo-mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: linear-gradient(150deg, var(--accent), var(--accent-deep));
+    color: #06070a;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-weight: 700;
+    font-size: 16px;
+    display: grid;
+    place-items: center;
+  }
+
+  .bar nav {
+    margin-left: auto;
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .bar nav a {
+    color: var(--text-2);
+    text-decoration: none;
+    font-size: 14px;
+    padding: 7px 11px;
+    border-radius: 999px;
+    transition: color 0.18s, background 0.18s;
+  }
+
+  .bar nav a:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
+
+  /* ── Hero ── */
+  .hero {
+    padding: 76px 0 20px;
+    display: grid;
+    grid-template-columns: 1.05fr 0.95fr;
+    gap: 48px;
+    align-items: center;
+  }
+
+  .eyebrow {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 18px;
+  }
+
+  h1 {
+    font-size: clamp(34px, 5.2vw, 58px);
+    line-height: 1.12;
+    margin: 0 0 20px;
+    letter-spacing: -0.015em;
+    font-weight: 680;
+  }
+
+  h1 em {
+    font-style: normal;
+    background: linear-gradient(100deg, var(--accent), var(--cyan) 55%, var(--violet));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .lede {
+    font-size: 17px;
+    color: var(--text-2);
+    max-width: 34em;
+    margin: 0 0 30px;
+  }
+
+  .cta { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    padding: 13px 22px;
+    border-radius: 999px;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 15px;
+    transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.16s;
+  }
+
+  .btn-primary {
+    background: linear-gradient(135deg, var(--accent), #38c9d8);
+    color: #04120e;
+    box-shadow: 0 10px 30px rgba(91, 224, 190, 0.22);
+  }
+
+  .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 14px 34px rgba(91, 224, 190, 0.3); }
+
+  .btn-ghost {
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.03);
+  }
+
+  .btn-ghost:hover { background: rgba(255, 255, 255, 0.08); }
+
+  .meta {
+    margin-top: 22px;
+    font-size: 13px;
+    color: var(--text-3);
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+
+  .meta span::before { content: "· "; color: var(--text-3); }
+  .meta span:first-child::before { content: ""; }
+
+  /* 电视框 */
+  .tv {
+    position: relative;
+    border-radius: var(--radius);
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: 0 40px 90px -30px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(91, 224, 190, 0.08);
+    transform: perspective(1400px) rotateY(-7deg) rotateX(3deg);
+    transition: transform 0.5s ease;
+  }
+
+  .tv:hover { transform: perspective(1400px) rotateY(-2deg) rotateX(1deg); }
+
+  .tv img { display: block; width: 100%; height: auto; }
+
+  /* ── 通用 section ── */
+  section { padding: 76px 0 0; }
+
+  .kicker {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    margin-bottom: 12px;
+  }
+
+  h2 {
+    font-size: clamp(24px, 3vw, 33px);
+    line-height: 1.25;
+    margin: 0 0 14px;
+    letter-spacing: -0.01em;
+    font-weight: 660;
+  }
+
+  .sub { color: var(--text-2); max-width: 40em; margin: 0 0 34px; }
+
+  .grid { display: grid; gap: 16px; }
+  .g3 { grid-template-columns: repeat(3, 1fr); }
+  .g2 { grid-template-columns: repeat(2, 1fr); }
+
+  .card {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.015));
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 16px;
+    padding: 22px;
+    transition: border-color 0.2s, transform 0.2s;
+  }
+
+  .card:hover { border-color: rgba(91, 224, 190, 0.34); transform: translateY(-2px); }
+
+  .card h3 {
+    font-size: 16.5px;
+    margin: 0 0 8px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-weight: 620;
+  }
+
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 12px rgba(91, 224, 190, 0.8);
+    flex: none;
+  }
+
+  .card p { margin: 0; color: var(--text-2); font-size: 14.5px; }
+
+  /* 对比表 */
+  .cmp {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 14.5px;
+  }
+
+  .cmp th, .cmp td {
+    text-align: left;
+    padding: 15px 18px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    vertical-align: top;
+  }
+
+  .cmp th {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    font-weight: 500;
+  }
+
+  .cmp td:first-child { color: var(--text-2); width: 20%; }
+  .cmp td:nth-child(2) { color: var(--text-3); width: 36%; }
+  .cmp td:last-child { color: var(--text); }
+  .cmp tr:last-child td { border-bottom: 0; }
+
+  .table-shell {
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 16px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.02);
+  }
+
+  /* AI 区块 */
+  .ai-block {
+    border-radius: 22px;
+    padding: 34px;
+    border: 1px solid rgba(91, 224, 190, 0.22);
+    background:
+      radial-gradient(60% 120% at 100% 0%, rgba(124, 107, 255, 0.16), transparent 60%),
+      radial-gradient(70% 120% at 0% 100%, rgba(91, 224, 190, 0.12), transparent 60%),
+      rgba(255, 255, 255, 0.02);
+  }
+
+  .ai-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 24px; }
+
+  .step {
+    border-radius: 14px;
+    padding: 18px;
+    background: rgba(6, 7, 10, 0.52);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+  }
+
+  .step .n {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    letter-spacing: 0.18em;
+    color: var(--accent);
+  }
+
+  .step h4 { margin: 8px 0 6px; font-size: 15px; font-weight: 620; }
+  .step p { margin: 0; font-size: 13.5px; color: var(--text-2); }
+
+  /* 截图 */
+  .shots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+
+  .shot {
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: #0b0d12;
+  }
+
+  .shot img { display: block; width: 100%; height: auto; }
+
+  .shot figcaption {
+    padding: 10px 14px;
+    font-size: 12.5px;
+    color: var(--text-3);
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+  }
+
+  /* 代码块 */
+  pre {
+    background: rgba(0, 0, 0, 0.42);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    padding: 18px 20px;
+    overflow-x: auto;
+    font-size: 13.5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #c8d3df;
+    line-height: 1.65;
+  }
+
+  pre .c { color: var(--text-3); }
+
+  /* 源表 */
+  .src { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+
+  .src-item {
+    display: flex;
+    gap: 12px;
+    align-items: baseline;
+    padding: 15px 18px;
+    border-radius: 13px;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    font-size: 14px;
+  }
+
+  .src-item b { font-weight: 620; }
+  .src-item span { color: var(--text-2); font-size: 13.5px; }
+
+  .pill {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px;
+    letter-spacing: 0.06em;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(91, 224, 190, 0.4);
+    color: var(--accent);
+    white-space: nowrap;
+  }
+
+  .pill.off { border-color: rgba(255, 255, 255, 0.14); color: var(--text-3); }
+
+  footer {
+    margin-top: 84px;
+    padding-top: 28px;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    color: var(--text-3);
+    font-size: 13.5px;
+    display: flex;
+    gap: 18px;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  footer a { color: var(--text-2); text-decoration: none; }
+  footer a:hover { color: var(--accent); }
+
+  @media (max-width: 900px) {
+    .hero { grid-template-columns: 1fr; gap: 34px; padding-top: 48px; }
+    .tv { transform: none; }
+    .g3, .ai-steps, .shots, .src, .g2 { grid-template-columns: 1fr; }
+    .cmp td:first-child { width: 28%; }
+    .cmp td:nth-child(2) { display: none; }
+    .cmp th:nth-child(2) { display: none; }
+    section { padding-top: 56px; }
+    .ai-block { padding: 24px; }
+  }
+</style>
+
+<header>
+  <div class="bar">
+    <a class="logo" href="#top"><span class="logo-mark">W</span> weft</a>
+    <nav>
+      <a href="#why">为什么</a>
+      <a href="#features">能力</a>
+      <a href="#ai">AI</a>
+      <a href="#shots">界面</a>
+      <a href="#start">安装</a>
+      <a href="https://github.com/waylondev/weft">GitHub ↗</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap" id="top">
+
+  <div class="hero">
+    <div>
+      <div class="eyebrow">Android TV · 多源播放器</div>
+      <h1>把多个视频源，<br /><em>织进一块屏幕</em></h1>
+      <p class="lede">
+        源是插件：接一个新源只加一个模块，首页、搜索、详情、播放全部自动共享。
+        遥控器的每一次按键都有确定落点；AI 只负责把人话翻成检索词，屏幕上出现的每个封面都真的能播。
+      </p>
+      <div class="cta">
+        <a class="btn btn-primary" href="https://github.com/waylondev/weft/releases/latest">下载 APK</a>
+        <a class="btn btn-ghost" href="https://github.com/waylondev/weft">看源码</a>
+      </div>
+      <div class="meta">
+        <span>minSdk 26</span>
+        <span>同一个包手机 / 电视通用</span>
+        <span>Apache-2.0</span>
+        <span>CI 全绿</span>
+      </div>
+    </div>
+    <div class="tv">
+      <img src="img/home.png" alt="Weft 首页：多源聚合的横向卡片行" loading="eager" />
+    </div>
+  </div>
+
+  <section id="why">
+    <div class="kicker">差异</div>
+    <h2>电视应用的老问题，不是"功能不够"</h2>
+    <p class="sub">
+      电视端的体验崩坏通常来自三件事：焦点靠几何推导、源各自为政、AI 被塞成一个聊天框。
+      Weft 把这三件事都当成结构问题来解决，而不是加几个按钮。
+    </p>
+    <div class="table-shell">
+      <table class="cmp">
+        <tr>
+          <th>维度</th>
+          <th>常见做法</th>
+          <th>Weft 的做法</th>
+        </tr>
+        <tr>
+          <td>多源</td>
+          <td>每个源一套界面，或只做一个源</td>
+          <td>源是插件：一个模块 + 一行注册，全站共享首页 / 搜索 / 详情 / 播放</td>
+        </tr>
+        <tr>
+          <td>遥控器</td>
+          <td>靠系统焦点推导，按几下就跳项、进不去页内按钮</td>
+          <td>焦点链路全部显式写死：导航项、行间、行内、入口落点，逐一在真机验证</td>
+        </tr>
+        <tr>
+          <td>AI</td>
+          <td>聊天框，模型直接给片名和封面</td>
+          <td>只做「人话 → 结构化动作」，内容一律来自真实搜索，模型编的标题进不了界面</td>
+        </tr>
+        <tr>
+          <td>数据</td>
+          <td>历史与收藏上传云端</td>
+          <td>全部留在本机；AI 只收你当次输入的那一句话（≤200 字）</td>
+        </tr>
+      </table>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="kicker">能力</div>
+    <h2>装完之后，遥控器上一路按下去</h2>
+    <p class="sub">从冷启动到播放到连播，中间没有"要回到首页再找一遍"的断点。</p>
+
+    <div class="grid g3">
+      <div class="card">
+        <h3><span class="dot"></span>多源聚合首页</h3>
+        <p>并行请求所有已启用源，单源失败或超时不影响整页；看完的视频不再回到列表，行密度按屏幕宽度反算列数。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>跨源搜索</h3>
+        <p>一次输入合并去重，标出每个源的命中数；可按源 / 时长 / 排序筛选，滑到底自动续页；空态直接给热搜与最近搜索。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>播放与降级</h3>
+        <p>Media3 + 候选地址编排：解码失败换码率、网络抖动重试、DRM 明确拒绝。断点续播、倍速、清晰度、字幕轨。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>弹幕</h3>
+        <p>B 站弹幕自绘，车道防叠字、按帧调度不占 UI 线程；字号 / 不透明度 / 显示区域可调并持久化；长视频分段拉取。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>高能时刻</h3>
+        <p>端侧按弹幕密度算出最热的几段，控制条上一键跳过去——纯本地计算，不需要任何账号或 AI 配置。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>直播与多 P</h3>
+        <p>B 站直播分区进首页，HLS 拉流；未开播 / 无码流 / 网络失败三种情况分开说明，不混成一句"加载失败"。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>源管理</h3>
+        <p>开关 + 能力标注（首页 / 搜索 / 直播 / 字幕 / 弹幕），M3U 播单自己贴。不内置任何播单，不对内容授权负责。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>手机同包</h3>
+        <p>同一个 APK 装到手机：单击显隐控制条、双击播放暂停、横向拖动进度。横屏使用，界面按 TV 尺度设计。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>可验证</h3>
+        <p>不需要设备就能证明的逻辑全部在 CI：聚合的部分失败语义、降级分类、遥控器九键状态机、控制条收起、解析容错。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="ai">
+    <div class="kicker">AI</div>
+    <h2>AI 不聊天，只做翻译</h2>
+    <p class="sub" style="margin-bottom:0">
+      电视没有键盘，用户在三米外看屏，聊天式交互在这个形态下是反的。
+      所以 Weft 的 AI 不聊天：它只把人话翻译成结构化动作，内容全部交回真实搜索。
+    </p>
+
+    <div class="ai-block" style="margin-top:28px">
+      <div class="ai-steps">
+        <div class="step">
+          <div class="n">01 / 一句话片单</div>
+          <h4>说个场景，得到几行片单</h4>
+          <p>「周末和孩子一起看的科普短片，十分钟以内」→ 拆成几组检索词 → 每组都走真实搜索 → 只为搜到东西的那几组出行，并附上"为什么这么排"。</p>
+        </div>
+        <div class="step">
+          <div class="n">02 / 理解这句话</div>
+          <h4>把长句压成能搜的词</h4>
+          <p>抽检索词 + 时长 / 分区约束，1.5 秒内没结果就退回按原句搜索；结果为空时给一个"按我原话重搜"的退路。</p>
+        </div>
+        <div class="step">
+          <div class="n">03 / 可测、可关、可退</div>
+          <h4>AI 坏了，App 不会坏</h4>
+          <p>设置里「测试一次」是真实连通性探测；任何一步超时或解析失败，立刻退回关键词搜索，链路里没有 AI 也照常用。</p>
+        </div>
+      </div>
+      <p class="sub" style="margin:22px 0 0;font-size:13.5px;color:var(--text-3)">
+        全部可选：不配置任何接口就等于没有这个功能，相关入口不会出现。
+        任何 OpenAI 兼容网关都行（OpenAI / DeepSeek / 通义 / 本地 Ollama），密钥只存本机。
+      </p>
+    </div>
+  </section>
+
+  <section id="shots">
+    <div class="kicker">界面</div>
+    <h2>三米之外的样子</h2>
+    <p class="sub">大字号、低饱和、单一强调色；选中态只有一种表达，避免"看着选中却按不动"。</p>
+    <div class="shots">
+      <figure class="shot" style="margin:0">
+        <img src="img/detail.png" alt="详情页：元信息、操作按钮与相关推荐" loading="lazy" />
+        <figcaption>详情页 · 元信息 → 五个动作 → 相关推荐，一屏到底</figcaption>
+      </figure>
+      <figure class="shot" style="margin:0">
+        <img src="img/player.png" alt="播放页：单行控制条、弹幕与清晰度" loading="lazy" />
+        <figcaption>播放页 · 控制条收成一行，画面留给内容</figcaption>
+      </figure>
+      <figure class="shot" style="margin:0">
+        <img src="img/mine.png" alt="我的：收藏、离线缓存与本地数据" loading="lazy" />
+        <figcaption>我的 · 收藏 / 缓存 / 记录都在本机</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="start">
+    <div class="kicker">开始</div>
+    <h2>两行命令装到电视上</h2>
+
+    <pre><span class="c"># 从 Releases 下载后</span>
+adb connect &lt;电视IP&gt;:5555
+adb install -r weft-0.56.0-release.apk</pre>
+
+    <p class="sub" style="margin-top:22px">
+      手机直接安装同一个包即可（横屏）。仓库里不放 keystore：私钥入库等于把升级签名的控制权公开，
+      自己生成一份，具体命令见 README。
+    </p>
+
+    <h3 style="font-size:16px;margin:34px 0 14px">内置源</h3>
+    <div class="src">
+      <div class="src-item"><span class="pill">默认开</span><div><b>哔哩哔哩</b><br /><span>五个分区 + 直播 + 相关推荐、分段弹幕、评论、多 P、扫码登录解锁 1080P</span></div></div>
+      <div class="src-item"><span class="pill off">默认关</span><div><b>我的播单</b><br /><span>自己贴 M3U；不内置任何播单，不对播单内容授权负责</span></div></div>
+      <div class="src-item"><span class="pill off">默认关</span><div><b>Internet Archive</b><br /><span>公共领域影片，免 key</span></div></div>
+      <div class="src-item"><span class="pill off">默认关</span><div><b>PeerTube</b><br /><span>联邦首页 + 跨实例搜索，免 key</span></div></div>
+    </div>
+  </section>
+
+  <footer>
+    <div>
+      <b style="color:var(--text)">weft</b> — 织布机上横穿的那根纬线：它自己不产生内容，只把一根根线连成一块布。
+    </div>
+    <div>
+      <a href="https://github.com/waylondev/weft">源码</a> ·
+      <a href="https://github.com/waylondev/weft/releases">版本</a> ·
+      <a href="https://github.com/waylondev/weft/blob/main/docs/provider-contract.md">接新源</a> ·
+      Apache-2.0
+    </div>
+  </footer>
+</div>

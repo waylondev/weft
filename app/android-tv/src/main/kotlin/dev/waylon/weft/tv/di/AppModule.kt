@@ -1,7 +1,9 @@
 package dev.waylon.weft.tv.di
 
 import dev.waylon.weft.ai.openai.AiConfig
+import dev.waylon.weft.ai.openai.OpenAiCurator
 import dev.waylon.weft.ai.openai.OpenAiIntentParser
+import dev.waylon.weft.core.ai.Curator
 import dev.waylon.weft.core.ai.IntentParser
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.composeTitle
@@ -35,6 +37,23 @@ val appModule = module {
     single<IntentParser> {
         val store: WeftStore = get()
         OpenAiIntentParser(get()) {
+            val ai = store.settings.value.ai
+            AiConfig(
+                baseUrl = ai.baseUrl,
+                model = ai.model,
+                apiKey = ai.apiKey,
+                enabled = ai.enabled,
+            )
+        }
+    }
+
+    /**
+     * 片单策展。同样只从本地设置读配置、不内置密钥。
+     * 它产出的是**检索词序列**，内容一律由真实搜索产出（见 ScenePlanner）。
+     */
+    single<Curator> {
+        val store: WeftStore = get()
+        OpenAiCurator(get()) {
             val ai = store.settings.value.ai
             AiConfig(
                 baseUrl = ai.baseUrl,

@@ -88,8 +88,9 @@ fun SectionRow(
             Spacer(Modifier.width(12.dp))
             Text(text = title, style = WeftType.Title, color = WeftColors.TextPrimary)
             Spacer(Modifier.width(10.dp))
+            // 裸数字（"16"）在标题右边看着像编号，加个单位才是"这一行有 16 条"
             Text(
-                text = items.size.toString().padStart(2, '0'),
+                text = "${items.size} 条",
                 style = WeftType.Mono.copy(fontSize = 11.sp, letterSpacing = 1.sp),
                 color = WeftColors.TextDisabled,
             )
