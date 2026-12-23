@@ -10,7 +10,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -78,9 +77,9 @@ fun WeftRoot(
     }
     val current = backStack.last()
 
-    // 首页与「我的」的滚动位置挂在根上：进详情/播放会把这两个页面整棵移出组合，
+    // 「我的」的滚动位置挂在根上：进详情/播放会把页面整棵移出组合，
     // 状态留在页面内部的话，返回后永远回到顶部，看到第 8 行再往回走等于重来一遍。
-    val homeListState = rememberLazyListState()
+    // 首页的滚动位置改由 HomeViewModel 按分区持有（首页现在一个分区一片内容墙）。
     val mineScrollState = rememberScrollState()
     // 再点一次当前导航项 = 回顶（电视与手机端都是肌肉记忆级的期待）
     var homeReselectTick by remember { mutableIntStateOf(0) }
@@ -359,8 +358,12 @@ fun WeftRoot(
                     LaunchedEffect(Unit) { vm.refresh() }
                     HomeScreen(
                         vm = vm,
-                        listState = homeListState,
                         reselectTick = homeReselectTick,
+                        // 首页顶部的「搜索」是入口动作：跳到搜索页（和点导航栏同一个目标）
+                        onSearch = {
+                            backStack.clear()
+                            backStack.add(Destination.Search)
+                        },
                         onOpen = { openDetail(it) },
                         onResume = { item ->
                             val position = ((item.durationMs ?: 0L) * (item.progress ?: 0f)).toLong()

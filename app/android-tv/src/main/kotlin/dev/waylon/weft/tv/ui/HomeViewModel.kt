@@ -1,7 +1,7 @@
 package dev.waylon.weft.tv.ui
 
 import android.util.Log
-import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.waylon.weft.core.model.FeedSection
@@ -34,16 +34,29 @@ class HomeViewModel(
         val loadingMore: Set<String> = emptySet(),
         /** 本轮没给出内容的源（显示名）。行级提示用，不是整页错误。 */
         val failedSources: List<String> = emptyList(),
+        /** 一级页签：0 = 推荐，1 = 热门。 */
+        val topTab: Int = 0,
+        /** 「热门」里选中的分区 key；空表示还没选过，UI 取第一个。 */
+        val hotKey: String = "",
     )
 
     /**
-     * 每行横向滚动位置。放在 VM 里而不是 Composable 里：
-     * 进详情会把首页整棵移出组合，行位置存在 composable 里就跟着没了，
-     * 返回后同一行永远停在第一张。
+     * 每个分区各自的内容墙滚动位置。放在 VM 里而不是 Composable 里：
+     * 进详情会把首页整棵移出组合，位置存在 composable 里就跟着没了，返回后永远回到顶部。
      */
-    private val rowStates = mutableMapOf<String, LazyListState>()
+    private val gridStates = mutableMapOf<String, LazyGridState>()
 
-    fun rowState(key: String): LazyListState = rowStates.getOrPut(key) { LazyListState() }
+    fun gridState(key: String): LazyGridState = gridStates.getOrPut(key) { LazyGridState() }
+
+    /** 切一级页签。 */
+    fun selectTopTab(index: Int) {
+        _state.update { it.copy(topTab = index) }
+    }
+
+    /** 切「热门」里的分区。 */
+    fun selectHotKey(key: String) {
+        _state.update { it.copy(hotKey = key) }
+    }
 
     /**
      * 播过的视频：首页各行与续页都要按它过滤，见 [WatchedFilter]。
