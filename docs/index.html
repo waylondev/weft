@@ -458,6 +458,7 @@
       <h1>把多个视频源，<br /><em>织进一块屏幕</em></h1>
       <p class="lede">
         源是插件：接一个新源只加一个模块，首页、搜索、详情、播放全部自动共享。
+        首页只有「推荐 / 热门」两级，热门再按分区挑——不把九个分区各推一遍。
         遥控器的每一次按键都有确定落点；AI 只负责把人话翻成检索词，屏幕上出现的每个封面都真的能播。
       </p>
       <div class="cta">
@@ -465,6 +466,7 @@
         <a class="btn btn-ghost" href="https://github.com/waylondev/weft">看源码</a>
       </div>
       <div class="meta">
+        <span>推荐 / 热门 两级首页</span>
         <span>minSdk 26</span>
         <span>同一个包手机 / 电视通用</span>
         <span>Apache-2.0</span>
@@ -472,7 +474,7 @@
       </div>
     </div>
     <div class="tv">
-      <img src="img/home.png" alt="Weft 首页：多源聚合的横向卡片行" loading="eager" />
+      <img src="img/home.png" alt="Weft 首页：推荐 / 热门 两级 + 继续观看 + 一屏内容墙" loading="eager" />
     </div>
   </div>
 
@@ -521,8 +523,8 @@
 
     <div class="grid g3">
       <div class="card">
-        <h3><span class="dot"></span>多源聚合首页</h3>
-        <p>并行请求所有已启用源，单源失败或超时不影响整页；看完的视频不再回到列表，行密度按屏幕宽度反算列数。</p>
+        <h3><span class="dot"></span>两级首页，一屏内容墙</h3>
+        <p>首页只有两级：<b>推荐</b>（真推荐流）与<b>热门</b>（再选动画 / 影视 / 游戏 / 知识 / 音乐 / 生活 / 全站 / 直播）。首屏只发一个请求；单源失败不盖整页；看完的不再回到列表，「继续观看」接着播。</p>
       </div>
       <div class="card">
         <h3><span class="dot"></span>跨源搜索</h3>
@@ -598,6 +600,10 @@
     <p class="sub">大字号、低饱和、单一强调色；选中态只有一种表达，避免"看着选中却按不动"。</p>
     <div class="shots">
       <figure class="shot" style="margin:0">
+        <img src="img/home-hot.png" alt="首页热门：选一个分区，一屏内容墙" loading="lazy" />
+        <figcaption>首页 · 热门：选一个分区，下面直接是一屏内容</figcaption>
+      </figure>
+      <figure class="shot" style="margin:0">
         <img src="img/detail.png" alt="详情页：元信息、操作按钮与相关推荐" loading="lazy" />
         <figcaption>详情页 · 元信息 → 五个动作 → 相关推荐，一屏到底</figcaption>
       </figure>
@@ -618,7 +624,7 @@
 
     <pre><span class="c"># 从 Releases 下载后</span>
 adb connect &lt;电视IP&gt;:5555
-adb install -r weft-0.56.0-release.apk</pre>
+adb install -r weft-0.63.0-release.apk</pre>
 
     <p class="sub" style="margin-top:22px">
       手机直接安装同一个包即可（横屏）。仓库里不放 keystore：私钥入库等于把升级签名的控制权公开，
