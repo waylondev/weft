@@ -1328,7 +1328,8 @@ internal class BiliApi(private val http: WeftHttp) {
         /** 取流地址必须带 Referer，否则 CDN 直接 403。 */
         val STREAM_HEADERS = mapOf(
             "Referer" to "https://www.bilibili.com/",
-            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            // 取流和接口必须是同一个 UA，否则站点会把播放请求当成另一个客户端
+            "User-Agent" to UA_BROWSER,
             "Origin" to "https://www.bilibili.com",
         )
     }

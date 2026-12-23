@@ -3,6 +3,7 @@ package dev.waylon.weft.provider.bilibili
 import co.touchlab.kermit.Logger
 import java.util.concurrent.ConcurrentHashMap
 import dev.waylon.weft.core.model.Capability
+import dev.waylon.weft.core.model.Counts
 import dev.waylon.weft.core.model.CommentPage
 import dev.waylon.weft.core.model.MediaComment
 import dev.waylon.weft.core.model.Episode
@@ -545,7 +546,7 @@ class BiliProvider(
         val summary = listOfNotNull(
             room?.anchor?.takeIf { it.isNotBlank() }?.let { "主播 · $it" },
             room?.area?.takeIf { it.isNotBlank() }?.let { "分区 · $it" },
-            room?.let { "在线 · ${compactCount(it.online)}" },
+            room?.let { "在线 · ${Counts.short(it.online)}" },
         ).joinToString("    ")
         return MediaDetail(
             id = MediaId(this.id, "$LIVE_PREFIX$roomId"),
@@ -588,19 +589,13 @@ class BiliProvider(
             title = room.title,
             subtitle = listOfNotNull(
                 room.anchor.takeIf { it.isNotBlank() },
-                "在线 ${compactCount(room.online)}",
+                "在线 ${Counts.short(room.online)}",
             ).joinToString(" · "),
             posterUrl = room.cover.takeIf { it.isNotBlank() },
             backdropUrl = room.cover.takeIf { it.isNotBlank() },
             badge = "直播",
             live = true,
         )
-    }
-
-    private fun compactCount(value: Long): String = when {
-        value >= 100_000_000 -> "${(value / 10_000_000) / 10.0} 亿"
-        value >= 10_000 -> "${(value / 1_000) / 10.0} 万"
-        else -> value.toString()
     }
 
     private fun toItem(video: BiliVideo): MediaItem {
@@ -640,21 +635,14 @@ class BiliProvider(
         val parts = video.parts?.takeIf { it > 1 }
         return listOfNotNull(
             viewsLabel(video.views)?.let { "播放 $it" },
-            video.danmaku?.takeIf { it > 0 }?.let { "弹幕 ${compactCount(it)}" },
-            video.likes?.takeIf { it > 0 }?.let { "点赞 ${compactCount(it)}" },
+            video.danmaku?.takeIf { it > 0 }?.let { "弹幕 ${Counts.short(it)}" },
+            video.likes?.takeIf { it > 0 }?.let { "点赞 ${Counts.short(it)}" },
             parts?.let { "共 $it 集" } ?: length,
             video.pubDate,
         )
     }
 
-    private fun viewsLabel(views: Long?): String? {
-        val v = views ?: return null
-        return when {
-            v >= 100_000_000 -> "${(v / 10_000_000) / 10.0} 亿"
-            v >= 10_000 -> "${(v / 1_000) / 10.0} 万"
-            else -> v.toString()
-        }
-    }
+    private fun viewsLabel(views: Long?): String? = views?.let(Counts::short)
 
     private fun bvidOf(value: String): String = value.substringBefore('|')
 

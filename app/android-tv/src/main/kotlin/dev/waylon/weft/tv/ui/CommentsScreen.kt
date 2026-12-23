@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.waylon.weft.core.model.Counts
 import dev.waylon.weft.core.model.MediaComment
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
@@ -101,8 +102,8 @@ fun CommentsScreen(
                     // 让人一眼知道正在看哪条视频的评论。
                     val hasName = title.isNotBlank() && title != "评论"
                     val subtitle = when {
-                        state.total > 0 && hasName -> "共 ${formatCount(state.total)} 条 · $title"
-                        state.total > 0 -> "共 ${formatCount(state.total)} 条"
+                        state.total > 0 && hasName -> "共 ${Counts.short(state.total.toLong())} 条 · $title"
+                        state.total > 0 -> "共 ${Counts.short(state.total.toLong())} 条"
                         hasName -> title
                         else -> null
                     }
@@ -213,7 +214,7 @@ private fun CommentCard(comment: MediaComment) {
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = formatCount(comment.likes),
+                        text = Counts.short(comment.likes.toLong()),
                         style = WeftType.Label,
                         color = WeftColors.TextDisabled,
                     )
@@ -239,9 +240,4 @@ private fun CommentCard(comment: MediaComment) {
     }
 }
 
-/** 大数字按中文习惯折叠：2485 → 2485，12800 → 1.3 万。 */
-private fun formatCount(value: Int): String = when {
-    value >= 100_000_000 -> "${(value / 10_000_000) / 10.0} 亿"
-    value >= 10_000 -> "${(value / 1_000) / 10.0} 万"
-    else -> value.toString()
-}
+

@@ -60,6 +60,20 @@ data class FeedSectionRef(
  * 滚动位置跟着串；回到源内部又必须还原成它自己的名字（`popular`）。
  * 这个格式一旦散在各层各写一遍，改一处就有一处漏——所以只留一个地方。
  */
+/**
+ * 大数字按中文习惯折叠：12800 → "1.3 万"，2.4 亿 → "2.4 亿"。
+ *
+ * 播放量/弹幕数在三个地方要显示（列表副标题、直播卡片、评论计数），
+ * 折叠规则写三遍就会三处不一致——所以只留这一处。
+ */
+object Counts {
+    fun short(value: Long): String = when {
+        value >= 100_000_000 -> "${(value / 10_000_000) / 10.0} 亿"
+        value >= 10_000 -> "${(value / 1_000) / 10.0} 万"
+        else -> value.toString()
+    }
+}
+
 object FeedKeys {
     fun scoped(providerId: String, key: String): String = "$providerId/$key"
     fun local(key: String): String = key.substringAfterLast('/')
