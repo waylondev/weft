@@ -1,3 +1,6 @@
+// media3 的 UnstableApi 在 Kotlin 里要声明 androidx.annotation.OptIn（lint 只认这个）。
+@file:androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+
 package dev.waylon.weft.tv.player
 
 import androidx.compose.animation.AnimatedVisibility
