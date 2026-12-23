@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -230,7 +231,10 @@ internal fun Pill(
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
+                // 只吃高度、不吃宽度：胶囊宽度必须跟着文字走。
+                // 原来写 fillMaxSize，放进 Row 里第一个胶囊就把整行吃掉，
+                // 「热门」和「搜索」被挤成 0 宽——电视上就是只剩一个巨大的「推荐」。
+                .fillMaxHeight()
                 .clip(RoundedCornerShape(50))
                 .background(bg)
                 .border(

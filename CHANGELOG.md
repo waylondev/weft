@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.63.0 — 云主机上真的把界面渲染出来看了一遍（并修掉一个只有看得见才会发现的问题）
+
+1. **`HomeTopBar` 的胶囊把整行吃掉了**：「推荐 / 热门」用的是同一个 `Pill`，它内层写了
+   `fillMaxSize()`——高度固定、宽度跟着父约束走的写法在 `Row` 里等于"第一个胶囊占满整行"，
+   「热门」和「搜索」被测成 0 宽。**手机和电视上首页左上角只会剩一颗巨大的「推荐」胶囊、
+   搜索按钮完全不见**，而单测、lint、编译全都拦不住这类问题。改成 `fillMaxHeight()`：
+   胶囊只吃高度，宽度跟着文字。
+2. **补上 `HomeScreenshotTest`**：用 Robolectric + Compose UI Test 在云主机上把首页
+   「推荐 / 热门」两个页签真渲染成 1920×1080 PNG（`WEFT_SCREENSHOT=1` 才跑，CI 跳过）。
+   它是这条链上第一个能"看见"排版的东西：上面那个胶囊问题就是它第一次跑出来的。
+3. 测试宿主要求：`@Config(application = Application::class)`，不加载真正的 `WeftApplication`
+   ——否则同 JVM 第二个用例会撞 `KoinApplicationAlreadyStartedException`，且有副作用。
+
 ## 0.62.1 — 播放页与首页拆到"改一类问题只需要读一个文件"
 
 1. **`PlayerScreen` 641 → 345 行，状态与命令搬到 `PlayerController`**：

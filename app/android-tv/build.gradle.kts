@@ -26,15 +26,20 @@ android {
     // 碰到 SystemClock.elapsedRealtime 未 mock 直接抛 RuntimeException，
     // 让纯逻辑映射测试完全测不了
     testOptions {
-        unitTests.isReturnDefaultValues = true
+        unitTests {
+            // 纯逻辑单测不碰 Android 框架，缺实现时返回默认值而不是抛异常
+            isReturnDefaultValues = true
+            // 截图测试（Robolectric）要读 res/ 与 theme
+            isIncludeAndroidResources = true
+        }
     }
 
     defaultConfig {
         applicationId = "dev.waylon.weft.tv"
         minSdk = 26
         targetSdk = 37
-        versionCode = 211
-        versionName = "0.62.1"
+        versionCode = 212
+        versionName = "0.63.0"
     }
 
     // 签名口令可用 -PweftStorePassword=... 覆盖；keystore 不入库（会泄漏更新签名），
@@ -115,6 +120,10 @@ dependencies {
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    // 界面截图测试：Robolectric 在 JVM 上把真实 Compose 控件画成 PNG（只在 WEFT_SCREENSHOT=1 时跑）
+    testImplementation(libs.robolectric)
+    testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.androidx.test.junit)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
@@ -122,6 +131,8 @@ dependencies {
     implementation(libs.compose.material.icons.extended)
     implementation(libs.compose.ui.tooling.preview)
     debugImplementation(libs.compose.ui.tooling)
+    // 截图测试要有个宿主 Activity：ui-test-manifest 提供它（仅 debug 变体）
+    debugImplementation(libs.compose.ui.test.manifest)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
