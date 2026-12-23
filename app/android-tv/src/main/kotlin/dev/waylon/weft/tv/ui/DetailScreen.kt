@@ -348,7 +348,7 @@ fun DetailScreen(
                             )
                             Spacer(Modifier.width(12.dp))
                             Text(
-                                text = "看这条的人也常看这些（源站推荐，不能翻页）",
+                                text = "看这条的人也常看这些",
                                 style = WeftType.Label,
                                 color = WeftColors.TextDisabled,
                             )
