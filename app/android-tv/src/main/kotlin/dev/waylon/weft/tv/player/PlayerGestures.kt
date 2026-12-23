@@ -131,7 +131,7 @@ internal fun rememberPlayerGestures(host: GestureHost): Modifier {
                             val hudTarget = PlayerMath.seekTarget(dragStartPosition, deltaMs, duration)
                             live.onHud(
                                 seekHeadline(deltaMs),
-                                "${formatTime(hudTarget)}  /  ${if (duration > 0) formatTime(duration) else "--:--"}",
+                                formatRange(hudTarget, duration),
                                 (deltaMs / 1000).toInt(),
                             )
                         }

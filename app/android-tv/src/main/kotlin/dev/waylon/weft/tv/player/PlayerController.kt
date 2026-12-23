@@ -1,0 +1,364 @@
+// media3 的 UnstableApi 在 Kotlin 里要声明 androidx.annotation.OptIn（lint 只认这个）。
+@file:androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+
+package dev.waylon.weft.tv.player
+
+import android.content.Context
+import android.view.KeyEvent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.playback.PlayerMath
+import dev.waylon.weft.tv.di.PlayerRequest
+
+/**
+ * 播放页的**状态与命令**。
+ *
+ * [PlayerScreen] 从一千行降到"排版 + 装配"之后，剩下的所有「按一下会发生什么」都在这里：
+ * 遥控器命令、HUD 文案、进度落盘、换集、字幕轨切换。
+ *
+ * 为什么放在一起而不是散在 composable 的局部函数里：
+ * - 局部函数只能被同一段组合代码调用，按键路由（[handleKey]）就没法独立出来；
+ * - 这些状态必须活得比单次重组久（换集、面板开合都要跨重组），本来就是类的语义。
+ *
+ * 这里仍然是纯宿主逻辑：不认识任何具体源，只通过 [PlayerViewModel] 下达指令。
+ */
+internal class PlayerController(
+    val vm: PlayerViewModel,
+    private val request: PlayerRequest,
+    private val context: Context,
+) {
+
+    // —— 外层回调：每次重组刷新，避免闭包停在旧的返回栈 / 旧的连播目标上 ——
+    var onExit: () -> Unit = {}
+    var onSwitch: (MediaItem) -> Unit = {}
+    var onPlayNext: (PlayerRequest) -> Unit = {}
+
+    // —— 播放器与进度 ——
+    var player by mutableStateOf<ExoPlayer?>(null)
+    var positionMs by mutableLongStateOf(vm.state.value.startPositionMs)
+    var durationMs by mutableLongStateOf(0L)
+    var bufferedMs by mutableLongStateOf(0L)
+    var playWhenReady by mutableStateOf(true)
+    var buffering by mutableStateOf(false)
+    var renderedWidth by mutableIntStateOf(0)
+    var renderedHeight by mutableIntStateOf(0)
+
+    // —— 控制层 ——
+    var controlsVisible by mutableStateOf(true)
+    var lastInteraction by mutableLongStateOf(0L)
+    var panel by mutableStateOf<Panel?>(null)
+    var controlIndex by mutableIntStateOf(0)
+    var panelIndex by mutableIntStateOf(0)
+    var speed by mutableStateOf(1f)
+    var aspectIndex by mutableIntStateOf(0)
+    /** 进度条上方那行「高能」：遥控器上键爬上去之后，左右选、确认跳。 */
+    var hotIndex by mutableIntStateOf(0)
+    var onHotRow by mutableStateOf(false)
+
+    // —— 字幕 ——
+    var subtitleEnabled by mutableStateOf(true)
+    /** -1 = 自绘字幕关闭；>=0 = 选中第几份 SubtitleDocument。 */
+    var customSubtitleIndex by mutableIntStateOf(-1)
+    /** 锁定的内置字幕轨语言；多语言轨必须记住选了哪条，否则面板里会同时好几个勾。 */
+    var embeddedSubtitleLanguage by mutableStateOf<String?>(null)
+
+    // —— HUD ——
+    /** 快进/快退时中央浮出的提示，1.4s 后自动消失。 */
+    var hudText by mutableStateOf<String?>(null)
+    /** 提示左侧那行大字：快进时是「+15 秒」，调亮度/音量时是百分比。 */
+    var hudHeadline by mutableStateOf("")
+    var hudLastText by mutableStateOf("--:--")
+    var hudDelta by mutableIntStateOf(0)
+    var hudKey by mutableIntStateOf(0)
+
+    /** 播完且没有下一集时给一个明确的落点，而不是黑屏停在那儿。 */
+    var ended by mutableStateOf(false)
+    /**
+     * 已经出过画面。之后偶尔的缓冲不该再弹居中的大转圈。
+     *
+     * 不能用 videoFormat.height 判断——轨道一就绪就有高度，但解码器可能还没吐出第一帧，
+     * 那段时间屏幕全黑，必须继续显示居中进度，而不是角落里一枚小胶囊。
+     */
+    var hasFrame by mutableStateOf(false)
+
+    /** 标题兜底：直达/重试/换集进来时 state.title 可能短暂为空，不能用空的覆盖掉上一次的。 */
+    var shownTitle by mutableStateOf("")
+
+    private var tickCount = 0
+
+    // ————————————————— 命令 —————————————————
+
+    /** 统一的 HUD 出口：改文案 + 自增 key（key 变了才重新计时消失）。 */
+    fun showHud(headline: String, detail: String, delta: Int = 0) {
+        hudHeadline = headline
+        hudLastText = detail
+        hudDelta = delta
+        hudText = detail
+        hudKey++
+    }
+
+    fun touch() {
+        lastInteraction = System.currentTimeMillis()
+    }
+
+    fun togglePlay() {
+        if (playWhenReady) player?.pause() else player?.play()
+        controlsVisible = true
+        touch()
+    }
+
+    fun openPanel(target: Panel) {
+        panel = target
+        panelIndex = 0
+        controlsVisible = true
+        touch()
+    }
+
+    fun closePanel() {
+        panel = null
+        touch()
+    }
+
+    /** 换视频：切完立刻把结果打到 HUD 上，否则用户会以为按键没生效又连按好几下。 */
+    fun switchVideo(delta: Int) {
+        val target = vm.switchTarget(delta)
+        if (target == null) {
+            showHud(
+                headline = if (delta > 0) "队列已经到底了" else "已经是第一个",
+                detail = "换一个方向试试",
+            )
+            return
+        }
+        // HUD 是「大字 + 右侧小字」两段：左侧标题、右侧方向，少写右边会留下上一帧的 "--:--"
+        showHud(headline = target.title, detail = if (delta > 0) "下一个" else "上一个")
+        onSwitch(target)
+    }
+
+    fun saveAndExit() {
+        vm.saveProgress(positionMs, durationMs)
+        // 手势调过亮度的话，离开播放页要交还给系统，否则整个 App 都带着手调的亮度
+        context.findActivityOrNull()?.restoreSystemBrightness()
+        onExit()
+    }
+
+    fun seekTo(target: Long) {
+        player?.seekTo(target)
+        positionMs = target
+    }
+
+    /**
+     * 相对跳转。
+     *
+     * 只打 HUD、不亮控制条：亮起来的话第一次左右键是快进、第二次就变成"在按钮间移动"，
+     * 同一个键在连按时换含义，遥控器上根本预判不到下一步。
+     */
+    fun seekBy(deltaMs: Long) {
+        seekTo(PlayerMath.seekTarget(positionMs, deltaMs, durationMs))
+        val seconds = (deltaMs / 1000).toInt()
+        showHud(
+            headline = "${if (seconds >= 0) "+" else ""}$seconds 秒",
+            detail = formatRange(positionMs, durationMs),
+            delta = seconds,
+        )
+        touch()
+    }
+
+    /** 跳到某个高能时刻。按键与点击共用一处，避免两边的 HUD 文案各写一份。 */
+    fun jumpHot(startMs: Long, count: Int? = null) {
+        seekTo(startMs)
+        controlsVisible = true
+        showHud(
+            headline = "高能 · ${formatTime(startMs)}",
+            detail = if (count != null) "这一段 $count 条弹幕" else "已跳到弹幕最密处",
+        )
+    }
+
+    /**
+     * @param language 关掉字幕时忽略；开启时非空则让播放器优先选这个语言的文本轨。
+     *   Media3 没有"直接指定第 N 条文本轨"的公开入口，语言偏好是唯一稳的做法
+     *   （同语言多轨会取第一条，可以接受）。
+     */
+    fun toggleSubtitle(enabled: Boolean, language: String? = null) {
+        subtitleEnabled = enabled
+        if (!enabled) embeddedSubtitleLanguage = null
+        player?.let { exo ->
+            var params = exo.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
+            if (enabled && !language.isNullOrBlank()) {
+                params = params.setPreferredTextLanguage(language)
+                embeddedSubtitleLanguage = language
+            }
+            exo.trackSelectionParameters = params.build()
+        }
+    }
+
+    // ————————————————— 派生显示值 —————————————————
+
+    /** 清晰度优先用解码器的真实轨道高度，没有才退回 resolve 的标签。 */
+    fun qualityText(state: PlayerViewModel.UiState): String =
+        if (renderedHeight > 0) "${renderedHeight}p" else state.qualityLabel
+
+    val osdFlags: OsdFlags
+        get() = OsdFlags(
+            playing = playWhenReady,
+            hasSubtitles = vm.state.value.subtitles.isNotEmpty() || vm.state.value.subtitleDocuments.isNotEmpty(),
+            subtitleOn = customSubtitleIndex >= 0 ||
+                (subtitleEnabled && vm.state.value.subtitles.isNotEmpty()),
+            hasDanmaku = vm.state.value.danmaku.isNotEmpty(),
+            danmakuEnabled = vm.state.value.danmakuEnabled,
+        )
+
+    /** 哪些按钮该出现、什么顺序、写什么字，全在 [osdActions]（纯函数，有测试）。 */
+    fun actions(state: PlayerViewModel.UiState): List<OsdAction> = osdActions(
+        flags = osdFlags,
+        playing = playWhenReady,
+        qualityText = qualityText(state),
+        speedText = formatSpeed(speed),
+        aspectText = ASPECT_LABELS[aspectIndex],
+    ) { slot ->
+        when (slot) {
+            OsdSlot.PlayPause -> togglePlay()
+            OsdSlot.Quality -> openPanel(Panel.Quality)
+            OsdSlot.Speed -> openPanel(Panel.Speed)
+            OsdSlot.DanmakuToggle -> vm.setDanmakuEnabled(!state.danmakuEnabled)
+            OsdSlot.More -> openPanel(Panel.More)
+            OsdSlot.Exit -> saveAndExit()
+        }
+    }
+
+    fun panelEntries(state: PlayerViewModel.UiState): List<PanelEntry> = buildPanelEntries(
+        panel = panel ?: Panel.More,
+        player = player,
+        state = state,
+        speed = speed,
+        aspectIndex = aspectIndex,
+        subtitleEnabled = subtitleEnabled,
+        customSubtitleIndex = customSubtitleIndex,
+        embeddedSubtitleLanguage = embeddedSubtitleLanguage,
+        flags = osdFlags,
+        onCandidate = vm::selectCandidate,
+        onSpeed = { value ->
+            speed = value
+            player?.setPlaybackSpeed(value)
+        },
+        onSubtitleOff = {
+            toggleSubtitle(false)
+            customSubtitleIndex = -1
+        },
+        onSubtitleCustom = { index ->
+            customSubtitleIndex = index
+            // 自绘字幕和播放器内嵌字幕不能同时开，否则一段话会画两遍
+            toggleSubtitle(false)
+        },
+        onSubtitleEmbedded = { language ->
+            customSubtitleIndex = -1
+            toggleSubtitle(true, language)
+        },
+        onDanmakuFont = vm::setDanmakuFontScale,
+        onDanmakuOpacity = vm::setDanmakuOpacity,
+        onDanmakuArea = vm::setDanmakuAreaRatio,
+        onAspect = { aspectIndex = it },
+        onOpenPanel = { panel = it },
+        onClosePanel = { panel = null },
+    ).takeIf { panel != null }.orEmpty()
+
+    // ————————————————— 引擎回调 —————————————————
+
+    fun onTick(exo: ExoPlayer) {
+        positionMs = exo.currentPosition.coerceAtLeast(0)
+        bufferedMs = exo.bufferedPosition
+        if (exo.duration > 0) durationMs = exo.duration
+        playWhenReady = exo.playWhenReady
+        // videoFormat 在部分软解路径上一直是 null，videoSize 才是"真实出画尺寸"，
+        // 弹幕要限制在画面内就得靠它
+        val size = exo.videoSize
+        if (size.width > 0 && size.height > 0) {
+            renderedWidth = size.width
+            renderedHeight = size.height
+        }
+        buffering = exo.playbackState == Player.STATE_BUFFERING
+        vm.updatePosition(positionMs)
+        tickCount++
+        // 每 10 秒（20 个节拍）落一次盘，避免频繁写文件
+        if (tickCount % 20 == 0) vm.saveProgress(positionMs, durationMs)
+    }
+
+    fun onPlaybackState(playbackState: Int) {
+        buffering = playbackState == Player.STATE_BUFFERING
+    }
+
+    /** 播完：有下一集就切；单集则接上相关推荐，做到"看完这条继续看下一条"。 */
+    fun onEnded() {
+        vm.markFinished(durationMs)
+        val next = vm.nextRequest()
+        if (next != null) {
+            onPlayNext(next)
+            return
+        }
+        val follow = vm.autoplayTarget()
+        if (follow != null) {
+            showHud(headline = follow.title, detail = "连播")
+            onSwitch(follow)
+        } else {
+            ended = true
+            controlsVisible = true
+        }
+    }
+
+    // ————————————————— 遥控器 —————————————————
+
+    /**
+     * 所有按键的落点判定与执行。
+     *
+     * 判定本身在 [PlayerKeyRouter]（纯函数、有单测）；这里只负责把结果落成状态与播放动作。
+     * 每次按键都现算按钮表/面板条目，因此不再需要 rememberUpdatedState 那种"跟着重组走的引用"。
+     */
+    fun handleKey(keyCode: Int, action: Int): Boolean {
+        val state = vm.state.value
+        val current = actions(state)
+        val entries = panelEntries(state)
+        val result = PlayerKeyRouter.route(
+            key = remoteKeyOf(keyCode),
+            state = PlayerKeyState(
+                controlsVisible = controlsVisible,
+                panelOpen = panel != null,
+                panelIndex = panelIndex,
+                panelCount = entries.size,
+                controlIndex = controlIndex,
+                controlCount = current.size,
+                hotCount = if (state.isLive) 0 else state.hotMoments.size,
+                hotIndex = hotIndex,
+                onHotRow = onHotRow,
+            ),
+            actionDown = action == KeyEvent.ACTION_DOWN,
+        )
+        if (!result.consumed) return false
+        controlsVisible = result.state.controlsVisible
+        if (!result.state.panelOpen && panel != null) panel = null
+        panelIndex = result.state.panelIndex
+        controlIndex = result.state.controlIndex
+        hotIndex = result.state.hotIndex
+        onHotRow = result.state.onHotRow
+        if (result.interacted) touch()
+        when (val command = result.command) {
+            PlayerCommand.TogglePlay -> togglePlay()
+            is PlayerCommand.Seek -> seekBy(command.deltaMs)
+            is PlayerCommand.PickPanelItem -> entries.getOrNull(command.index)?.onPick()
+            is PlayerCommand.ClickControl -> current.getOrNull(command.index)?.onClick()
+            is PlayerCommand.SwitchVideo -> switchVideo(command.delta)
+            is PlayerCommand.JumpHot -> state.hotMoments.getOrNull(command.index)?.let {
+                jumpHot(it.startMs, it.count)
+            }
+            null -> Unit
+        }
+        return true
+    }
+}

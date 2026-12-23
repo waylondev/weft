@@ -18,12 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,10 +31,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import androidx.media3.common.C
-import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
-import dev.waylon.weft.core.playback.PlayerMath
 import dev.waylon.weft.tv.di.PlayerRequest
 import dev.waylon.weft.tv.di.koinGet
 import dev.waylon.weft.ui.tv.ErrorPane
@@ -47,12 +40,13 @@ import dev.waylon.weft.ui.tv.LocalInputMode
 import kotlinx.coroutines.delay
 
 /**
- * 播放页。这个文件只做三件事：**持有 UI 状态、把状态翻译成控件、把按键/触摸翻译成命令**。
+ * 播放页。这个文件只做两件事：**排版**、**把外设接上**。
  *
- * 具体实现分在几个文件里，改某一类问题不用再通读一千行：
+ * 具体分在几个文件里，改某一类问题不用再通读一千行：
+ * - [PlayerController]：页面状态与命令（遥控器、HUD、进度落盘、换集）——"按一下会发生什么"全在那儿
  * - [PlayerEngine]：ExoPlayer 装配与生命周期（media3 全在那儿）
  * - [PlayerKeyRouter]：遥控器按键判定（纯函数，有单测）
- * - [PlayerChrome]：顶栏 / 底栏 / 进度条 / 面板的样式
+ * - [PlayerChrome] / [PlayerTopBar] / [PlayerPanels]：底栏、顶栏、右侧面板的样式
  * - [PlayerActions]：按钮表与面板条目
  * - [rememberPlayerGestures]：手机上的点、双击、横划、竖划、长按
  * - [PlayerOverlays] / [PlayerSurface]：HUD、结束落点、弹幕层、视频表面
@@ -80,221 +74,21 @@ fun PlayerScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    // ——— 播放器与进度 ———
-    var player by remember { mutableStateOf<ExoPlayer?>(null) }
-    var positionMs by remember { mutableLongStateOf(state.startPositionMs) }
-    var durationMs by remember { mutableLongStateOf(0L) }
-    var bufferedMs by remember { mutableLongStateOf(0L) }
-    var playWhenReady by remember { mutableStateOf(true) }
-    var buffering by remember { mutableStateOf(false) }
-    var renderedHeight by remember { mutableIntStateOf(0) }
-    var renderedWidth by remember { mutableIntStateOf(0) }
-
-    // ——— 控制层 ———
-    var controlsVisible by remember { mutableStateOf(true) }
-    var lastInteraction by remember { mutableLongStateOf(0L) }
-    var panel by remember { mutableStateOf<Panel?>(null) }
-    var controlIndex by remember { mutableIntStateOf(0) }
-    var panelIndex by remember { mutableIntStateOf(0) }
-    var speed by remember { mutableStateOf(1f) }
-    var aspectIndex by remember { mutableIntStateOf(0) }
-    // 进度条上方那行「高能」：遥控器上键爬上去之后，左右选、确认跳。
-    var hotIndex by remember { mutableIntStateOf(0) }
-    var onHotRow by remember { mutableStateOf(false) }
-
-    // ——— 字幕 ———
-    var subtitleEnabled by remember { mutableStateOf(true) }
-    // -1 = 自绘字幕关闭；>=0 = 选中第几份 SubtitleDocument
-    var customSubtitleIndex by remember { mutableIntStateOf(-1) }
-    // 锁定的内置字幕轨语言。多语言轨的片子必须记住选了哪条，否则面板里会同时好几个勾
-    var embeddedSubtitleLanguage by remember { mutableStateOf<String?>(null) }
-
-    // ——— HUD ———
-    // 快进/快退时中央浮出的进度提示，1.4s 后自动消失
-    var hudText by remember { mutableStateOf<String?>(null) }
-    // 提示左侧那行大字：快进时是「+15 秒」，调亮度/音量时是百分比——
-    // 早先固定写死成「±N 秒」，竖划调音量就会冒出「+0 秒 / 68%」这种自相矛盾的提示。
-    var hudHeadline by remember { mutableStateOf("") }
-    var hudLastText by remember { mutableStateOf("--:--") }
-    var hudDelta by remember { mutableIntStateOf(0) }
-    var hudKey by remember { mutableIntStateOf(0) }
-
-    // 播完且没有下一集时给一个明确的落点，而不是黑屏停在那儿
-    var ended by remember { mutableStateOf(false) }
-    // 已经出过画面：之后偶尔的缓冲不该再弹居中的大转圈，否则"明明在放却在转圈"
-    // 注意不能用 videoFormat.height 判断——轨道一就绪就有高度，但解码器可能还没吐出第一帧，
-    // 那段时间屏幕是全黑的，必须继续显示居中进度，而不是角落里一枚小胶囊。
-    var hasFrame by remember { mutableStateOf(false) }
+    // 页面状态与命令都住在 controller 里；这里只把「回哪去 / 切到哪」这类外层回调挂上，
+    // 每次重组刷新，避免 controller 里留下上一次的返回栈闭包
+    val page = remember(vm) { PlayerController(vm, request, context) }
+    SideEffect {
+        page.onExit = onExit
+        page.onSwitch = onSwitch
+        page.onPlayNext = onPlayNext
+    }
 
     DisposableEffect(Unit) {
         onDispose { context.findActivityOrNull()?.restoreSystemBrightness() }
     }
 
-    /** 统一的 HUD 出口：改文案 + 自增 key（key 变了才重新计时消失）。 */
-    fun showHud(headline: String, detail: String, delta: Int = 0) {
-        hudHeadline = headline
-        hudLastText = detail
-        hudDelta = delta
-        hudText = detail
-        hudKey++
-    }
-
-    fun touch() {
-        lastInteraction = System.currentTimeMillis()
-    }
-
-    fun togglePlay() {
-        if (playWhenReady) player?.pause() else player?.play()
-        controlsVisible = true
-        touch()
-    }
-
-    fun openPanel(target: Panel) {
-        panel = target
-        panelIndex = 0
-        controlsVisible = true
-        touch()
-    }
-
-    /**
-     * 换视频：队列里取上/下一个，切完把结果打到 HUD 上。
-     * 用户按了上下键必须立刻见到反馈（片名 + 正在解析），否则会以为按键没生效又连按好几下。
-     */
-    fun switchVideo(delta: Int) {
-        val target = vm.switchTarget(delta)
-        if (target == null) {
-            showHud(
-                headline = if (delta > 0) "队列已经到底了" else "已经是第一个",
-                detail = "换一个方向试试",
-            )
-            return
-        }
-        // HUD 是「大字 + 右侧小字」两段：切换的标题放左边，方向放右边，
-        // 少写右侧小字就会留下上一帧的 "--:--"，看着像数据没加载。
-        showHud(headline = target.title, detail = if (delta > 0) "下一个" else "上一个")
-        onSwitch(target)
-    }
-
-    fun saveAndExit() {
-        vm.saveProgress(positionMs, durationMs)
-        // 手势调过亮度的话，离开播放页要交还给系统，否则整个 App 会带着手调的亮度
-        context.findActivityOrNull()?.restoreSystemBrightness()
-        onExit()
-    }
-
-    fun seekTo(target: Long) {
-        player?.seekTo(target)
-        positionMs = target
-    }
-
-    fun seekBy(deltaMs: Long) {
-        seekTo(PlayerMath.seekTarget(positionMs, deltaMs, durationMs))
-        val seconds = (deltaMs / 1000).toInt()
-        showHud(
-            headline = "${if (seconds >= 0) "+" else ""}$seconds 秒",
-            detail = "${formatTime(positionMs)}  /  ${if (durationMs > 0) formatTime(durationMs) else "--:--"}",
-            delta = seconds,
-        )
-        // 快进/快退只打 HUD，不亮控制条。
-        // 亮起来的话，第一次左右键是快进、第二次左右键就变成了"在按钮间移动"，
-        // 同一个键在连按时换含义，遥控器上根本预判不到下一步会怎样。
-        touch()
-    }
-
-    /**
-     * @param language 关掉字幕时忽略；开启时非空则让播放器优先选这个语言的文本轨。
-     *   Media3 里没有"直接指定第 N 条文本轨"的公开入口，语言偏好是唯一稳的做法
-     *   （同语言多轨会取第一条，可以接受）。
-     */
-    fun toggleSubtitle(enabled: Boolean, language: String? = null) {
-        subtitleEnabled = enabled
-        if (!enabled) embeddedSubtitleLanguage = null
-        player?.let { exo ->
-            var params = exo.trackSelectionParameters
-                .buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
-            if (enabled && !language.isNullOrBlank()) {
-                params = params.setPreferredTextLanguage(language)
-                embeddedSubtitleLanguage = language
-            }
-            exo.trackSelectionParameters = params.build()
-        }
-    }
-
-    // 控制条上的文字：清晰度优先用解码器的真实轨道高度，没有才退回 resolve 的标签
-    val qualityText = if (renderedHeight > 0) "${renderedHeight}p" else state.qualityLabel
-    val speedText = formatSpeed(speed)
-    val aspectText = ASPECT_LABELS[aspectIndex]
-
-    // 哪些按钮该出现、按什么顺序、写什么字，全在 PlayerOsd 里（纯函数，有测试）
-    val osdFlags = OsdFlags(
-        playing = playWhenReady,
-        hasSubtitles = state.subtitles.isNotEmpty() || state.subtitleDocuments.isNotEmpty(),
-        subtitleOn = customSubtitleIndex >= 0 || (subtitleEnabled && state.subtitles.isNotEmpty()),
-        hasDanmaku = state.danmaku.isNotEmpty(),
-        danmakuEnabled = state.danmakuEnabled,
-    )
-
-    val actions = osdActions(
-        flags = osdFlags,
-        playing = playWhenReady,
-        qualityText = qualityText,
-        speedText = speedText,
-        aspectText = aspectText,
-    ) { slot ->
-        when (slot) {
-            OsdSlot.PlayPause -> togglePlay()
-            OsdSlot.Quality -> openPanel(Panel.Quality)
-            OsdSlot.Speed -> openPanel(Panel.Speed)
-            OsdSlot.DanmakuToggle -> vm.setDanmakuEnabled(!state.danmakuEnabled)
-            OsdSlot.More -> openPanel(Panel.More)
-            OsdSlot.Exit -> saveAndExit()
-        }
-    }
-
-    val panelEntries = buildPanelEntries(
-        panel = panel ?: Panel.More,
-        player = player,
-        state = state,
-        speed = speed,
-        aspectIndex = aspectIndex,
-        subtitleEnabled = subtitleEnabled,
-        customSubtitleIndex = customSubtitleIndex,
-        embeddedSubtitleLanguage = embeddedSubtitleLanguage,
-        flags = osdFlags,
-        onCandidate = vm::selectCandidate,
-        onSpeed = { value ->
-            speed = value
-            player?.setPlaybackSpeed(value)
-        },
-        onSubtitleOff = {
-            toggleSubtitle(false)
-            customSubtitleIndex = -1
-        },
-        onSubtitleCustom = { index ->
-            customSubtitleIndex = index
-            // 自绘字幕和播放器内嵌字幕不能同时开，否则一段话会画两遍
-            toggleSubtitle(false)
-        },
-        onSubtitleEmbedded = { language ->
-            customSubtitleIndex = -1
-            toggleSubtitle(true, language)
-        },
-        onDanmakuFont = vm::setDanmakuFontScale,
-        onDanmakuOpacity = vm::setDanmakuOpacity,
-        onDanmakuArea = vm::setDanmakuAreaRatio,
-        onAspect = { aspectIndex = it },
-        onOpenPanel = { panel = it },
-        onClosePanel = { panel = null },
-    ).takeIf { panel != null }.orEmpty()
-
-    val actionsRef = rememberUpdatedState(actions)
-    val panelEntriesRef = rememberUpdatedState(panelEntries)
-
-    var tickCount by remember { mutableIntStateOf(0) }
-
     // 换集/重试时重新回到"还没画面"的状态
-    LaunchedEffect(state.index, state.attempt) { hasFrame = false }
+    LaunchedEffect(state.index, state.attempt) { page.hasFrame = false }
 
     PlayerEngine(
         candidate = state.candidate,
@@ -304,180 +98,99 @@ fun PlayerScreen(
         isLive = state.isLive,
         title = request.title,
         restartKey = Triple(state.index, state.attempt, state.loading),
-        endedState = { ended },
-        onPlayer = { exo -> player = exo },
-        onTick = { exo ->
-            positionMs = exo.currentPosition.coerceAtLeast(0)
-            bufferedMs = exo.bufferedPosition
-            if (exo.duration > 0) durationMs = exo.duration
-            playWhenReady = exo.playWhenReady
-            // videoFormat 在部分软解路径上一直是 null，videoSize 才是"真实出画尺寸"，
-            // 弹幕要限制在画面内就得靠它
-            val size = exo.videoSize
-            if (size.width > 0 && size.height > 0) {
-                renderedWidth = size.width
-                renderedHeight = size.height
-            }
-            buffering = exo.playbackState == Player.STATE_BUFFERING
-            vm.updatePosition(positionMs)
-            tickCount++
-            // 每 10 秒（20 个节拍）落一次盘，避免频繁写文件
-            if (tickCount % 20 == 0) vm.saveProgress(positionMs, durationMs)
-        },
-        onPlaybackState = { playbackState -> buffering = playbackState == Player.STATE_BUFFERING },
-        onPausedWhileReady = { controlsVisible = true },
-        onFirstFrame = { hasFrame = true },
+        endedState = { page.ended },
+        onPlayer = { exo -> page.player = exo },
+        onTick = page::onTick,
+        onPlaybackState = page::onPlaybackState,
+        onPausedWhileReady = { page.controlsVisible = true },
+        onFirstFrame = { page.hasFrame = true },
         onError = vm::onFailure,
-        onEnded = {
-            vm.markFinished(durationMs)
-            val next = vm.nextRequest()
-            if (next != null) {
-                onPlayNext(next)
-            } else {
-                // 单集视频：接上相关推荐，做到"看完这条继续看下一条"，
-                // 而不是黑屏停住让用户自己按键。设置里关掉连播就直接给结果页。
-                val follow = vm.autoplayTarget()
-                if (follow != null) {
-                    showHud(headline = follow.title, detail = "连播")
-                    onSwitch(follow)
-                } else {
-                    ended = true
-                    controlsVisible = true
-                }
-            }
-        },
+        onEnded = page::onEnded,
     )
 
-    val latestPosition by rememberUpdatedState(positionMs)
-    val latestDuration by rememberUpdatedState(durationMs)
+    // 离开播放页时把进度再落一次：onTick 每 10 秒才写，退出前那几秒不能丢
     DisposableEffect(Unit) {
-        onDispose { vm.saveProgress(latestPosition, latestDuration) }
+        onDispose { vm.saveProgress(page.positionMs, page.durationMs) }
     }
 
     // 遥控器统一入口：所有按键先过这里，不依赖任何 Compose 焦点节点
     DisposableEffect(Unit) {
         val handler: (Int, Int) -> Boolean = handler@{ keyCode, action ->
-            val current = actionsRef.value
-            val entries = panelEntriesRef.value
-            // 判定全在 PlayerKeyRouter 里（纯函数、有单测）；这里只负责把结果落成状态与播放动作
-            val result = PlayerKeyRouter.route(
-                key = remoteKeyOf(keyCode),
-                state = PlayerKeyState(
-                    controlsVisible = controlsVisible,
-                    panelOpen = panel != null,
-                    panelIndex = panelIndex,
-                    panelCount = entries.size,
-                    controlIndex = controlIndex,
-                    controlCount = current.size,
-                    hotCount = if (state.isLive) 0 else state.hotMoments.size,
-                    hotIndex = hotIndex,
-                    onHotRow = onHotRow,
-                ),
-                actionDown = action == android.view.KeyEvent.ACTION_DOWN,
-            )
-            if (!result.consumed) return@handler false
-            controlsVisible = result.state.controlsVisible
-            if (!result.state.panelOpen && panel != null) panel = null
-            panelIndex = result.state.panelIndex
-            controlIndex = result.state.controlIndex
-            hotIndex = result.state.hotIndex
-            onHotRow = result.state.onHotRow
-            if (result.interacted) touch()
-            when (val command = result.command) {
-                PlayerCommand.TogglePlay -> togglePlay()
-                is PlayerCommand.Seek -> seekBy(command.deltaMs)
-                is PlayerCommand.PickPanelItem -> entries.getOrNull(command.index)?.onPick()
-                is PlayerCommand.ClickControl -> current.getOrNull(command.index)?.onClick()
-                is PlayerCommand.SwitchVideo -> switchVideo(command.delta)
-                is PlayerCommand.JumpHot -> state.hotMoments.getOrNull(command.index)?.let {
-                    seekTo(it.startMs)
-                    controlsVisible = true
-                    // 跳完必须给个回声：电视上画面一变就是"刚才那一下生效了"，
-                    // 但用户不知道跳到了哪儿；中央胶囊顺手报一下时间点。
-                    showHud(headline = "高能 · ${formatTime(it.startMs)}", detail = "这一段 ${it.count} 条弹幕")
-                }
-                null -> Unit
-            }
-            true
+            page.handleKey(keyCode, action)
         }
         TvKeyBus.handler = handler
         onDispose { if (TvKeyBus.handler === handler) TvKeyBus.handler = null }
     }
 
     // 只在「正在播放 + 没有面板 + 5 秒无操作」时自动收起控制条；判定在 ControlsAutoHide 里（可测）
-    LaunchedEffect(controlsVisible, playWhenReady, panel) {
-        if (!controlsVisible || panel != null || !playWhenReady) return@LaunchedEffect
+    LaunchedEffect(page.controlsVisible, page.playWhenReady, page.panel) {
+        if (!page.controlsVisible || page.panel != null || !page.playWhenReady) return@LaunchedEffect
         delay(ControlsAutoHide.IDLE_MS)
         if (
             ControlsAutoHide.shouldHide(
                 nowMs = System.currentTimeMillis(),
-                lastInteractionMs = lastInteraction,
-                controlsVisible = controlsVisible,
-                panelOpen = panel != null,
-                playing = playWhenReady,
+                lastInteractionMs = page.lastInteraction,
+                controlsVisible = page.controlsVisible,
+                panelOpen = page.panel != null,
+                playing = page.playWhenReady,
             )
         ) {
-            controlsVisible = false
+            page.controlsVisible = false
         }
     }
 
-    // 标题兜底：从 intent 直达 / 重试 / 换集进来时，state.title 可能短暂为空，
-    // 顶栏就会只剩一个「| 720p」，像拼装漏了一块。记住最近一次非空标题，不用空的覆盖。
-    var shownTitle by remember { mutableStateOf("") }
     LaunchedEffect(state.title, request.title) {
         val next = state.title.ifBlank { request.title }
-        if (next.isNotBlank()) shownTitle = next
+        if (next.isNotBlank()) page.shownTitle = next
     }
 
-    // 快进/音量提示 1.4s 后一律收掉。
-    // 以前只在播放中才收：暂停着拖一次进度，那个「+11 秒」会一直钉在画面中央，
-    // 真机上看起来像卡死了。暂停时该留的是控制条，不是这枚一次性提示。
-    LaunchedEffect(hudKey) {
-        if (hudText != null) {
+    // 快进/音量提示 1.4s 后一律收掉。以前只在播放中才收：暂停着拖一次进度，
+    // 那枚「+11 秒」会一直钉在画面中央，真机上看起来像卡死了。
+    LaunchedEffect(page.hudKey) {
+        if (page.hudText != null) {
             delay(1400)
-            hudText = null
+            page.hudText = null
         }
     }
 
     // 进播放页先给一次按键说明：电视上没有任何教程，按键就是唯一入口。
     LaunchedEffect(Unit) {
-        showHud("← → 快退 / 快进", "确认键叫出控制条 · ↑ ↓ 换视频 · 返回键退出")
+        page.showHud("← → 快退 / 快进", "确认键叫出控制条 · ↑ ↓ 换视频 · 返回键退出")
     }
 
-    LaunchedEffect(panel) {
-        if (panel != null) {
-            val current = panelEntries.indexOfFirst { it.selected }
-            panelIndex = if (current >= 0) current else 0
+    // 面板一打开就把选中项对齐到当前值（倍速 1.5x、字幕「开」），否则光标总停在第一项
+    LaunchedEffect(page.panel) {
+        if (page.panel != null) {
+            val picked = page.panelEntries(state).indexOfFirst { it.selected }
+            page.panelIndex = if (picked >= 0) picked else 0
         }
     }
 
-    // 返回键和遥控器走同一套判定，避免两处规则漂移（一处改了另一处忘了）
-    // 返回键语义：面板开着 → 关面板；否则 → 直接退出播放。
-    // 以前的实现在「控制条可见」时只是把控制条收起来，用户按了返回画面还在放，
-    // 观感就是"返回键没反应"，只能再按一次。电视和遥控器上这都是最容易让人恼火的一类。
+    val actions = page.actions(state)
+    // 面板没开就不构建条目：它要遍历清晰度轨道，每 500ms 的播放节拍都白算一次
+    val panelEntries = if (page.panel != null) page.panelEntries(state) else emptyList()
+
+    // 返回键：面板开着 → 关面板；否则 → 直接退出播放。
+    // 以前"控制条可见"时只是把控制条收起来，用户按了返回画面还在放，观感就是"返回键没反应"。
     BackHandler {
-        if (panel != null) {
-            panel = null
-        } else {
-            saveAndExit()
-        }
+        if (page.panel != null) page.closePanel() else page.saveAndExit()
     }
 
     val gestureModifier = rememberPlayerGestures(
         GestureHost(
-            player = { player },
-            positionMs = { positionMs },
-            durationMs = { durationMs },
-            speed = { speed },
-            controlsVisible = { controlsVisible },
-            onControlsVisible = { controlsVisible = it },
-            onInteraction = { touch() },
-            onSeekBy = { seekBy(it) },
-            onSeekTo = { seekTo(it) },
-            onTogglePlay = { togglePlay() },
-            onExit = { saveAndExit() },
-            onHud = { headline, detail, delta -> showHud(headline, detail, delta) },
-            onHudClear = { hudText = null },
+            player = { page.player },
+            positionMs = { page.positionMs },
+            durationMs = { page.durationMs },
+            speed = { page.speed },
+            controlsVisible = { page.controlsVisible },
+            onControlsVisible = { page.controlsVisible = it },
+            onInteraction = { page.touch() },
+            onSeekBy = { page.seekBy(it) },
+            onSeekTo = { page.seekTo(it) },
+            onTogglePlay = { page.togglePlay() },
+            onExit = { page.saveAndExit() },
+            onHud = { headline, detail, delta -> page.showHud(headline, detail, delta) },
+            onHudClear = { page.hudText = null },
         ),
     )
 
@@ -487,8 +200,8 @@ fun PlayerScreen(
             .background(Color.Black),
     ) {
         PlayerSurface(
-            player = player,
-            aspectIndex = aspectIndex,
+            player = page.player,
+            aspectIndex = page.aspectIndex,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -500,61 +213,58 @@ fun PlayerScreen(
                 .then(gestureModifier),
         )
 
-        val customSubtitle = state.subtitleDocuments.getOrNull(customSubtitleIndex)
+        val customSubtitle = state.subtitleDocuments.getOrNull(page.customSubtitleIndex)
         if (customSubtitle != null && state.error == null) {
             SubtitleLayer(
                 document = customSubtitle,
-                positionProvider = { player?.currentPosition ?: 0L },
+                positionProvider = { page.player?.currentPosition ?: 0L },
             )
         }
 
         if (state.danmakuEnabled && state.danmaku.isNotEmpty() && state.error == null) {
             DanmakuOverlay(
                 comments = state.danmaku,
-                positionProvider = { player?.currentPosition ?: 0L },
+                positionProvider = { page.player?.currentPosition ?: 0L },
                 fontScale = state.danmakuFontScale,
                 opacity = state.danmakuOpacity,
                 areaRatio = state.danmakuAreaRatio,
-                videoWidth = renderedWidth,
-                videoHeight = renderedHeight,
-                fit = aspectIndex == 0,
+                videoWidth = page.renderedWidth,
+                videoHeight = page.renderedHeight,
+                fit = page.aspectIndex == 0,
             )
         }
 
         if (state.loading) LoadingPane(label = "正在解析播放地址…")
 
-        // 首帧之前：居中转圈（这时候确实什么都没有）。首帧之后：缩成左下角一枚小胶囊，
-        // 只在真的在等数据时出现，既不挡画面也不制造"卡死"的错觉。
-        // 判定用 renderedHeight 而不是"播放位置前进"：软解时音频时钟会先跑起来，
-        // 位置在走、画面还没出来，那时候角落一枚小胶囊配全黑画面，看起来就像挂了。
-        if (buffering && !state.loading && state.error == null && hudText == null) {
-            if (!hasFrame) {
+        // 首帧之前：居中转圈（这时候确实什么都没有）。首帧之后：缩成左下一枚小胶囊，
+        // 只在真的等数据时出现，既不挡画面也不制造"卡死"错觉。
+        if (page.buffering && !state.loading && state.error == null && page.hudText == null) {
+            if (!page.hasFrame) {
                 LoadingPane(label = "正在缓冲…")
             } else {
                 BufferingPill(
                     Modifier
                         .align(Alignment.BottomStart)
-                        // 108dp 时正好压在进度条左侧的时间码上，「01:03」和「缓冲中」叠成一团。
-                        // 抬到 210dp：落在底栏之上、画面之内，靠左下角，不遮挡任何控件。
+                        // 108dp 时正好压在进度条左侧的时间码上；210dp 落在底栏之上、画面之内
                         .padding(start = 48.dp, bottom = 210.dp),
                 )
             }
         }
 
-        if (ended && state.error == null) {
+        if (page.ended && state.error == null) {
             EndedOverlay(
                 isLive = state.isLive,
                 onReplay = {
-                    ended = false
+                    page.ended = false
                     if (state.isLive) {
-                        // 直播的地址是一次性的，必须重新 resolve，不能复用旧 url
+                        // 直播地址是一次性的，必须重新 resolve，不能复用旧 url
                         vm.load()
                     } else {
-                        seekTo(0)
-                        player?.play()
+                        page.seekTo(0)
+                        page.player?.play()
                     }
                 },
-                onExit = { saveAndExit() },
+                onExit = { page.saveAndExit() },
             )
         }
 
@@ -568,73 +278,67 @@ fun PlayerScreen(
             }
         }
 
-        // 顶部信息条与底部控制条各自锚定上下边缘。以前这里是 Column + Spacer(weight)，
-        // 一旦内容测量超出视口，底栏会被整体推出屏幕（左上角只剩半个图标那种）。
-        // 现在两者互不影响，任何高度下都不会被对方挤出去。
+        // 顶部信息条与底部控制条各自锚定上下边缘：以前是 Column + Spacer(weight)，
+        // 内容一旦超出视口底栏就被整体推出屏幕；现在两者互不影响。
         AnimatedVisibility(
-            visible = controlsVisible && state.error == null,
+            visible = page.controlsVisible && state.error == null,
             modifier = Modifier.align(Alignment.TopStart),
             enter = fadeIn() + slideInVertically { -it / 4 },
             exit = fadeOut() + slideOutVertically { -it / 4 },
         ) {
             TopBar(
-                title = shownTitle,
-                qualityLabel = qualityText,
+                title = page.shownTitle,
+                qualityLabel = page.qualityText(state),
                 isLive = state.isLive,
             )
         }
 
         AnimatedVisibility(
-            visible = controlsVisible && state.error == null,
+            visible = page.controlsVisible && state.error == null,
             modifier = Modifier.align(Alignment.BottomStart),
             enter = fadeIn() + slideInVertically { it / 4 },
             exit = fadeOut() + slideOutVertically { it / 4 },
         ) {
             BottomBar(
                 actions = actions,
-                selectedIndex = controlIndex,
-                selectedHotIndex = if (onHotRow) hotIndex else -1,
-                positionMs = positionMs,
-                durationMs = durationMs,
-                bufferedMs = bufferedMs,
+                selectedIndex = page.controlIndex,
+                selectedHotIndex = if (page.onHotRow) page.hotIndex else -1,
+                positionMs = page.positionMs,
+                durationMs = page.durationMs,
+                bufferedMs = page.bufferedMs,
                 live = state.isLive,
                 hotMoments = state.hotMoments,
                 onJumpTo = { target ->
-                    seekTo(target)
-                    controlsVisible = true
-                    touch()
-                    showHud(headline = "高能 · ${formatTime(target)}", detail = "已跳到弹幕最密处")
+                    val count = state.hotMoments.firstOrNull { it.startMs == target }?.count
+                    page.jumpHot(target, count)
+                    page.touch()
                 },
                 onSeek = { target ->
-                    seekTo(target)
-                    touch()
+                    page.seekTo(target)
+                    page.touch()
                 },
             )
         }
 
-        // 播放页不放常驻返回胶囊：遥控器/系统的返回键就是退出，触屏用户点画面唤出控制条、
-        // 底栏最后一格也是「退出」。左上角那枚圆钮在手机上和状态栏、弹幕挤在一起，
-        // 又挡焦点（进片时它先抢到焦点，按一下确定就退出），去掉更干净。
+        // 播放页不放常驻返回胶囊：遥控器/系统的返回键就是退出，触屏用户点画面唤控制条、
+        // 底栏最后一格也是「退出」。左上角那枚圆钮在手机上会和状态栏、弹幕挤在一起。
         PlayerHud(
-            headline = hudHeadline,
-            detail = hudLastText,
-            delta = hudDelta,
-            visible = hudText != null,
+            headline = page.hudHeadline,
+            detail = page.hudLastText,
+            delta = page.hudDelta,
+            visible = page.hudText != null,
             modifier = Modifier
                 .align(Alignment.Center)
                 .offset(y = (-28).dp),
         )
 
-        panel?.let { current ->
+        page.panel?.let { current ->
             PanelOverlay(
                 panel = current,
                 entries = panelEntries,
-                selectedIndex = panelIndex,
+                selectedIndex = page.panelIndex,
                 touch = LocalInputMode.current == InputMode.Touch,
-                onDismiss = {
-                    panel = null
-                    touch()
-                },
+                onDismiss = { page.closePanel() },
             )
         }
     }

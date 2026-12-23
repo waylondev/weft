@@ -364,20 +364,7 @@ fun WeftRoot(
                             backStack.add(Destination.Search)
                         },
                         onOpen = { openDetail(it) },
-                        onResume = { item ->
-                            val position = ((item.durationMs ?: 0L) * (item.progress ?: 0f)).toLong()
-                            play(
-                                PlayerRequest(
-                                    mediaId = item.id,
-                                    episodeId = item.episodeId,
-                                    title = composeTitle(cleanMediaTitle(item.title), item.subtitle),
-                                    mediaTitle = cleanMediaTitle(item.title),
-                                    episodeTitle = item.subtitle?.takeIf { !isGenericEpisodeTitle(it) },
-                                    coverUrl = item.backdropUrl ?: item.posterUrl,
-                                    positionMs = position,
-                                ),
-                            )
-                        },
+                        onResume = { item -> play(requestOf(item)) },
                     )
                 }
 
@@ -418,20 +405,7 @@ fun WeftRoot(
                         reselectTick = mineReselectTick,
                         onOpenLibrary = { push(Destination.Library) },
                         onOpen = { openDetail(it) },
-                        onResume = { item ->
-                            val position = ((item.durationMs ?: 0L) * (item.progress ?: 0f)).toLong()
-                            play(
-                                PlayerRequest(
-                                    mediaId = item.id,
-                                    episodeId = item.episodeId,
-                                    title = composeTitle(cleanMediaTitle(item.title), item.subtitle),
-                                    mediaTitle = cleanMediaTitle(item.title),
-                                    episodeTitle = item.subtitle?.takeIf { !isGenericEpisodeTitle(it) },
-                                    coverUrl = item.backdropUrl ?: item.posterUrl,
-                                    positionMs = position,
-                                ),
-                            )
-                        },
+                        onResume = { item -> play(requestOf(item)) },
                     )
                 }
 
@@ -442,21 +416,7 @@ fun WeftRoot(
                     LibraryScreen(
                         vm = vm,
                         onOpen = { openDetail(it) },
-                        onResume = { item ->
-                            // 带进度的卡片直接续播：历史/稍后再看点一下就接着上次的位置
-                            val position = ((item.durationMs ?: 0L) * (item.progress ?: 0f)).toLong()
-                            play(
-                                PlayerRequest(
-                                    mediaId = item.id,
-                                    episodeId = item.episodeId,
-                                    title = composeTitle(cleanMediaTitle(item.title), item.subtitle),
-                                    mediaTitle = cleanMediaTitle(item.title),
-                                    episodeTitle = item.subtitle?.takeIf { !isGenericEpisodeTitle(it) },
-                                    coverUrl = item.backdropUrl ?: item.posterUrl,
-                                    positionMs = position,
-                                ),
-                            )
-                        },
+                        onResume = { item -> play(requestOf(item)) },
                         onLogin = {
                             // 登录页挂在设置下：这里直接把整条链路压栈，返回时回到库
                             push(Destination.Account)

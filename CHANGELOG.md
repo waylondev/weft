@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.62.1 — 播放页与首页拆到"改一类问题只需要读一个文件"
+
+1. **`PlayerScreen` 641 → 345 行，状态与命令搬到 `PlayerController`**：
+   遥控器落点、HUD 文案、进度落盘、换集、字幕轨切换这些"按一下会发生什么"原来是组合函数里的
+   十几个局部 `fun`，只能被同一段组合代码调用，按键路由没法单独出去。现在它们是
+   `PlayerController` 的方法，页面只剩排版与装配（`PlayerEngine` / 手势层 / 三层控件）。
+   按键处理顺带简化：每次按键按当前状态现算按钮表，删掉两份 `rememberUpdatedState`。
+2. **`PlayerChrome` 742 行拆成四个**：`PlayerTopBar`（标题胶囊 + 缓冲小胶囊）、
+   `PlayerPanels`（面板 + 倍速/画面/弹幕档位常量 + `OsdAction`/`PanelEntry`）、
+   `PlayerChrome`（底栏 + 进度条 + 按钮）、`PlayerFormat`（时间与倍速的显示形态）。
+   原来那个文件里躺着 60 多个从播放页复制过来的 import（media3、AndroidView、viewModel…），
+   一个都没用上，这次一并没了。
+3. **`HomeScreen` 592 行拆成四个**：`HomeScreen`（骨架）、`HomeChrome`（顶栏 + 片单 chip）、
+   `HomeContent`（内容墙 + 骨架屏 + 胶囊）、`HomeWall`（继续观看行 + 源健康条）。
+4. **删掉三处重复拼装**：`WeftRoot` 里"首页继续观看 / 我的 / 我的库"三处各自手写了一遍
+   `PlayerRequest(...)` 和 `position = durationMs * progress`，而同一个文件里早就有
+   `requestOf(item)`；三处改成 `play(requestOf(item))`。这是"同一件事两个写法"最容易漂移的地方
+   ——以前「继续观看」和详情页就是这么分叉的。
+5. **HUD 的「当前位置 / 总时长」收成 `formatRange()`**：快进 HUD 与手势拖动 HUD 各写一份，
+   两边的占位符和空格数已经不一样了。
+
 ## 0.62.0 — 宿主不再认识 B 站；搜索页从 903 行拆成四块
 
 1. **登录态抽成中立接口 `AccountProvider`（core/provider-api）**：扫码四态、昵称头像、凭证交给宿主落盘，
