@@ -19,9 +19,11 @@ class HomeTabsTest {
         FeedSection(key = key, title = title, items = emptyList(), providerId = "bili")
 
     @Test
-    fun `popular is the recommend feed even with a provider prefix`() {
-        assertTrue(HomeTabs.isRecommend(section("bili/popular", "哔哩哔哩 · 热门")))
-        assertTrue(HomeTabs.isRecommend(section("popular", "热门")))
+    fun `recommend feed is recommend, never popular`() {
+        assertTrue(HomeTabs.isRecommend(section("bili/recommend", "推荐")))
+        assertTrue(HomeTabs.isRecommend(section("recommend", "推荐")))
+        // 热门是全站同一张榜，不是"给你挑的"——不许拿它冒充推荐
+        assertFalse(HomeTabs.isRecommend(section("bili/popular", "热门")))
         assertFalse(HomeTabs.isRecommend(section("bili/rank_all", "全站排行")))
         assertFalse(HomeTabs.isRecommend(section("bili/rank_anime", "动画排行")))
     }
@@ -29,14 +31,15 @@ class HomeTabsTest {
     @Test
     fun `recommend and hot split keeps every section`() {
         val all = listOf(
-            section("bili/popular", "哔哩哔哩 · 热门"),
+            section("bili/recommend", "推荐"),
+            section("bili/popular", "热门"),
             section("bili/rank_anime", "动画排行"),
             section("bili/rank_all", "全站排行"),
             section("playlist/playlists", "我的播单"),
         )
-        assertEquals("bili/popular", HomeTabs.recommendOf(all)?.key)
+        assertEquals("bili/recommend", HomeTabs.recommendOf(all)?.key)
         assertEquals(
-            listOf("bili/rank_anime", "bili/rank_all", "playlist/playlists"),
+            listOf("bili/popular", "bili/rank_anime", "bili/rank_all", "playlist/playlists"),
             HomeTabs.hotOf(all).map { it.key },
         )
     }
@@ -61,7 +64,8 @@ class HomeTabsTest {
     }
 
     @Test
-    fun `no popular section means no recommend feed`() {
-        assertNull(HomeTabs.recommendOf(listOf(section("playlist/playlists", "我的播单"))))
+    fun `no recommend section means no recommend feed`() {
+        // 拿不到推荐就空着，不拿热门顶——顶上去用户看到的是别人的榜单
+        assertNull(HomeTabs.recommendOf(listOf(section("bili/popular", "热门"), section("playlist/playlists", "我的播单"))))
     }
 }

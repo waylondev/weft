@@ -97,24 +97,29 @@ fun HomeScreen(
         return
     }
 
-    val recommend = remember(state.sections) { HomeTabs.recommendOf(state.sections) }
-    val hot = remember(state.sections) { HomeTabs.hotOf(state.sections) }
+    // chip 与页签永远按"骨架"画：还没取到内容的分区也得在，否则用户会以为它没了。
+    val tabs = remember(state.tabs, state.sections) {
+        if (state.tabs.isNotEmpty()) state.tabs else state.sections
+    }
+    val recommendKey = remember(tabs) { HomeTabs.recommendOf(tabs)?.key }
+    val hot = remember(tabs) { HomeTabs.hotOf(tabs) }
     val hotKey = state.hotKey.ifBlank { hot.firstOrNull()?.key.orEmpty() }
-    val hotSection = hot.firstOrNull { it.key == hotKey } ?: hot.firstOrNull()
     val showHot = state.topTab == 1
-    // 「推荐」没有内容时（只启用了播单之类的源）退回第一个分区，别给一屏空白。
-    val section = if (showHot) hotSection else (recommend ?: hotSection)
-    val gridState = vm.gridState(section?.key ?: HomeTabs.RECOMMEND)
+    // 选中的 key 决定"现在该看哪一区"；内容按 key 去 sections 里取，取不到就是还没回来。
+    val chosenKey = if (showHot) hotKey else recommendKey.orEmpty()
+    val section = state.sections.firstOrNull { it.key == chosenKey }
+    val sectionLoading = chosenKey.isNotEmpty() && chosenKey in state.loadingSections ||
+        (section == null && chosenKey.isNotEmpty() && !state.loading)
+    val gridState = vm.gridState(chosenKey.ifEmpty { HomeTabs.RECOMMEND })
 
     // 换页签 / 换分区要回顶：用户选「动画」是来看动画的，不该继承上一段的滚动位置。
     // 但"进详情再返回"不能回顶（gridState 挂在 VM 上），所以只在 key 真的变了时才滚。
     var lastKey by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(section?.key) {
-        val key = section?.key
-        if (key != null && lastKey != null && key != lastKey) {
+    LaunchedEffect(chosenKey) {
+        if (chosenKey.isNotEmpty() && lastKey != null && chosenKey != lastKey) {
             runCatching { gridState.scrollToItem(0) }
         }
-        lastKey = key
+        lastKey = chosenKey
     }
     LaunchedEffect(reselectTick) {
         if (reselectTick > 0) runCatching { gridState.scrollToItem(0) }
@@ -129,7 +134,7 @@ fun HomeScreen(
     // 停在顶部页签的话，用户得先摸方向键才能开始，这是"打开就能用"和"打开还要找"的区别。
     // 数据是异步回来的、卡片也才刚进组合，一次性 request 常打在"还没绑上"的空档里，
     // 而且失败会被静默吞掉——所以重试几次，谁先成功谁算。
-    LaunchedEffect(section?.key, showContinue) {
+    LaunchedEffect(chosenKey, showContinue) {
         if (section == null && !showContinue) return@LaunchedEffect
         repeat(6) { attempt ->
             delay(if (attempt == 0) 400L else 300L)
@@ -150,7 +155,7 @@ fun HomeScreen(
             if (showHot && hot.isNotEmpty()) {
                 ChipRow(
                     sections = hot,
-                    selectedKey = section?.key.orEmpty(),
+                    selectedKey = chosenKey,
                     onSelect = vm::selectHotKey,
                     compact = shortViewport,
                 )
@@ -163,7 +168,13 @@ fun HomeScreen(
                 onOpen = onOpen,
                 gridState = gridState,
                 firstCardRequester = firstCardRequester,
-                loadingMore = section != null && section.key in state.loadingMore,
+                loadingMore = chosenKey in state.loadingMore,
+                loadingSection = sectionLoading,
+                emptyHint = if (!showHot && recommendKey == null) {
+                    "这个源没有推荐流，去「热门」按分区看"
+                } else {
+                    "这个分区暂时没有内容"
+                },
                 onLoadMore = { section?.let { vm.loadMore(it.key) } },
                 error = state.error,
                 onRetry = vm::refresh,
@@ -257,6 +268,9 @@ private fun HomeContent(
     gridState: LazyGridState,
     firstCardRequester: FocusRequester?,
     loadingMore: Boolean,
+    /** 这一屏的第一页还在路上。 */
+    loadingSection: Boolean = false,
+    emptyHint: String = "这个分区暂时没有内容",
     onLoadMore: () -> Unit,
     error: String?,
     onRetry: () -> Unit,
@@ -315,14 +329,23 @@ private fun HomeContent(
                 }
             }
 
-            if (items.isEmpty() && section != null) {
+            if (items.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "这个分区暂时没有内容",
-                            style = WeftType.Body,
-                            color = WeftColors.TextSecondary,
-                        )
+                        // 正在取第一页时不能说"没有内容"——那句话会让人直接退出去。
+                        if (loadingSection) {
+                            Text(
+                                text = "正在加载…",
+                                style = WeftType.Body,
+                                color = WeftColors.TextSecondary,
+                            )
+                        } else {
+                            Text(
+                                text = emptyHint,
+                                style = WeftType.Body,
+                                color = WeftColors.TextSecondary,
+                            )
+                        }
                     }
                 }
             }

@@ -8,6 +8,7 @@ import dev.waylon.weft.core.model.MediaComment
 import dev.waylon.weft.core.model.Episode
 import dev.waylon.weft.core.model.FeedPage
 import dev.waylon.weft.core.model.FeedSection
+import dev.waylon.weft.core.model.FeedSectionRef
 import dev.waylon.weft.core.model.MediaDetail
 import dev.waylon.weft.core.model.DanmakuComment
 import dev.waylon.weft.core.model.MediaId
@@ -58,19 +59,82 @@ class BiliProvider(
      * 行数给到 8 行：云视听那类应用首页之所以"有东西可看"，靠的就是行数够，
      * 三行以内滑两下就到底，用户会觉得这个应用没内容。
      */
-    private val sections: List<Triple<String, String, suspend () -> List<MediaItem>>> = listOf(
-        // 首屏一行只要 PAGE_SIZE 条：滑到底时由 sectionPage 接着补，
-        // 一次性抓 30–40 条只会让首屏更慢、内存更胖，而用户通常只看前十条。
-        Triple("popular", "哔哩哔哩 · 热门", { api.popular(ps = PAGE_SIZE, pn = 1).map(::toItem) }),
-        Triple("rank_anime", "动画排行", { api.ranking(rid = 1, ps = PAGE_SIZE).map(::toItem) }),
-        Triple("rank_film", "影视排行", { api.ranking(rid = 181, ps = PAGE_SIZE).map(::toItem) }),
-        Triple("rank_game", "游戏排行", { api.ranking(rid = 4, ps = PAGE_SIZE).map(::toItem) }),
-        Triple("rank_knowledge", "知识排行", { api.ranking(rid = 36, ps = PAGE_SIZE).map(::toItem) }),
-        Triple("rank_music", "音乐排行", { api.ranking(rid = 3, ps = PAGE_SIZE).map(::toItem) }),
-        Triple("rank_life", "生活排行", { api.ranking(rid = 160, ps = PAGE_SIZE).map(::toItem) }),
-        Triple("rank_all", "全站排行", { api.ranking(rid = 0, ps = PAGE_SIZE).map(::toItem) }),
-        Triple("live", "正在直播", { api.liveRooms(limit = 12).map(::toLiveItem) }),
+    private data class Spec(
+        val key: String,
+        val title: String,
+        /** page 从 1 开始。 */
+        val load: suspend (Int) -> List<MediaItem>,
     )
+
+    /**
+     * 分区表。**顺序就是「热门」里 chip 的顺序**（推荐是首页第一个页签，单独取）。
+     *
+     * 每一项都是"按页取"：推荐用 fresh_idx 当页码，热门用 pn，榜单和入站必刷
+     * 接口本身不给页码、只能本地切片——这些差别写在这里，上游只管"第几页"。
+     */
+    private val specs: List<Spec> = listOf(
+        // 推荐 = B 站自己的首页推荐流，不是热门榜。fresh_idx 0 起，每加一换一批。
+        Spec("recommend", "推荐", { page ->
+            api.recommend(freshIdx = page - 1, ps = PAGE_SIZE).map(::toItem)
+        }),
+        Spec("popular", "热门", { page -> popularPage(page) }),
+        Spec("precious", "入站必刷", { page -> preciousPage(page) }),
+        Spec("rank_anime", "动画排行", { page -> rankPage(rid = 1, page = page) }),
+        Spec("rank_film", "影视排行", { page -> rankPage(rid = 181, page = page) }),
+        Spec("rank_game", "游戏排行", { page -> rankPage(rid = 4, page = page) }),
+        Spec("rank_knowledge", "知识排行", { page -> rankPage(rid = 36, page = page) }),
+        Spec("rank_music", "音乐排行", { page -> rankPage(rid = 3, page = page) }),
+        Spec("rank_life", "生活排行", { page -> rankPage(rid = 160, page = page) }),
+        Spec("rank_all", "全站排行", { page -> rankPage(rid = 0, page = page) }),
+        Spec("live", "正在直播", { page ->
+            api.liveRooms(limit = PAGE_SIZE, page = page).map(::toLiveItem)
+        }),
+    )
+
+    /** 类别列表：不发网络请求，首页可以立刻把 chips 画出来。 */
+    override fun catalog(): List<FeedSectionRef> = specs.map { FeedSectionRef(it.key, it.title) }
+
+    /**
+     * 按需取一页。首页切到哪个区才抓哪个区——这也是"首屏不再等九个请求"的原因。
+     */
+    override suspend fun section(key: String, page: Int): FeedPage? {
+        val spec = specs.firstOrNull { it.key == key } ?: return null
+        val items = runCatching { spec.load(page) }
+            .onFailure { log.w { "$key p$page failed: ${it::class.simpleName} ${it.message}" } }
+            .getOrDefault(emptyList())
+        log.v { "$key p$page -> ${items.size}" }
+        return FeedPage(items = items, nextPage = if (items.size >= PAGE_SIZE) page + 1 else null)
+    }
+
+    /** 热门第 N 页；被风控时回落各榜单切片，别让"滑到底"直接断流。 */
+    private suspend fun popularPage(page: Int): List<MediaItem> {
+        val direct = runCatching { api.popular(ps = PAGE_SIZE, pn = page) }
+            .onFailure { log.w { "popular pn=$page failed: ${it::class.simpleName} ${it.message}" } }
+            .getOrDefault(emptyList())
+        if (direct.isNotEmpty()) return direct.map(::toItem)
+        log.w { "popular pn=$page 空，回落榜单切片" }
+        val offset = (page - 1) * PAGE_SIZE
+        for (rid in listOf(0, 1, 4, 36)) {
+            val all = runCatching { api.ranking(rid = rid, ps = RANK_DEPTH) }.getOrElse { emptyList() }
+            val slice = all.drop(offset).take(PAGE_SIZE)
+            if (slice.isNotEmpty()) return slice.map(::toItem)
+        }
+        return emptyList()
+    }
+
+    /** 入站必刷：接口一次给全集，按偏移量本地切。 */
+    private suspend fun preciousPage(page: Int): List<MediaItem> {
+        val all = runCatching { api.precious(ps = PRECIOUS_DEPTH) }.getOrElse { emptyList() }
+        val offset = (page - 1) * PAGE_SIZE
+        return all.drop(offset).take(PAGE_SIZE).map(::toItem)
+    }
+
+    /** 榜单：接口只给一整张榜，本地切片。 */
+    private suspend fun rankPage(rid: Int, page: Int): List<MediaItem> {
+        val all = runCatching { api.ranking(rid = rid, ps = RANK_DEPTH) }.getOrElse { emptyList() }
+        val offset = (page - 1) * PAGE_SIZE
+        return all.drop(offset).take(PAGE_SIZE).map(::toItem)
+    }
 
     /**
      * 列表页已经拿到的元信息，详情页直接复用，省一次必然 412 的 view 请求。
@@ -128,35 +192,37 @@ class BiliProvider(
 
     override suspend fun home(): List<FeedSection> {
         val now = clock()
-        val hits = sections.mapNotNull { (key, _, _) ->
-            sectionCache[key]?.takeIf { now - it.first < HOME_TTL_MS }?.second
+        val hits = specs.mapNotNull { spec ->
+            sectionCache[spec.key]?.takeIf { now - it.first < HOME_TTL_MS }?.second
         }
-        val misses = sections.filter { (key, _, _) ->
-            sectionCache[key]?.let { now - it.first < HOME_TTL_MS } != true
+        val misses = specs.filter { spec ->
+            sectionCache[spec.key]?.let { now - it.first < HOME_TTL_MS } != true
         }
         if (misses.isEmpty()) return hits
         // 分波抓取：模拟器/弱网下同一 host 的并发 TLS 握手非常贵，一次放 5 个会有一部分
         // 直接失败（B 站侧也会对突发并发返回 412）。每波 2 个、波内并发，稳定得多。
+        //
+        // 首页现在已经改成"按需取一个分区"，这条路只剩兜底（也仍被单测和别的端用着）。
         val fetched = ArrayList<FeedSection>()
         val deadline = clock() + HOME_BUDGET_MS
         for (wave in misses.chunked(2)) {
             if (clock() >= deadline) {
-                log.w { "budget out, skip ${wave.map { it.first }}" }
+                log.w { "budget out, skip ${wave.map { it.key }}" }
                 break
             }
             fetched += coroutineScope {
-                wave.map { (key, title, loader) ->
+                wave.map { spec ->
                     async {
-                        val videos = withTimeoutOrNull(SECTION_TIMEOUT_MS) {
-                            runCatching { loader() }
-                                .onFailure { log.w { "$key failed: ${it::class.simpleName} ${it.message}" } }
+                        val items = withTimeoutOrNull(SECTION_TIMEOUT_MS) {
+                            runCatching { spec.load(1) }
+                                .onFailure { log.w { "${spec.key} failed: ${it::class.simpleName} ${it.message}" } }
                                 .getOrElse { emptyList() }
                         } ?: run {
-                            log.w { "$key timeout" }
+                            log.w { "${spec.key} timeout" }
                             emptyList()
                         }
-                        log.v { "$key -> ${videos.size}" }
-                        if (videos.isEmpty()) null else FeedSection(key, title, videos, providerId = ID)
+                        log.v { "${spec.key} -> ${items.size}" }
+                        if (items.isEmpty()) null else FeedSection(spec.key, spec.title, items, providerId = ID)
                     }
                 }.awaitAll().filterNotNull()
             }
@@ -165,7 +231,7 @@ class BiliProvider(
         val merged = LinkedHashMap<String, FeedSection>()
         hits.forEach { merged[it.key] = it }
         fetched.forEach { merged[it.key] = it }
-        return sections.mapNotNull { merged[it.first] }
+        return specs.mapNotNull { merged[it.key] }
     }
 
     /**
@@ -177,53 +243,7 @@ class BiliProvider(
     override suspend fun sectionPage(sectionKey: String, page: Int): FeedPage {
         if (page < 2) return FeedPage(emptyList())
         // 兼容两种写法：`popular`（源内）与 `bili/popular`（聚合层加了前缀）。
-        val key = sectionKey.substringAfterLast('/')
-        val offset = (page - 1) * PAGE_SIZE
-        return when (key) {
-            "popular" -> {
-                val direct = runCatching { api.popular(ps = PAGE_SIZE, pn = page) }
-                    .onFailure { log.w { "popular pn=$page failed: ${it::class.simpleName} ${it.message}" } }
-                    .getOrDefault(emptyList())
-                if (direct.isNotEmpty()) {
-                    log.v { "popular pn=$page -> ${direct.size}" }
-                    FeedPage(direct.map(::toItem), nextPage = page + 1)
-                } else {
-                    // 热门分页被风控时不能就此断流：退到各榜单切片，滑到底仍有内容。
-                    // 榜单接口没有页码，只能在本地切，所以一次取够长。
-                    log.w { "popular pn=$page 空，回落榜单切片" }
-                    rankingSlice(offset)
-                }
-            }
-            // 直播也要能往下翻：原来这里没有 live 分支，滑到第十二张就直接断流，
-            // 用户以为"直播就这几个"。按首页推荐位翻页，拿满一页就说明还可能有。
-            "live" -> {
-                val rooms = runCatching { api.liveRooms(limit = PAGE_SIZE, page = page) }
-                    .getOrElse { emptyList() }
-                FeedPage(
-                    rooms.map(::toLiveItem),
-                    nextPage = if (rooms.size >= PAGE_SIZE) page + 1 else null,
-                )
-            }
-            else -> {
-                val rid = RANK_RIDS[key] ?: return FeedPage(emptyList())
-                val all = runCatching { api.ranking(rid = rid, ps = RANK_DEPTH) }.getOrElse { emptyList() }
-                val slice = all.drop(offset).take(PAGE_SIZE)
-                FeedPage(
-                    slice.map(::toItem),
-                    nextPage = if (offset + slice.size < all.size) page + 1 else null,
-                )
-            }
-        }
-    }
-
-    /** 热门翻页不可用时的兜底：按偏移量从四个榜里凑一页，凑不出就自然停住。 */
-    private suspend fun rankingSlice(offset: Int): FeedPage {
-        for (rid in listOf(0, 1, 4, 36)) {
-            val all = runCatching { api.ranking(rid = rid, ps = RANK_DEPTH) }.getOrElse { emptyList() }
-            val slice = all.drop(offset).take(PAGE_SIZE)
-            if (slice.isNotEmpty()) return FeedPage(slice.map(::toItem), nextPage = null)
-        }
-        return FeedPage(emptyList())
+        return section(sectionKey.substringAfterLast('/'), page) ?: FeedPage(emptyList())
     }
 
     override suspend fun search(query: String, page: Int): FeedPage {
@@ -656,6 +676,8 @@ class BiliProvider(
 
         /** 首屏每行条数；续页也从这一页起算，改它就同时改了分页步长。 */
         const val PAGE_SIZE = 16
+        /** 入站必刷一次给全集（实测 98 条），取够两页多一点就停，别把整份榜单塞进内存。 */
+        private const val PRECIOUS_DEPTH = 48
 
         /** 排行榜接口没有页码，只能在本地切片，所以先要一份够长的榜。 */
         const val RANK_DEPTH = 64

@@ -5,6 +5,7 @@ import dev.waylon.weft.core.model.CommentPage
 import dev.waylon.weft.core.model.DanmakuComment
 import dev.waylon.weft.core.model.FeedPage
 import dev.waylon.weft.core.model.FeedSection
+import dev.waylon.weft.core.model.FeedSectionRef
 import dev.waylon.weft.core.model.MediaDetail
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
@@ -67,6 +68,23 @@ class ProviderHub(
         active().mapNotNull { p -> (p as? LibraryProvider)?.let { p to it } }
 
     fun library(id: String): LibraryProvider? = provider(id) as? LibraryProvider
+
+    /**
+     * 分区目录：所有启用源声明自己能给的类别，顺序即展示顺序。
+     *
+     * 不发网络请求，所以首页可以在"还没有任何内容"时先把类别列出来。
+     */
+    fun catalog(): List<Triple<VideoProvider, String, FeedSectionRef>> =
+        active().flatMap { provider -> provider.catalog().map { Triple(provider, provider.id, it) } }
+
+    /** 现取某个分区的一页（page 从 1 开始）。失败/超时当"没有内容"，不拖垮整页。 */
+    suspend fun section(providerId: String, sectionKey: String, page: Int): FeedPage? {
+        val target = provider(providerId) ?: return null
+        val key = sectionKey.substringAfter("$providerId/", sectionKey)
+        return runCatching {
+            withTimeoutOrNull(homeTimeoutMs) { target.section(key, page) }
+        }.getOrNull()
+    }
 
     /** 首页分区续页：超时/失败都当成「没有下一页」，界面滑到底就停，不弹错误。 */
     suspend fun sectionPage(providerId: String, sectionKey: String, page: Int): FeedPage? {

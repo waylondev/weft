@@ -4,6 +4,7 @@ import dev.waylon.weft.core.model.Capability
 import dev.waylon.weft.core.model.Container
 import dev.waylon.weft.core.model.FeedPage
 import dev.waylon.weft.core.model.FeedSection
+import dev.waylon.weft.core.model.FeedSectionRef
 import dev.waylon.weft.core.model.MediaDetail
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
@@ -66,6 +67,40 @@ class HomeAndMineViewModelTest {
             PlaybackSpec(listOf(PlaybackCandidate("https://x/y.mp4", Container.PROGRESSIVE)))
     }
 
+    /**
+     * 新版源：先给类别目录（不发请求），内容按区现取。
+     *
+     * 这是"首屏只发一个请求"的关键——测的就是它到底只发了几个。
+     */
+    private class CatalogProvider(
+        private val keys: List<Pair<String, String>>,
+        private val perSection: Int = 3,
+    ) : VideoProvider {
+        override val id: String = "cat"
+        override val displayName: String = "分类源"
+        override val capabilities: Set<Capability> = setOf(Capability.FEED)
+
+        val fetched = mutableListOf<String>()
+
+        override suspend fun home(): List<FeedSection> = error("有 catalog 就不该再整页抓")
+
+        override fun catalog(): List<FeedSectionRef> =
+            keys.map { (k, t) -> FeedSectionRef(k, t) }
+
+        override suspend fun section(key: String, page: Int): FeedPage? {
+            fetched += "$key#$page"
+            val items = (1..perSection).map {
+                MediaItem(MediaId("cat", "$key-$it"), "$key 第 $it 条")
+            }
+            return FeedPage(items, nextPage = page + 1)
+        }
+
+        override suspend fun search(query: String, page: Int): FeedPage = FeedPage(emptyList())
+        override suspend fun detail(id: MediaId): MediaDetail = MediaDetail(id = id, title = id.value)
+        override suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec =
+            PlaybackSpec(listOf(PlaybackCandidate("https://x/y.mp4", Container.PROGRESSIVE)))
+    }
+
     private fun store() = WeftStore(
         "/tmp/weft-home-test-${Random.nextLong()}".toPath(),
         nowMs = { 7_000L },
@@ -90,6 +125,52 @@ class HomeAndMineViewModelTest {
         assertEquals(listOf("fake/hot", "fake/rank"), state.sections.map { it.key }, "跨源聚合后 key 带源前缀，滚动位置才不串")
         assertEquals(1, state.activeSources)
         assertNull(state.error)
+    }
+
+    @Test
+    fun `catalog sources fetch only the recommend section on first screen`() = runTest(dispatcher) {
+        val provider = CatalogProvider(
+            listOf("recommend" to "推荐", "popular" to "热门", "rank_anime" to "动画排行"),
+        )
+        val hub = ProviderHub(listOf(provider), enabledIds = { setOf("cat") })
+        val viewModel = HomeViewModel(hub, store())
+
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        // 首屏只发「推荐」一个内容请求，不是把九个分区全抓一遍
+        assertEquals(listOf("recommend#1"), provider.fetched, "首屏不该预抓其它分区")
+        assertEquals(
+            listOf("cat/recommend", "cat/popular", "cat/rank_anime"),
+            state.tabs.map { it.key },
+            "类别要先全部列出来（chip 不能缺项）",
+        )
+        assertEquals(listOf("cat/recommend"), state.sections.map { it.key })
+        assertNull(state.error)
+    }
+
+    @Test
+    fun `switching to a hot section fetches just that one`() = runTest(dispatcher) {
+        val provider = CatalogProvider(listOf("recommend" to "推荐", "popular" to "热门", "rank_all" to "全站排行"))
+        val hub = ProviderHub(listOf(provider), enabledIds = { setOf("cat") })
+        val viewModel = HomeViewModel(hub, store())
+
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        viewModel.selectHotKey("cat/rank_all")
+        advanceUntilIdle()
+
+        assertEquals(listOf("recommend#1", "rank_all#1"), provider.fetched, "只该额外取用户选中的那一区")
+        assertEquals(
+            listOf("cat/recommend", "cat/rank_all"),
+            viewModel.state.value.sections.map { it.key },
+        )
+        // 来回切不要重复发
+        viewModel.selectHotKey("cat/rank_all")
+        advanceUntilIdle()
+        assertEquals(2, provider.fetched.size)
     }
 
     @Test

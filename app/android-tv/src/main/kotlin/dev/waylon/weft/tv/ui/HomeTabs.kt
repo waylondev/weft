@@ -8,17 +8,23 @@ import dev.waylon.weft.core.model.FeedSection
  * 为什么不把 9 个分区各占一行堆在首页上（旧做法）：
  * 一屏 3 行，九个分区就是三屏，用户每次打开都要面对"我到底该看哪一行"；
  * 而其中八个是"同一批片子按类别切一刀"，本来就该让人选类别，不该替他全铺开。
- * 现在首页只有两个一级页签——「推荐」是综合热门流，「热门」是分区选择 + 该分区排行榜。
- * 数据来源完全没变，仍然复用各源给的 `home()` 分区，只是展示从"行列表"变成"一屏一区"。
+ * 现在首页只有两个一级页签——「推荐」是源自己的推荐流，「热门」是分区选择 + 该分区内容。
+ * 数据来源仍然复用各源的分区，只是展示从"行列表"变成"一屏一区"。
  */
 object HomeTabs {
 
     const val RECOMMEND = "recommend"
     const val HOT = "hot"
 
-    /** 综合热门流：key 以 `popular` 结尾的那一条（`bili/popular` 也认）。 */
+    /**
+     * 推荐流：key 尾是 `recommend` 的那一条（`bili/recommend` 也认）。
+     *
+     * 这里刻意**不**把 `popular` 当推荐：热门榜是全站同一个榜单，谁打开都一样；
+     * 推荐流是每个人不一样的、重开就换一批。用热门冒充推荐，等于把"给你挑的"换成"给所有人排的"，
+     * 用户是能感觉出来的——所以拿不到推荐就宁可空着，也不拿热门顶。
+     */
     fun isRecommend(section: FeedSection): Boolean =
-        section.key.substringAfterLast('/') == "popular"
+        section.key.substringAfterLast('/') == RECOMMEND
 
     fun recommendOf(sections: List<FeedSection>): FeedSection? =
         sections.firstOrNull(::isRecommend)

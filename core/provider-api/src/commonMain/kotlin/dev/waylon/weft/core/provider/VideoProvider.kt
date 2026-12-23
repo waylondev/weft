@@ -4,6 +4,7 @@ import dev.waylon.weft.core.model.Capability
 import dev.waylon.weft.core.model.CommentPage
 import dev.waylon.weft.core.model.FeedPage
 import dev.waylon.weft.core.model.FeedSection
+import dev.waylon.weft.core.model.FeedSectionRef
 import dev.waylon.weft.core.model.MediaDetail
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.PlaybackSpec
@@ -25,6 +26,22 @@ interface VideoProvider {
 
     /** 首页分区。允许返回空列表（例如播单尚未导入）。 */
     suspend fun home(): List<FeedSection>
+
+    /**
+     * 分区目录：只给"有哪些类别"，必须不发网络请求。
+     *
+     * 首页现在的形态是「先选类别，再看这一类的内容」，所以类别必须能瞬间拿到；
+     * 默认空表示这个源不支持分类浏览，聚合层退回 [home] 并整页渲染。
+     */
+    fun catalog(): List<FeedSectionRef> = emptyList()
+
+    /**
+     * 现取某个分区的一页（page 从 1 开始）。`null` = 不认识这个 key。
+     *
+     * 和 [sectionPage] 的区别：那个是"第 1 页已经由 home 给了，只要续页"；
+     * 这个是"第 1 页也现取"，首页按需加载一个分区就靠它。
+     */
+    suspend fun section(key: String, page: Int): FeedPage? = null
 
     /**
      * 首页某个分区的续页：page 从 2 开始（第 1 页由 [home] 给出）。

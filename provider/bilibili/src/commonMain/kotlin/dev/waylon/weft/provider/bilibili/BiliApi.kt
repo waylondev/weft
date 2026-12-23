@@ -232,6 +232,46 @@ internal class BiliApi(private val http: WeftHttp) {
         return parseVideoList(body, "data.list")
     }
 
+    /**
+     * 首页推荐流。
+     *
+     * 这是 B 站网页首页那一条「推荐」，不是热门榜——它带个性化与新鲜度，重开一次就不一样。
+     * `fresh_idx` 是"第几批"：0 起每加一给一批新内容，所以首页续页直接拿它当页码。
+     * 只收 `goto == "av"`：同一个流里还有直播、番剧、课程，那些点开是另一个播放器。
+     */
+    suspend fun recommend(freshIdx: Int, ps: Int = 16): List<BiliVideo> {
+        val query = Wbi.sign(
+            params = mapOf(
+                "ps" to ps.toString(),
+                "fresh_type" to "3",
+                "fresh_idx" to freshIdx.toString(),
+                // 少这个字段时实测会偶发 -999（风控/参数校验），带上同值就稳定。
+                "fresh_idx_1h" to freshIdx.toString(),
+                "feed_version" to "V8",
+                "homepage_ver" to "1",
+                "platform" to "web",
+            ),
+            mixinKey = key(),
+            timestampSec = nowSec(),
+        )
+        val body = getTextNoRisk("$API/x/web-interface/wbi/index/top/feed/rcmd?$query", headers())
+        return parseVideoList(body, "data.item") { node ->
+            val goto = node.string("goto")
+            goto == null || goto == "av"
+        }
+    }
+
+    /**
+     * 入站必刷。
+     *
+     * 实测这个接口忽略 `page_size`/`page`，一次给全集（98 条左右），
+     * 所以续页只能在上层做本地切片——不要指望它按页给。
+     */
+    suspend fun precious(ps: Int = 96): List<BiliVideo> {
+        val body = getTextNoRisk("$API/x/web-interface/popular/precious?page_size=$ps&page=1", headers())
+        return parseVideoList(body, "data.list").take(ps)
+    }
+
     suspend fun ranking(rid: Int, ps: Int = 18): List<BiliVideo> {
         val body = getTextNoRisk("$API/x/web-interface/ranking/v2?rid=$rid&type=all", headers())
         return parseVideoList(body, "data.list").take(ps)
@@ -1126,7 +1166,15 @@ internal class BiliApi(private val http: WeftHttp) {
     }
 
 
-    private fun parseVideoList(body: String, path: String): List<BiliVideo> {
+    /**
+     * @param keep 逐条准入判断。首页推荐流里混着直播/番剧/课程，它们不能当普通视频播，
+     *   所以由调用方按 `goto` 过滤，而不是把"不是 av"的条目一路带到播放器再失败。
+     */
+    private fun parseVideoList(
+        body: String,
+        path: String,
+        keep: (JsonObject) -> Boolean = { true },
+    ): List<BiliVideo> {
         val root = root(body)
         val code = root.int("code") ?: -1
         if (code != 0) {
@@ -1140,6 +1188,7 @@ internal class BiliApi(private val http: WeftHttp) {
         val data = root["data"] as? JsonObject ?: return emptyList()
         val list = when {
             path.endsWith("list") -> data["list"] as? JsonArray
+            path.endsWith("item") -> data["item"] as? JsonArray
             else -> data["result"] as? JsonArray
         }
         if (list == null) {
@@ -1153,10 +1202,12 @@ internal class BiliApi(private val http: WeftHttp) {
         }
         return list.mapNotNull { element ->
             val node = element as? JsonObject ?: return@mapNotNull null
+            if (!keep(node)) return@mapNotNull null
             val bvid = node.string("bvid")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             BiliVideo(
                 bvid = bvid,
-                aid = node.long("aid"),
+                // 推荐流用 `id` 放 avid，列表/搜索用 `aid`——两个字段同义，谁有取谁。
+                aid = node.long("aid") ?: node.long("id"),
                 title = node.string("title").orEmpty().replace("<em class=\"keyword\">", "").replace("</em>", ""),
                 cover = node.string("pic").normalizeImageUrl(),
                 owner = (node["owner"] as? JsonObject)?.string("name").orEmpty(),

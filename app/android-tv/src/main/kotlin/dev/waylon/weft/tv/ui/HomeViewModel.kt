@@ -26,12 +26,22 @@ class HomeViewModel(
 
     data class UiState(
         val loading: Boolean = true,
+        /** 当前这一屏真正有内容的分区（已按"播过的"过滤）。 */
         val sections: List<FeedSection> = emptyList(),
+        /**
+         * 分区骨架：顺序与标题齐全，items 恒空。
+         *
+         * chip 行必须按它画：按 [sections] 画的话，还没取内容的分区会从 chip 上消失，
+         * 用户看到"我明明有 8 个分区，怎么只剩 2 个"。
+         */
+        val tabs: List<FeedSection> = emptyList(),
         val continueWatching: List<MediaItem> = emptyList(),
         val activeSources: Int = 0,
         val error: String? = null,
-        /** 正在续页的分区 key，横排尾部状态条用得到。 */
+        /** 正在续页的分区 key，内容墙尾部状态条用得到。 */
         val loadingMore: Set<String> = emptySet(),
+        /** 正在取第一页的分区 key（切到哪个区才取哪个）。 */
+        val loadingSections: Set<String> = emptySet(),
         /** 本轮没给出内容的源（显示名）。行级提示用，不是整页错误。 */
         val failedSources: List<String> = emptyList(),
         /** 一级页签：0 = 推荐，1 = 热门。 */
@@ -48,41 +58,71 @@ class HomeViewModel(
 
     fun gridState(key: String): LazyGridState = gridStates.getOrPut(key) { LazyGridState() }
 
-    /** 切一级页签。 */
+    /** 切一级页签；切到「热门」时把默认分区的内容补上。 */
     fun selectTopTab(index: Int) {
         _state.update { it.copy(topTab = index) }
+        if (index == 1) ensureSection(defaultHotKey())
     }
 
-    /** 切「热门」里的分区。 */
+    /** 切「热门」里的分区：没取过就现取这一区。 */
     fun selectHotKey(key: String) {
         _state.update { it.copy(hotKey = key) }
+        ensureSection(key)
     }
 
     /**
-     * 播过的视频：首页各行与续页都要按它过滤，见 [WatchedFilter]。
+     * 播过的视频：首页各分区与续页都要按它过滤，见 [WatchedFilter]。
      *
-     * 用 seenKeys 而不是"看完"：播过的已经在「继续观看」里，不该再占推荐行的位置。
+     * 用 seenKeys 而不是"看完"：播过的已经在「继续观看」里，不该再占推荐位。
      */
     private fun seenKeys(): Set<String> = WatchedFilter.seenKeys(store.history.value)
 
     /**
-     * 未经过滤的原始分区。过滤是展示层的事，必须留住原始数据：
-     * 看完一条之后回到首页要能重新算，而不是把这一条从内存里永久删掉。
+     * 未经过滤的分区骨架（只有类别，内容由 [rawItems] 按需填）。
+     * 过滤是展示层的事，必须留住原始数据：看完一条回到首页要能重新算，
+     * 而不是把这一条从内存里永久删掉。
      */
     private var rawSections: List<FeedSection> = emptyList()
 
-    private fun List<FeedSection>.hideWatched(watched: Set<String>): List<FeedSection> =
-        mapNotNull { section ->
-            val left = WatchedFilter.visible(section.items, watched)
-            // 整行都看过了就不留一个空标题在首页上
+    /** 已经取到的分区内容（未过滤）。key 是带源前缀的分区 key。 */
+    private val rawItems = mutableMapOf<String, List<MediaItem>>()
+
+    /**
+     * 用骨架 + 已取到的原始内容，重算"该给用户看什么"。
+     *
+     * 所有会影响展示的东西（看完一条、清历史、切源）最后都只调这一个函数，
+     * 这样"过滤规则"只有一处，不会出现列表滤了、续页没滤的错位。
+     */
+    private fun publish() {
+        val watched = seenKeys()
+        val shown = rawSections.mapNotNull { section ->
+            val left = WatchedFilter.visible(rawItems[section.key].orEmpty(), watched)
             if (left.isEmpty()) null else section.copy(items = left)
         }
+        val history = store.history.value.take(12).map { it.toMediaItem() }
+        _state.update {
+            it.copy(
+                sections = shown,
+                tabs = rawSections,
+                continueWatching = history,
+                activeSources = hub.active().size,
+                loadingSections = loadingKeys.toSet(),
+            )
+        }
+    }
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     /** 刷新可能在切换源时被连点几次，旧的那次必须停，否则两次快照会打架。 */
     private var refreshJob: Job? = null
+
+    /** 每个分区已经翻到第几页，以及它还有没有下一页。滑到底才有意义，别提前打满。 */
+    private val pageOf = mutableMapOf<String, Int>()
+    private val hasMore = mutableMapOf<String, Boolean>()
+
+    /** 正在取第一页的分区，防止切页签连点重复发请求。 */
+    private val loadingKeys = mutableSetOf<String>()
 
     init {
         // 在「源管理」里关掉某个源之后，首页必须立刻只剩其余源的内容。
@@ -96,6 +136,7 @@ class HomeViewModel(
                     Log.d("WeftHome", "sources changed -> $ids")
                     pageOf.clear()
                     hasMore.clear()
+                    rawItems.clear()
                     refresh()
                 }
         }
@@ -109,64 +150,136 @@ class HomeViewModel(
                 .distinctUntilChanged()
                 .collect { watched ->
                     if (rawSections.isEmpty()) return@collect
-                    _state.update { it.copy(sections = rawSections.hideWatched(watched)) }
+                    publish()
+                    if (watched.isEmpty()) Log.d("WeftHome", "history cleared")
                 }
         }
     }
 
-    /** 每个分区已经翻到第几页，以及它还有没有下一页。滑到底才有意义，别提前打满。 */
-    private val pageOf = mutableMapOf<String, Int>()
-    private val hasMore = mutableMapOf<String, Boolean>()
-
     fun refresh() {
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
-            _state.update { it.copy(loading = true, error = null, failedSources = emptyList()) }
-            store.load()
-            Log.d("WeftHome", "enabled=" + hub.active().map { it.id })
-            var rendered: List<FeedSection> = emptyList()
-            // 逐源到达就渲染：以前是 3 轮 for + delay(900) 重试，一个源卡到 12s 超时，
-            // 首页就得空等 12s；现在最快的源 1~2s 就能上屏，慢的回来再说。
-            hub.homeUpdates().collect { progress ->
-                rendered = stableMerge(rendered, progress.sections)
-                progress.sections.forEach { pageOf.putIfAbsent(it.key, 1); hasMore.putIfAbsent(it.key, true) }
-                rawSections = rendered
-                val watched = seenKeys()
-                val shown = rendered.hideWatched(watched)
-                val history = store.history.value.take(12).map { it.toMediaItem() }
-                val deadNames = progress.failed.mapNotNull { id ->
-                    hub.descriptors().firstOrNull { it.id == id }?.displayName
-                }
-                Log.d("WeftHome", "progress done=${progress.done} rows=${shown.size} failed=$deadNames")
-                _state.update {
-                    it.copy(
-                        loading = rendered.isEmpty() && !progress.done,
-                        sections = shown,
-                        continueWatching = history,
-                        activeSources = hub.active().size,
-                        failedSources = deadNames,
-                        error = null,
-                    )
-                }
+            _state.update {
+                it.copy(loading = true, error = null, failedSources = emptyList(), loadingSections = emptySet())
             }
-            val shown = rendered.hideWatched(seenKeys())
-            val history = store.history.value.take(12).map { it.toMediaItem() }
+            store.load()
+            val catalog = hub.catalog()
+            Log.d("WeftHome", "enabled=" + hub.active().map { it.id } + " sections=" + catalog.size)
+            if (catalog.isEmpty()) {
+                // 源没有分区目录：退回"整页渲染"的老路径（第三方源仍走这条路）。
+                refreshWholePage()
+                return@launch
+            }
+            // 类别先上屏：这一步不发任何内容请求，所以点开首页就已经"有东西可点"。
+            rawSections = HomeOrdering.sections(
+                catalog.map { (_, providerId, ref) ->
+                    FeedSection(
+                        key = "$providerId/${ref.key}",
+                        title = ref.title,
+                        items = emptyList(),
+                        providerId = providerId,
+                    )
+                },
+            )
+            rawItems.clear()
+            pageOf.clear()
+            hasMore.clear()
+            loadingKeys.clear()
+            _state.update { it.copy(loading = false, sections = emptyList()) }
+            publish()
+            // 首屏只抓「推荐」这一区：一个内容请求，而不是九个。
+            val first = rawSections.firstOrNull { HomeTabs.isRecommend(it) } ?: rawSections.firstOrNull()
+            if (first != null) ensureSectionBlocking(first.key)
+            finishLoading()
+        }
+    }
+
+    /** 首屏只取一个分区，所以要等它回来才能判断"整页是不是空的"。 */
+    private suspend fun ensureSectionBlocking(key: String) {
+        if (key.isBlank()) return
+        val section = rawSections.firstOrNull { it.key == key } ?: return
+        if (rawItems.containsKey(key)) return
+        loadingKeys += key
+        _state.update { it.copy(loadingSections = loadingKeys.toSet()) }
+        val page = hub.section(section.providerId, key, 1)
+        loadingKeys -= key
+        if (page == null || page.items.isEmpty()) {
+            markFailed(section.providerId)
+            Log.w("WeftHome", "section $key empty")
+        } else {
+            rawItems[key] = page.items
+            pageOf[key] = 1
+            hasMore[key] = page.nextPage != null
+        }
+        publish()
+    }
+
+    /**
+     * 取某个分区的第一页。切到哪个区才取哪个区，取过就留在内存里，来回切不再等。
+     */
+    fun ensureSection(key: String) {
+        if (key.isBlank()) return
+        if (key !in loadingKeys && rawItems.containsKey(key)) return
+        viewModelScope.launch { ensureSectionBlocking(key) }
+    }
+
+    private fun markFailed(providerId: String) {
+        val name = hub.descriptors().firstOrNull { it.id == providerId }?.displayName ?: return
+        if (name in _state.value.failedSources) return
+        _state.update { it.copy(failedSources = it.failedSources + name) }
+    }
+
+    /** 「热门」默认落在第一个真实分区上（推荐是一级页签，不算里头的一项）。 */
+    private fun defaultHotKey(): String =
+        rawSections.firstOrNull { !HomeTabs.isRecommend(it) }?.key.orEmpty()
+
+    private fun finishLoading() {
+        val shown = _state.value.sections
+        val history = _state.value.continueWatching
+        _state.update {
+            it.copy(
+                loading = false,
+                activeSources = hub.active().size,
+                // 整页空才说"哪里出了问题"；单个源挂了由 failedSources 那一行交代，
+                // 不要用一条红字盖掉还能看的内容。
+                error = when {
+                    shown.isNotEmpty() || history.isNotEmpty() -> null
+                    hub.active().isEmpty() -> "还没有启用任何内容源（或播单为空）。去「源管理」打开一个，或在「演示源」里先看片。"
+                    else -> "内容源暂时没有响应，检查网络后重试。"
+                },
+            )
+        }
+    }
+
+    /**
+     * 老路径：源不给分区目录时，把它的 [home] 整页渲染出来。
+     *
+     * 逐源到达就渲染，一个源卡到超时不用让整页空等。
+     */
+    private suspend fun refreshWholePage() {
+        var rendered: List<FeedSection> = emptyList()
+        hub.homeUpdates().collect { progress ->
+            rendered = stableMerge(rendered, progress.sections)
+            progress.sections.forEach {
+                pageOf.putIfAbsent(it.key, 1)
+                hasMore.putIfAbsent(it.key, true)
+                rawItems[it.key] = it.items
+            }
+            rawSections = rendered
+            val deadNames = progress.failed.mapNotNull { id ->
+                hub.descriptors().firstOrNull { it.id == id }?.displayName
+            }
             _state.update {
                 it.copy(
-                    loading = false,
-                    sections = shown,
-                    continueWatching = history,
-                    activeSources = hub.active().size,
-                    // 整页空才说"哪里出了问题"；单个源挂了由 failedSources 那一行交代，
-                    // 不要用一条红字盖掉还能看的内容。
-                    error = when {
-                        shown.isNotEmpty() || history.isNotEmpty() -> null
-                        hub.active().isEmpty() -> "还没有启用任何内容源（或播单为空）。去「源管理」打开一个，或在「演示源」里先看片。"
-                        else -> "内容源暂时没有响应，检查网络后重试。"
-                    },
+                    loading = rendered.isEmpty() && !progress.done,
+                    failedSources = deadNames,
+                    error = null,
                 )
             }
+            publish()
         }
+        _state.update { it.copy(loading = false) }
+        finishLoading()
     }
 
     /**
@@ -184,14 +297,15 @@ class HomeViewModel(
     }
 
     /**
-     * 横排滑到尾部时续上下一页。
+     * 内容墙滑到尾部时续上下一页。
      *
      * 这不是"把首屏容量做大"——首屏仍然只有一页，用户真滑到头才去要下一批，
      * 这样首屏快、内存省，而且能一直滑下去。
      */
     fun loadMore(sectionKey: String) {
-        val section = _state.value.sections.firstOrNull { it.key == sectionKey } ?: return
+        val section = rawSections.firstOrNull { it.key == sectionKey } ?: return
         val providerId = section.providerId.ifEmpty { return }
+        if (!rawItems.containsKey(sectionKey)) return
         if (hasMore[sectionKey] == false) return
         if (sectionKey in _state.value.loadingMore) return
         var next = (pageOf[sectionKey] ?: 1) + 1
@@ -200,13 +314,13 @@ class HomeViewModel(
             // 上游分页会重叠：热门第 2 页里常有一大半和第 1 页重复，去重后只剩个位数。
             // 只取一页会让"滑到底"变成"多出三四张卡"，看起来像卡住了。这里持续往后翻，
             // 直到凑够一批（或上游给不出下一页），最多补 4 页，避免拖长等待。
-            val seen = section.items.map { it.id.toString() }.toHashSet()
-            val merged = ArrayList<dev.waylon.weft.core.model.MediaItem>()
+            val seen = rawItems[sectionKey].orEmpty().map { it.id.toString() }.toHashSet()
+            val merged = ArrayList<MediaItem>()
             var more = true
             var fetched: Int? = null
             var tries = 0
             while (merged.size < 8 && more && tries < 4) {
-                val page = runCatching { hub.sectionPage(providerId, sectionKey, next) }.getOrNull()
+                val page = hub.sectionPage(providerId, sectionKey, next)
                 if (page == null) break
                 fetched = next
                 page.items.forEach { if (seen.add(it.id.toString())) merged.add(it) }
@@ -214,21 +328,23 @@ class HomeViewModel(
                 tries++
                 if (more) next += 1
             }
-            fetched?.let { pageOf[sectionKey] = it }
+            if (fetched != null) {
+                pageOf[sectionKey] = fetched
+                rawItems[sectionKey] = rawItems[sectionKey].orEmpty() + merged
+            }
             hasMore[sectionKey] = more
             Log.d("WeftHome", "more $sectionKey page=$fetched +${merged.size} more=$more tries=$tries")
-            _state.update { st ->
-                st.copy(
-                    loadingMore = st.loadingMore - sectionKey,
-                    sections = st.sections.map {
-                        if (it.key == sectionKey) {
-                            it.copy(items = it.items + WatchedFilter.visible(merged, seenKeys()))
-                        } else {
-                            it
-                        }
-                    },
-                )
-            }
+            _state.update { it.copy(loadingMore = it.loadingMore - sectionKey) }
+            publish()
+        }
+    }
+
+    /** 兜底：万一某个分区一秒都没回来，让 UI 能在 N 秒后给一句"再试一次"。 */
+    suspend fun waitSection(key: String, timeoutMs: Long = 12_000) {
+        var waited = 0L
+        while (key in _state.value.loadingSections && waited < timeoutMs) {
+            delay(200)
+            waited += 200
         }
     }
 }

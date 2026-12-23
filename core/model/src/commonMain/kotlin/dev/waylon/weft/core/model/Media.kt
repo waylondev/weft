@@ -41,6 +41,18 @@ data class MediaItem(
     val episodeId: String? = null,
 )
 
+/**
+ * 分区目录项：只说"有哪些类别"，不含内容、不发请求。
+ *
+ * 首页要先把类别列出来（用户得先看见"有动画/影视/游戏"），再按需去拿某一类的内容。
+ * 没有它就只能靠 `home()` 把每一类的内容都抓一遍，才拼得出类别列表——
+ * 那正好是"首屏等九个请求"的来源。
+ */
+data class FeedSectionRef(
+    val key: String,
+    val title: String,
+)
+
 /** 首页一行。key 需在单个 provider 内稳定，用于滚动位置记忆。 */
 data class FeedSection(
     val key: String,
