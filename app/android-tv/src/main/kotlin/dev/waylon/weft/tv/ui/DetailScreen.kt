@@ -49,7 +49,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.delay
 import dev.waylon.weft.core.model.Episode
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
@@ -57,6 +56,7 @@ import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.AmbientBackdrop
+import dev.waylon.weft.ui.tv.FocusOnReady
 import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.ErrorPane
 import dev.waylon.weft.ui.tv.FocusableSurface
@@ -85,13 +85,7 @@ fun DetailScreen(
     // 详情页是异步加载的，内容到位后焦点必须落到「播放」上：
     // 只试一次常常打在还没挂载的节点上（runCatching 静默吞掉），于是遥控器第一下
     // 方向键把焦点送去了别处。这里重试到成功为止，最多约 1 秒。
-    LaunchedEffect(state.detail?.id) {
-        if (state.detail == null) return@LaunchedEffect
-        repeat(12) {
-            if (runCatching { playFocus.requestFocus() }.isSuccess) return@LaunchedEffect
-            delay(80)
-        }
-    }
+    FocusOnReady(requester = playFocus, key = state.detail?.id)
 
     AmbientBackdrop(Modifier.fillMaxSize()) {
         val detail = state.detail

@@ -44,6 +44,7 @@ import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.ButtonTone
+import dev.waylon.weft.ui.tv.FocusOnReady
 import dev.waylon.weft.ui.tv.SectionRow
 import dev.waylon.weft.ui.tv.WeftButton
 
@@ -64,10 +65,7 @@ fun PlanScreen(
     var inputFocused by remember { mutableStateOf(false) }
     // 这一页只有一个动作，进页焦点直接给它；按上才去改那句话。
     val runRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(200)
-        runCatching { runRequester.requestFocus() }
-    }
+    FocusOnReady(requester = runRequester, key = Unit)
 
     Column(
         modifier = Modifier

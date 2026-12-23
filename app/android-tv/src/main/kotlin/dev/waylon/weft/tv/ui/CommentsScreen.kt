@@ -41,13 +41,13 @@ import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.AmbientBackdrop
+import dev.waylon.weft.ui.tv.FocusOnReady
 import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.ErrorPane
 import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.LoadingPane
 import dev.waylon.weft.ui.tv.PosterArt
 import dev.waylon.weft.ui.tv.WeftButton
-import kotlinx.coroutines.delay
 
 /**
  * 评论区。
@@ -67,10 +67,7 @@ fun CommentsScreen(
     val listState = rememberLazyListState()
     val backFocus = remember { FocusRequester() }
     // 首次进入把焦点给「返回」，避免遥控器方向键落在看不见的地方
-    LaunchedEffect(Unit) {
-        delay(180)
-        runCatching { backFocus.requestFocus() }
-    }
+    FocusOnReady(requester = backFocus, key = Unit)
 
     // 滚到接近底部就自动续一页：手机上没人愿意为了"再看一批"把手指挪到底部按钮上，
     // 电视端方向键一路按到底部按钮更是折磨。按钮保留，作为自动加载失败时的手动兜底。

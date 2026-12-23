@@ -53,6 +53,18 @@ data class FeedSectionRef(
     val title: String,
 )
 
+/**
+ * 分区 key 的两种写法，只在这里拼/拆。
+ *
+ * 跨源聚合时必须带源自自己的前缀（`bili/popular`），否则不同源同名分区会撞车、
+ * 滚动位置跟着串；回到源内部又必须还原成它自己的名字（`popular`）。
+ * 这个格式一旦散在各层各写一遍，改一处就有一处漏——所以只留一个地方。
+ */
+object FeedKeys {
+    fun scoped(providerId: String, key: String): String = "$providerId/$key"
+    fun local(key: String): String = key.substringAfterLast('/')
+}
+
 /** 首页一行。key 需在单个 provider 内稳定，用于滚动位置记忆。 */
 data class FeedSection(
     val key: String,

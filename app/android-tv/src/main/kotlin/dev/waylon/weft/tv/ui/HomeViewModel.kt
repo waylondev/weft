@@ -4,12 +4,13 @@ import android.util.Log
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.waylon.weft.core.model.FeedKeys
+import dev.waylon.weft.core.model.FeedPage
 import dev.waylon.weft.core.model.FeedSection
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.store.WeftStore
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -174,7 +175,7 @@ class HomeViewModel(
             rawSections = HomeOrdering.sections(
                 catalog.map { (_, providerId, ref) ->
                     FeedSection(
-                        key = "$providerId/${ref.key}",
+                        key = FeedKeys.scoped(providerId, ref.key),
                         title = ref.title,
                         items = emptyList(),
                         providerId = providerId,
@@ -189,16 +190,24 @@ class HomeViewModel(
             publish()
             // 首屏只抓「推荐」这一区：一个内容请求，而不是九个。
             val first = rawSections.firstOrNull { HomeTabs.isRecommend(it) } ?: rawSections.firstOrNull()
-            if (first != null) ensureSectionBlocking(first.key)
+            if (first != null) loadFirstPage(first.key)
             finishLoading()
         }
     }
 
-    /** 首屏只取一个分区，所以要等它回来才能判断"整页是不是空的"。 */
-    private suspend fun ensureSectionBlocking(key: String) {
+    /** 一页内容落到内存里只有这一处：页号、"还有没有下一页"、原始条目必须一起更新。 */
+    private fun applyPage(key: String, page: FeedPage, at: Int) {
+        if (page.items.isEmpty()) return
+        rawItems[key] = rawItems[key].orEmpty().let { old -> if (at <= 1) page.items else old + page.items }
+        pageOf[key] = at
+        hasMore[key] = page.nextPage != null
+    }
+
+    /** 取一个分区的第一页；空/失败则把这个源记进"没来"的那一行。 */
+    private suspend fun loadFirstPage(key: String) {
         if (key.isBlank()) return
         val section = rawSections.firstOrNull { it.key == key } ?: return
-        if (rawItems.containsKey(key)) return
+        if (rawItems.containsKey(key) || key in loadingKeys) return
         loadingKeys += key
         _state.update { it.copy(loadingSections = loadingKeys.toSet()) }
         val page = hub.section(section.providerId, key, 1)
@@ -207,9 +216,7 @@ class HomeViewModel(
             markFailed(section.providerId)
             Log.w("WeftHome", "section $key empty")
         } else {
-            rawItems[key] = page.items
-            pageOf[key] = 1
-            hasMore[key] = page.nextPage != null
+            applyPage(key, page, at = 1)
         }
         publish()
     }
@@ -218,13 +225,14 @@ class HomeViewModel(
      * 取某个分区的第一页。切到哪个区才取哪个区，取过就留在内存里，来回切不再等。
      */
     fun ensureSection(key: String) {
-        if (key.isBlank()) return
-        if (key !in loadingKeys && rawItems.containsKey(key)) return
-        viewModelScope.launch { ensureSectionBlocking(key) }
+        viewModelScope.launch { loadFirstPage(key) }
     }
 
+    private fun displayName(providerId: String): String? =
+        hub.descriptors().firstOrNull { it.id == providerId }?.displayName
+
     private fun markFailed(providerId: String) {
-        val name = hub.descriptors().firstOrNull { it.id == providerId }?.displayName ?: return
+        val name = displayName(providerId) ?: return
         if (name in _state.value.failedSources) return
         _state.update { it.copy(failedSources = it.failedSources + name) }
     }
@@ -266,9 +274,7 @@ class HomeViewModel(
                 rawItems[it.key] = it.items
             }
             rawSections = rendered
-            val deadNames = progress.failed.mapNotNull { id ->
-                hub.descriptors().firstOrNull { it.id == id }?.displayName
-            }
+            val deadNames = progress.failed.mapNotNull(::displayName)
             _state.update {
                 it.copy(
                     loading = rendered.isEmpty() && !progress.done,
@@ -336,15 +342,6 @@ class HomeViewModel(
             Log.d("WeftHome", "more $sectionKey page=$fetched +${merged.size} more=$more tries=$tries")
             _state.update { it.copy(loadingMore = it.loadingMore - sectionKey) }
             publish()
-        }
-    }
-
-    /** 兜底：万一某个分区一秒都没回来，让 UI 能在 N 秒后给一句"再试一次"。 */
-    suspend fun waitSection(key: String, timeoutMs: Long = 12_000) {
-        var waited = 0L
-        while (key in _state.value.loadingSections && waited < timeoutMs) {
-            delay(200)
-            waited += 200
         }
     }
 }

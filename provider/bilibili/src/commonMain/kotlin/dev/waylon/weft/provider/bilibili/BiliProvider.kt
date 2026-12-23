@@ -8,6 +8,7 @@ import dev.waylon.weft.core.model.MediaComment
 import dev.waylon.weft.core.model.Episode
 import dev.waylon.weft.core.model.FeedPage
 import dev.waylon.weft.core.model.FeedSection
+import dev.waylon.weft.core.model.FeedKeys
 import dev.waylon.weft.core.model.FeedSectionRef
 import dev.waylon.weft.core.model.MediaDetail
 import dev.waylon.weft.core.model.DanmakuComment
@@ -243,7 +244,7 @@ class BiliProvider(
     override suspend fun sectionPage(sectionKey: String, page: Int): FeedPage {
         if (page < 2) return FeedPage(emptyList())
         // 兼容两种写法：`popular`（源内）与 `bili/popular`（聚合层加了前缀）。
-        return section(sectionKey.substringAfterLast('/'), page) ?: FeedPage(emptyList())
+        return section(FeedKeys.local(sectionKey), page) ?: FeedPage(emptyList())
     }
 
     override suspend fun search(query: String, page: Int): FeedPage {

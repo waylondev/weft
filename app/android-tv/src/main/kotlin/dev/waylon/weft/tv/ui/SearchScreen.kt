@@ -44,9 +44,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +76,7 @@ import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.ButtonTone
+import dev.waylon.weft.ui.tv.FocusOnReady
 import dev.waylon.weft.ui.tv.EmptyPane
 import dev.waylon.weft.ui.tv.ErrorPane
 import dev.waylon.weft.ui.tv.FocusableSurface
@@ -137,7 +138,7 @@ fun SearchScreen(
             panelWasOpen = true
         } else if (panelWasOpen && !state.loading) {
             panelWasOpen = false
-            kotlinx.coroutines.delay(120)
+            // 面板收起后把焦点还给「筛选」按钮，别让遥控器落回空处
             runCatching { filterRequester.requestFocus() }
         }
     }
@@ -146,25 +147,26 @@ fun SearchScreen(
     val recentRequester = remember { FocusRequester() }
     val hotRequester = remember { FocusRequester() }
     var focusResultsAfterSubmit by remember { mutableStateOf(false) }
+    var submitFocusTick: Int by remember { mutableIntStateOf(0) }
 
     // 进页面不抢输入框：BasicTextField 一拿到焦点就弹软键盘，手机横屏直接吃掉半屏，
     // 电视上则是"还没想好搜什么，键盘先糊上来"。
     // 所以默认焦点给「一句话片单」，用户真想打字时按一次上就到输入框。
     // 交给系统按几何位置猜的话会落在左侧导航（首页图标亮着，用户以为按错了页）。
     val planRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(220)
-        runCatching { planRequester.requestFocus() }
-    }
+    FocusOnReady(requester = planRequester, key = Unit)
+    // 筛选面板一打开，焦点直接进入第一组条件：遥控器用户不用再找一次入口。
+    FocusOnReady(requester = catRequester, key = if (state.filterPanelOpen) true else null, intervalMs = 60)
+    // 提交过搜索后，焦点交给结果墙的第一张卡；没提交过就别抢。
+    val gridFocusKey: Int? = if (submitFocusTick > 0) submitFocusTick else null
+    FocusOnReady(requester = gridRequester, key = gridFocusKey, intervalMs = 120)
 
     // 提交搜索后把焦点直接交给结果墙：电视端用户按完"搜索"就到选片这一步，
     // 再让他按一次方向键才进得去，等于每次搜索多一步。
     LaunchedEffect(focusResultsAfterSubmit, state.loading, state.results.size) {
         if (focusResultsAfterSubmit && !state.loading && state.results.isNotEmpty()) {
             focusResultsAfterSubmit = false
-            // 结果刚进组合，首卡的 requester 还没绑上；等一帧再要焦点，否则这次请求会静默失败
-            kotlinx.coroutines.delay(120)
-            runCatching { gridRequester.requestFocus() }
+            submitFocusTick++ // 结果墙换了一批，落点重算（见下方 FocusOnReady）
         }
     }
 
@@ -623,7 +625,6 @@ private fun ResultsBlock(
     durationRequester: FocusRequester,
 ) {
     var focusedIndex by remember { mutableStateOf(-1) }
-    val scope = rememberCoroutineScope()
     val panelOpen = state.filterPanelOpen
 
     val summary = buildList {
@@ -667,14 +668,7 @@ private fun ResultsBlock(
                     icon = Icons.Rounded.Tune,
                     tone = ButtonTone.Ghost,
                     focusRequester = filterRequester,
-                    onClick = {
-                        vm.setFilterPanelOpen(true)
-                        // 面板刚进组合，requester 还没绑上；等一帧再要焦点，遥控器用户不用再找一次入口
-                        scope.launch {
-                            kotlinx.coroutines.delay(60)
-                            runCatching { catRequester.requestFocus() }
-                        }
-                    },
+                    onClick = { vm.setFilterPanelOpen(true) },
                 )
             }
 

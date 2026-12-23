@@ -5,6 +5,7 @@ import dev.waylon.weft.core.model.CommentPage
 import dev.waylon.weft.core.model.DanmakuComment
 import dev.waylon.weft.core.model.FeedPage
 import dev.waylon.weft.core.model.FeedSection
+import dev.waylon.weft.core.model.FeedKeys
 import dev.waylon.weft.core.model.FeedSectionRef
 import dev.waylon.weft.core.model.MediaDetail
 import dev.waylon.weft.core.model.MediaId
@@ -77,24 +78,29 @@ class ProviderHub(
     fun catalog(): List<Triple<VideoProvider, String, FeedSectionRef>> =
         active().flatMap { provider -> provider.catalog().map { Triple(provider, provider.id, it) } }
 
-    /** 现取某个分区的一页（page 从 1 开始）。失败/超时当"没有内容"，不拖垮整页。 */
-    suspend fun section(providerId: String, sectionKey: String, page: Int): FeedPage? {
+    /**
+     * 取分区的一页。[open] 由调用方选是"现取"（[VideoProvider.section]）还是"续页"
+     * （[VideoProvider.sectionPage]）——两者除了这一步没有别的差别，超时与容错只有一份。
+     */
+    private suspend fun page(
+        providerId: String,
+        sectionKey: String,
+        open: suspend (VideoProvider, String, Int) -> FeedPage?,
+        page: Int,
+    ): FeedPage? {
         val target = provider(providerId) ?: return null
-        val key = sectionKey.substringAfter("$providerId/", sectionKey)
-        return runCatching {
-            withTimeoutOrNull(homeTimeoutMs) { target.section(key, page) }
-        }.getOrNull()
+        // 界面上的 key 带源前缀（`bili/popular`），回到源里要还原成它自己的分区名。
+        val key = FeedKeys.local(sectionKey)
+        return runCatching { withTimeoutOrNull(homeTimeoutMs) { open(target, key, page) } }.getOrNull()
     }
 
+    /** 现取某个分区的一页（page 从 1 开始）。失败/超时当"没有内容"，不拖垮整页。 */
+    suspend fun section(providerId: String, sectionKey: String, page: Int): FeedPage? =
+        page(providerId, sectionKey, { target, key, at -> target.section(key, at) }, page)
+
     /** 首页分区续页：超时/失败都当成「没有下一页」，界面滑到底就停，不弹错误。 */
-    suspend fun sectionPage(providerId: String, sectionKey: String, page: Int): FeedPage? {
-        val target = provider(providerId) ?: return null
-        // 首页给界面的 key 带源前缀（`bili/popular`），回到源里要还原成它自己的分区名。
-        val key = sectionKey.substringAfter("$providerId/", sectionKey)
-        return runCatching {
-            withTimeoutOrNull(homeTimeoutMs) { target.sectionPage(key, page) }
-        }.getOrNull()
-    }
+    suspend fun sectionPage(providerId: String, sectionKey: String, page: Int): FeedPage? =
+        page(providerId, sectionKey, { target, key, at -> target.sectionPage(key, at) }, page)
 
     /** 界面按能力位决定入口显不显示，不写 provider 特判。 */
     fun supports(providerId: String, capability: Capability): Boolean =
@@ -142,7 +148,7 @@ class ProviderHub(
                     }
                     // 下游可能已经取消（用户切页），send 会抛关闭异常，这里允许丢弃
                     events.trySend(
-                        provider.id to sections?.map { it.copy(key = "${provider.id}/${it.key}") },
+                        provider.id to sections?.map { it.copy(key = FeedKeys.scoped(provider.id, it.key)) },
                     )
                 }
             }

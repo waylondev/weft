@@ -61,12 +61,12 @@ import dev.waylon.weft.tv.diag.Diag
 import dev.waylon.weft.ui.tv.AmbientBackdrop
 import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.ErrorPane
+import dev.waylon.weft.ui.tv.FocusOnReady
 import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.HistoryCard
 import dev.waylon.weft.ui.tv.PosterCard
 import dev.waylon.weft.ui.tv.WeftButton
 import dev.waylon.weft.ui.tv.edgeFadeRight
-import kotlinx.coroutines.delay
 
 /**
  * 首页。
@@ -134,15 +134,12 @@ fun HomeScreen(
     // 停在顶部页签的话，用户得先摸方向键才能开始，这是"打开就能用"和"打开还要找"的区别。
     // 数据是异步回来的、卡片也才刚进组合，一次性 request 常打在"还没绑上"的空档里，
     // 而且失败会被静默吞掉——所以重试几次，谁先成功谁算。
-    LaunchedEffect(chosenKey, showContinue) {
-        if (section == null && !showContinue) return@LaunchedEffect
-        repeat(6) { attempt ->
-            delay(if (attempt == 0) 400L else 300L)
-            val ok = runCatching { firstCardRequester.requestFocus() }.isSuccess
-            Diag.log("home", "冷启动焦点 attempt=$attempt ok=$ok")
-            if (ok) return@LaunchedEffect
-        }
-    }
+    FocusOnReady(
+        requester = firstCardRequester,
+        key = if (section != null || showContinue) chosenKey else null,
+        attempts = 6,
+        intervalMs = 300,
+    )
 
     AmbientBackdrop(modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {

@@ -1,5 +1,6 @@
 package dev.waylon.weft.tv.ui
 
+import dev.waylon.weft.core.model.FeedKeys
 import dev.waylon.weft.core.model.FeedSection
 
 /**
@@ -24,7 +25,7 @@ object HomeTabs {
      * 用户是能感觉出来的——所以拿不到推荐就宁可空着，也不拿热门顶。
      */
     fun isRecommend(section: FeedSection): Boolean =
-        section.key.substringAfterLast('/') == RECOMMEND
+        FeedKeys.local(section.key) == RECOMMEND
 
     fun recommendOf(sections: List<FeedSection>): FeedSection? =
         sections.firstOrNull(::isRecommend)
@@ -44,7 +45,7 @@ object HomeTabs {
         return when {
             bare.endsWith("排行") -> bare.removeSuffix("排行")
             bare == "正在直播" -> "直播"
-            bare.isEmpty() -> section.key.substringAfterLast('/')
+            bare.isEmpty() -> FeedKeys.local(section.key)
             else -> bare
         }
     }
