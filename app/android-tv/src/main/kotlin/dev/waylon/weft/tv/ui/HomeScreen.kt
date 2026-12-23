@@ -44,8 +44,11 @@ fun HomeScreen(
     // 选中的 key 决定"现在该看哪一区"；内容按 key 去 sections 里取，取不到就是还没回来。
     val chosenKey = if (showHot) hotKey else recommendKey.orEmpty()
     val section = state.sections.firstOrNull { it.key == chosenKey }
-    val sectionLoading = chosenKey.isNotEmpty() && chosenKey in state.loadingSections ||
-        (section == null && chosenKey.isNotEmpty() && !state.loading)
+    // 只看"这一区的第一页是不是真的在路上"。
+    // 原来还叠了一个 `section == null && !loading` 的兜底：那一页如果失败/超时，section 永远是 null，
+    // 这个兜底就让页面永远停在「正在加载…」——真机实测推荐流超时后，用户看到的就是一块永远转圈的
+    // 空地，既没有说明也没有重试入口。
+    val sectionLoading = chosenKey.isNotEmpty() && chosenKey in state.loadingSections
     val gridState = vm.gridState(chosenKey.ifEmpty { HomeTabs.RECOMMEND })
 
     // 换页签 / 换分区要回顶：用户选「动画」是来看动画的，不该继承上一段的滚动位置。

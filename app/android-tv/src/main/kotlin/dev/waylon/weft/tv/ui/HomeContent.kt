@@ -135,11 +135,17 @@ internal fun HomeContent(
                                 color = WeftColors.TextSecondary,
                             )
                         } else {
-                            Text(
-                                text = emptyHint,
-                                style = WeftType.Body,
-                                color = WeftColors.TextSecondary,
-                            )
+                            // 不是"还在加载"就必须给出口：一页没取到（超时/失败/确实空）时，
+                            // 只写一句话会让遥控器无处可去——这里永远配一个能按的重试。
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = emptyHint,
+                                    style = WeftType.Body,
+                                    color = WeftColors.TextSecondary,
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                WeftButton(text = "重试", onClick = onRetry, tone = ButtonTone.Ghost)
+                            }
                         }
                     }
                 }
