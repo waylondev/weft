@@ -3,9 +3,7 @@ package dev.waylon.weft.tv.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.waylon.weft.core.store.WeftStore
-import dev.waylon.weft.provider.bilibili.BiliMe
-import dev.waylon.weft.provider.bilibili.BiliProvider
-import dev.waylon.weft.provider.bilibili.BiliQrState
+import dev.waylon.weft.core.provider.AccountProvider
 import dev.waylon.weft.tv.diag.Diag
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -21,7 +19,8 @@ import kotlinx.coroutines.launch
  */
 class AccountViewModel(
     private val store: WeftStore,
-    private val bili: BiliProvider,
+    /** 当前支持登录的源；没有这样的源时为 null（界面给一句说明，不是崩溃）。 */
+    private val account: AccountProvider?,
 ) : ViewModel() {
 
     data class UiState(
@@ -29,7 +28,7 @@ class AccountViewModel(
         val qrContent: String? = null,
         val status: String = "正在向哔哩哔哩申请二维码",
         val tone: Tone = Tone.Info,
-        val user: BiliMe? = null,
+        val user: AccountProvider.User? = null,
         /** 凭证已经拿到就算登录成功：nav 偶发失败不该把已登录的用户打回扫码页。 */
         val loggedIn: Boolean = false,
     )
@@ -52,12 +51,15 @@ class AccountViewModel(
     private var generation = 0
 
     init {
-        viewModelScope.launch {
+        val accountId = account?.id
+        if (account == null || accountId == null) {
+            _state.value = UiState(generating = false, status = "当前没有支持登录的源", tone = Tone.Warn)
+        } else viewModelScope.launch {
             store.load()
-            val saved = store.settings.value.providerSessions[PROVIDER_ID]
+            val saved = store.settings.value.providerSessions[accountId]
             if (!saved.isNullOrBlank()) {
-                bili.setSession(saved)
-                val me = bili.me()
+                account.restoreSession(saved)
+                val me = account.me()
                 if (me != null) {
                     _state.value = UiState(
                         generating = false,
@@ -66,12 +68,12 @@ class AccountViewModel(
                         user = me,
                         loggedIn = true,
                     )
-                    Diag.log("auth", "恢复登录态 uid=${me.mid}")
+                    Diag.log("auth", "恢复登录态 uid=${me.id}")
                     return@launch
                 }
                 // cookie 失效：清掉，回到扫码
-                store.setProviderSession(PROVIDER_ID, null)
-                bili.setSession(null)
+                store.setProviderSession(accountId, null)
+                account.clearSession()
             }
             requestQr()
         }
@@ -81,11 +83,12 @@ class AccountViewModel(
 
     private fun requestQr(auto: Boolean) {
         val gen = ++generation
+        val account = account ?: return
         pollJob?.cancel()
         viewModelScope.launch {
             if (gen != generation) return@launch
             _state.value = UiState(generating = true, status = "正在向哔哩哔哩申请二维码")
-            val ticket = runCatching { bili.qrTicket() }.getOrElse { error ->
+            val ticket = runCatching { account.qrTicket() }.getOrElse { error ->
                 if (gen != generation) return@launch
                 _state.value = UiState(
                     generating = false,
@@ -98,7 +101,7 @@ class AccountViewModel(
             if (gen != generation) return@launch
             _state.value = UiState(
                 generating = false,
-                qrContent = ticket.url,
+                qrContent = ticket.content,
                 status = if (auto) {
                     "上一张过期了，这是新的一张，请扫这张"
                 } else {
@@ -112,18 +115,20 @@ class AccountViewModel(
     }
 
     private fun poll(key: String, autoRefreshed: Boolean = false, gen: Int) {
+        val account = account ?: return
+        val accountId = account.id
         pollJob = viewModelScope.launch {
             var waited = 0L
             while (waited < POLL_BUDGET_MS) {
                 delay(POLL_INTERVAL_MS)
                 if (gen != generation) return@launch
                 waited += POLL_INTERVAL_MS
-                when (val result = runCatching { bili.qrPoll(key) }.getOrNull()) {
-                    is BiliQrState.Confirmed -> {
+                when (val result = runCatching { account.qrPoll(key) }.getOrNull()) {
+                    is AccountProvider.QrState.Confirmed -> {
                         // 先落盘再取昵称：nav 拿不到也只是少个头像，不能让用户白扫一次
-                        store.setProviderSession(PROVIDER_ID, result.cookie)
-                        bili.setSession(result.cookie)
-                        val me = bili.me()
+                        store.setProviderSession(accountId, result.session)
+                        account.restoreSession(result.session)
+                        val me = account.me()
                         _state.value = UiState(
                             generating = false,
                             status = me?.let { "已登录为 ${it.name}，可回到「我的库」看稍后再看" }
@@ -132,22 +137,22 @@ class AccountViewModel(
                             user = me,
                             loggedIn = true,
                         )
-                        Diag.log("auth", "登录成功 uid=${me?.mid} name=${me?.name} navOk=${me != null}")
+                        Diag.log("auth", "登录成功 uid=${me?.id} name=${me?.name} navOk=${me != null}")
                         return@launch
                     }
 
-                    BiliQrState.Scanned -> _state.update {
+                    AccountProvider.QrState.Scanned -> _state.update {
                         it.copy(status = "已扫码，请在手机上点「确认登录」", tone = Tone.Info)
                     }
 
-                    BiliQrState.ConfirmedWithoutCookie -> {
+                    AccountProvider.QrState.ConfirmedWithoutSession -> {
                         // 手机确认了但凭证没带回来：再轮询一次拿不到就明说，不谎报「过期」
                         Diag.log("auth", "上游确认但无 SESSDATA，重试一次")
-                        val retry = runCatching { bili.qrPoll(key) }.getOrNull()
-                        if (retry is BiliQrState.Confirmed) {
-                            store.setProviderSession(PROVIDER_ID, retry.cookie)
-                            bili.setSession(retry.cookie)
-                            val me = bili.me()
+                        val retry = runCatching { account.qrPoll(key) }.getOrNull()
+                        if (retry is AccountProvider.QrState.Confirmed) {
+                            store.setProviderSession(accountId, retry.session)
+                            account.restoreSession(retry.session)
+                            val me = account.me()
                             _state.value = UiState(
                                 generating = false,
                                 status = me?.let { "已登录为 ${it.name}" } ?: "登录成功",
@@ -155,7 +160,7 @@ class AccountViewModel(
                                 user = me,
                                 loggedIn = true,
                             )
-                            Diag.log("auth", "重试后拿到登录态 uid=${me?.mid}")
+                            Diag.log("auth", "重试后拿到登录态 uid=${me?.id}")
                             return@launch
                         }
                         _state.update {
@@ -168,7 +173,7 @@ class AccountViewModel(
                         return@launch
                     }
 
-                    BiliQrState.Expired -> {
+                    AccountProvider.QrState.Expired -> {
                         if (gen != generation) return@launch
                         Diag.log("auth", "二维码失效 autoRefreshed=$autoRefreshed")
                         if (!autoRefreshed) {
@@ -186,7 +191,7 @@ class AccountViewModel(
                         return@launch
                     }
 
-                    is BiliQrState.Unknown -> {
+                    is AccountProvider.QrState.Unknown -> {
                         Diag.log("auth", "poll 返回未知码 ${result.code}")
                         _state.update {
                             it.copy(status = "哔哩哔哩返回了异常状态（${result.code}），点「重新获取」再试", tone = Tone.Warn)
@@ -194,7 +199,7 @@ class AccountViewModel(
                         return@launch
                     }
 
-                    BiliQrState.Waiting, null -> Unit
+                    AccountProvider.QrState.Waiting, null -> Unit
                 }
             }
             _state.update { it.copy(status = "等了三分钟还没确认 · 点「重新获取」换个新码", tone = Tone.Warn, qrContent = null) }
@@ -202,17 +207,17 @@ class AccountViewModel(
     }
 
     fun logout() {
+        val account = account ?: return
         pollJob?.cancel()
         viewModelScope.launch {
-            store.setProviderSession(PROVIDER_ID, null)
-            bili.setSession(null)
+            store.setProviderSession(account.id, null)
+            account.clearSession()
             Diag.log("auth", "已退出登录")
             requestQr()
         }
     }
 
     companion object {
-        private const val PROVIDER_ID = "bili"
         private const val POLL_INTERVAL_MS = 2_000L
         private const val POLL_BUDGET_MS = 180_000L
     }

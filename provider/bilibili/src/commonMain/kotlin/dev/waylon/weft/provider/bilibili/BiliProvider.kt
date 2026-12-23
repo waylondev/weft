@@ -22,6 +22,7 @@ import dev.waylon.weft.core.model.QualityPolicy
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.network.WeftHttp
+import dev.waylon.weft.core.provider.AccountProvider
 import dev.waylon.weft.core.provider.DanmakuProvider
 import dev.waylon.weft.core.provider.FilterableSearch
 import dev.waylon.weft.core.provider.LibraryFolder
@@ -46,7 +47,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class BiliProvider(
     private val http: WeftHttp = WeftHttp(),
-) : VideoProvider, SearchDiscovery, FilterableSearch, DanmakuProvider, SubtitleProvider, RelatedProvider,
+) : VideoProvider, AccountProvider, SearchDiscovery, FilterableSearch, DanmakuProvider, SubtitleProvider, RelatedProvider,
     LibraryProvider, WatchReporter, ReactionProvider {
 
     private val api = BiliApi(http)
@@ -163,20 +164,36 @@ class BiliProvider(
     private val clock: () -> Long = { start.elapsedNow().inWholeMilliseconds }
 
     /** 注入 / 清除登录态。上层从本地存档恢复时也走这里，Provider 自己不碰存储。 */
-    fun setSession(cookie: String?) = api.setSession(cookie)
+    /** 内部用：账号把自己的 cookie 交给自己。宿主只走 [AccountProvider.restoreSession]。 */
+    private fun setSession(cookie: String?) = api.setSession(cookie)
 
     /** csrf 被内部补全后，把最新 cookie 交回上层落盘。 */
-    fun onSessionRefreshed(callback: (String) -> Unit) {
-        api.onSessionRefreshed = callback
+    // ---- AccountProvider：把 B 站自己的形态翻译成中立形态，宿主不认识 BiliQr/BiliMe ----
+
+    override fun restoreSession(session: String) = setSession(session)
+
+    override fun clearSession() = setSession(null)
+
+    override fun onSessionRefreshed(block: (String) -> Unit) {
+        api.onSessionRefreshed = block
     }
 
     val hasSession: Boolean get() = api.hasSession
 
-    suspend fun qrTicket(): BiliQr = api.qrTicket()
+    override suspend fun qrTicket(): AccountProvider.QrTicket =
+        api.qrTicket().let { AccountProvider.QrTicket(content = it.url, key = it.key) }
 
-    suspend fun qrPoll(key: String): BiliQrState = api.qrPoll(key)
+    override suspend fun qrPoll(key: String): AccountProvider.QrState = when (val state = api.qrPoll(key)) {
+        BiliQrState.Waiting -> AccountProvider.QrState.Waiting
+        BiliQrState.Scanned -> AccountProvider.QrState.Scanned
+        BiliQrState.Expired -> AccountProvider.QrState.Expired
+        is BiliQrState.Confirmed -> AccountProvider.QrState.Confirmed(state.cookie)
+        BiliQrState.ConfirmedWithoutCookie -> AccountProvider.QrState.ConfirmedWithoutSession
+        is BiliQrState.Unknown -> AccountProvider.QrState.Unknown(state.code)
+    }
 
-    suspend fun me(): BiliMe? = api.me()
+    override suspend fun me(): AccountProvider.User? =
+        api.me()?.let { AccountProvider.User(id = it.mid.toString(), name = it.name, avatarUrl = it.face) }
 
     override val id: String = ID
 

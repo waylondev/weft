@@ -290,9 +290,9 @@ private fun LoggedInPanel(state: AccountViewModel.UiState, onLogout: () -> Unit)
                     .background(WeftColors.SurfaceHigh),
                 contentAlignment = Alignment.Center,
             ) {
-                if (!user?.face.isNullOrBlank()) {
+                if (!user?.avatarUrl.isNullOrBlank()) {
                     AsyncImage(
-                        model = user.face,
+                        model = user.avatarUrl,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -319,8 +319,8 @@ private fun LoggedInPanel(state: AccountViewModel.UiState, onLogout: () -> Unit)
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = if (user != null && user.mid > 0) {
-                        "UID ${user.mid} · 已解锁登录态清晰度（最高 1080P）"
+                    text = if (user != null && user.id.isNotBlank()) {
+                        "UID ${user.id} · 已解锁登录态清晰度（最高 1080P）"
                     } else {
                         "已解锁登录态清晰度（最高 1080P）"
                     },

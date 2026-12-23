@@ -64,6 +64,13 @@ class ProviderHub(
 
     fun provider(id: String): VideoProvider? = all.firstOrNull { it.id == id }
 
+    /**
+     * 支持登录的源。**不看启用开关**：登录态是账号，不是内容源——
+     * 用户临时关掉某个源，不该连"我登录过谁"都查不到。
+     */
+    fun accounts(): List<Pair<String, AccountProvider>> =
+        all.mapNotNull { provider -> (provider as? AccountProvider)?.let { provider.id to it } }
+
     /** 支持「我的库」的源。不做 provider 特判，谁实现了接口谁就有入口。 */
     fun libraries(): List<Pair<VideoProvider, LibraryProvider>> =
         active().mapNotNull { p -> (p as? LibraryProvider)?.let { p to it } }

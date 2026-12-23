@@ -103,10 +103,7 @@ class MainActivity : ComponentActivity() {
         val consumed = TvKeyBus.handler?.invoke(event.keyCode, event.action) ?: false
         val handled = consumed || super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN) {
-            android.util.Log.i(
-                "WeftKey",
-                "code=${event.keyCode} soft=${event.isSoftKeyboard()} bus=$consumed handled=$handled mode=${inputMode.value}",
-            )
+            Diag.log("key", "code=${event.keyCode} bus=$consumed handled=$handled mode=${inputMode.value}")
         }
         return handled
     }
@@ -131,7 +128,6 @@ class MainActivity : ComponentActivity() {
         // 遥控器焦点问题没法靠界面截图定位，留一行记录
         FocusMemory.debugSink = {
             Diag.log("focus", it)
-            android.util.Log.i("WeftFocus", it)
         }
         routeRaw.value = intent?.getStringExtra("dest")
         setContent {

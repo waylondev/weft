@@ -1,53 +1,33 @@
 package dev.waylon.weft.tv.ui
-
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-
-import androidx.compose.foundation.lazy.grid.items as gridItems
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -59,13 +39,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.pointerInput
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -76,19 +52,17 @@ import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.ButtonTone
-import dev.waylon.weft.ui.tv.FocusOnReady
 import dev.waylon.weft.ui.tv.EmptyPane
 import dev.waylon.weft.ui.tv.ErrorPane
-import dev.waylon.weft.ui.tv.FocusableSurface
-import dev.waylon.weft.ui.tv.GlassPanel
+import dev.waylon.weft.ui.tv.FocusOnReady
 import dev.waylon.weft.ui.tv.KeywordChip
 import dev.waylon.weft.ui.tv.LoadingPane
 import dev.waylon.weft.ui.tv.MetaChip
-import dev.waylon.weft.ui.tv.PosterCard
 import dev.waylon.weft.ui.tv.WeftButton
 
+
 /** 时长档位与 B 站服务端一致（10 / 30 / 60 分钟），保证筛选真的能落到请求上。 */
-private val DURATION_CHOICES = listOf(
+internal val DURATION_CHOICES = listOf(
     600 to "10 分钟内",
     1_800 to "30 分钟内",
     3_600 to "60 分钟内",
@@ -413,491 +387,6 @@ fun SearchScreen(
                 recentFocus = recentRequester,
                 hotFocus = hotRequester,
             )
-        }
-    }
-}
-
-/**
- * 空态发现区：最近搜索 + 热搜。
- *
- * 两段都用 LazyRow：热词长度差很多（「原神」和「2024年最值得看的纪录片」），
- * 换行成网格会高低不齐，横向一条更整齐，也符合遥控器左右移动的方向键习惯。
- */
-@Composable
-private fun DiscoveryPane(
-    recent: List<String>,
-    hot: List<String>,
-    hotLoading: Boolean,
-    onPick: (String) -> Unit,
-    onClearRecent: () -> Unit,
-    recentFocus: FocusRequester,
-    hotFocus: FocusRequester,
-) {
-    if (recent.isEmpty() && hot.isEmpty() && !hotLoading) {
-        EmptyPane(
-            title = "输入关键词开始搜索",
-            hint = "支持按片名、UP 主、频道名搜索；结果是各源合并去重后的列表。搜过的词会留在这里，下次一按就到。",
-        )
-        return
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-    ) {
-        if (recent.isNotEmpty()) {
-            DiscoveryHeader(title = "最近搜索", count = recent.size) {
-                WeftButton(
-                    text = "清空",
-                    onClick = onClearRecent,
-                    tone = ButtonTone.Ghost,
-                )
-            }
-            Spacer(Modifier.height(14.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                recent.take(8).forEachIndexed { index, keyword ->
-                    KeywordChip(
-                        text = keyword,
-                        icon = Icons.Rounded.History,
-                        onClick = { onPick(keyword) },
-                        focusRequester = if (index == 0) recentFocus else null,
-                    )
-                }
-            }
-            Spacer(Modifier.height(34.dp))
-        }
-
-        if (hot.isNotEmpty()) {
-            DiscoveryHeader(title = "大家都在搜", count = hot.size)
-            Spacer(Modifier.height(14.dp))
-            // 热榜用「带名次的双列列表」而不是横向胶囊：
-            // 热词长短差很多，胶囊一排排下去右边缘永远是被切断的；名次本身也是信息，
-            // 双列一屏能放下前十，遥控器只需上下移动，比一直按右更好用。
-            val perColumn = 5
-            val columns = hot.take(perColumn * 2).chunked(perColumn)
-            Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                columns.forEachIndexed { columnIndex, column ->
-                    Column(Modifier.weight(1f)) {
-                        column.forEachIndexed { rowIndex, keyword ->
-                            val rank = columnIndex * perColumn + rowIndex + 1
-                            HotKeywordRow(
-                                rank = rank,
-                                keyword = keyword,
-                                onClick = { onPick(keyword) },
-                                focusRequester = if (rank == 1) hotFocus else null,
-                            )
-                            if (rowIndex != column.lastIndex) Spacer(Modifier.height(6.dp))
-                        }
-                    }
-                }
-            }
-        } else if (hotLoading) {
-            Text("正在取热搜…", style = WeftType.Body, color = WeftColors.TextDisabled)
-        }
-        Spacer(Modifier.height(40.dp))
-    }
-}
-
-/**
- * 发现区的小标题：和首页的 [SectionHeader] 形制一致，但多一个尾部插槽（用来放「清空」），
- * 所以单独一个函数而不是把首页那个改成可选参数——首页用不到尾巴，不该背这个参数。
- */
-@Composable
-private fun DiscoveryHeader(
-    title: String,
-    count: Int? = null,
-    trailing: @Composable (() -> Unit)? = null,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        // 左侧一段 3dp 的强调竖线，让分区标题在深色背景上有位置感
-        Box(
-            modifier = Modifier
-                .width(3.dp)
-                .height(18.dp)
-                .background(WeftColors.Accent, RoundedCornerShape(2.dp)),
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(title, style = WeftType.Headline.copy(fontSize = 22.sp), color = WeftColors.TextPrimary)
-        if (count != null) {
-            Spacer(Modifier.width(10.dp))
-            MetaChip(text = "$count 条")
-        }
-        if (trailing != null) {
-            Spacer(Modifier.weight(1f))
-            trailing()
-        }
-    }
-}
-
-/** 热榜一行：名次 + 关键词。前三名用强调色，其余是低对比的序号。 */
-@Composable
-private fun HotKeywordRow(
-    rank: Int,
-    keyword: String,
-    onClick: () -> Unit,
-    focusRequester: FocusRequester? = null,
-) {
-    val accent = rank <= 3
-    FocusableSurface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        glow = false,
-        focusRequester = focusRequester,
-        focusBorderColor = WeftColors.Accent,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = rank.toString().padStart(2, '0'),
-                style = WeftType.Mono.copy(fontSize = 15.sp),
-                color = if (accent) WeftColors.Accent else WeftColors.TextDisabled,
-                modifier = Modifier.width(38.dp),
-            )
-            Icon(
-                imageVector = Icons.Rounded.Whatshot,
-                contentDescription = null,
-                tint = if (accent) WeftColors.Accent.copy(alpha = 0.7f) else WeftColors.TextDisabled,
-                modifier = Modifier.size(14.dp),
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = keyword,
-                style = WeftType.Body.copy(fontSize = 16.sp),
-                color = WeftColors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-/**
- * 分区候选：只放最常用的几个，全部走 B 站 tids。
- *
- * 控制在 6 个是为了在电视上排成一行——多一行就要多 56dp，面板会顶到屏幕边。
- * 见过太多电视应用把筛选项铺成八宫格，结果是"能用但每次都要找"。
- */
-private val CATEGORY_CHOICES: List<Pair<Int?, String>> = listOf(
-    null to "全部分区",
-    1 to "动画",
-    13 to "番剧",
-    4 to "游戏",
-    36 to "知识",
-    181 to "影视",
-)
-
-@Composable
-private fun FilterRowLabel(text: String) {
-    Text(
-        text = text,
-        style = WeftType.Mono,
-        color = WeftColors.TextDisabled,
-        modifier = Modifier.padding(bottom = 4.dp),
-    )
-}
-
-/**
- * 结果区。
- *
- * 三组筛选曾经常驻在结果上方，把结果墙压成一条缝——用户原话是「这也太难用了」。
- * 电视应用的标准做法是给一个「筛选」入口：默认只占一行，点开才展开条件，收起后结果墙独占整屏。
- * 已生效的条件会写回按钮标题（「筛选 · 番剧 · 最多播放」），用户随时知道自己看的是什么条件下的结果。
- */
-@Composable
-private fun ResultsBlock(
-    vm: SearchViewModel,
-    state: SearchViewModel.UiState,
-    onOpen: (MediaItem) -> Unit,
-    gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
-    gridRequester: FocusRequester,
-    filterRequester: FocusRequester,
-    catRequester: FocusRequester,
-    sortRequester: FocusRequester,
-    durationRequester: FocusRequester,
-) {
-    var focusedIndex by remember { mutableStateOf(-1) }
-    val panelOpen = state.filterPanelOpen
-
-    val summary = buildList {
-        state.filter.categoryId?.let { id ->
-            CATEGORY_CHOICES.firstOrNull { it.first == id }?.second?.let(::add)
-        }
-        if (state.filter.sort != SearchSort.entries.first()) add(state.filter.sort.label)
-        state.filter.maxDurationSec?.let { sec ->
-            DURATION_CHOICES.firstOrNull { it.first == sec }?.second?.let(::add)
-        }
-    }.joinToString(" · ")
-
-    // 收起只管关；焦点回「筛选」由上层 SearchScreen 统一处理（它比结果区活得久）
-    fun closePanel() {
-        vm.setFilterPanelOpen(false)
-    }
-
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "${state.results.size} 个结果",
-                    style = WeftType.Title.copy(fontSize = 20.sp),
-                    color = WeftColors.TextPrimary,
-                )
-                Spacer(Modifier.width(12.dp))
-                MetaChip(text = "来自 ${state.sourceCount} 个源")
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    text = "关键词「${state.effectiveQuery.ifBlank { state.query.trim() }}」",
-                    style = WeftType.Body,
-                    color = WeftColors.TextDisabled,
-                )
-                if (state.loading) {
-                    Spacer(Modifier.width(12.dp))
-                    Text("正在刷新…", style = WeftType.Body, color = WeftColors.Accent)
-                }
-                Spacer(Modifier.weight(1f))
-                WeftButton(
-                    text = if (summary.isBlank()) "筛选" else "筛选 · $summary",
-                    icon = Icons.Rounded.Tune,
-                    tone = ButtonTone.Ghost,
-                    focusRequester = filterRequester,
-                    onClick = { vm.setFilterPanelOpen(true) },
-                )
-            }
-
-            // 每个源各命中多少，一眼能看出「这个源到底有没有」；只有多源时才有意义
-            if (state.facets.size > 1) {
-                Spacer(Modifier.height(10.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    item {
-                        KeywordChip(
-                            text = "全部 ${state.results.size}",
-                            onClick = { vm.setSourceFilter(null) },
-                            forceFocused = state.sourceFilter == null,
-                        )
-                    }
-                    items(state.facets, key = { "facet-${it.first}" }) { (providerId, count) ->
-                        KeywordChip(
-                            text = "${state.sourceNames[providerId] ?: providerId} $count",
-                            onClick = { vm.setSourceFilter(providerId) },
-                            forceFocused = state.sourceFilter == providerId,
-                        )
-                    }
-                }
-            }
-
-            if (state.filter.maxDurationSec != null) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "本页 ${state.results.size} 条里有 ${state.withinDuration} 条满足「${state.durationLabel}」" +
-                        "（上游只有 10/30/60 分钟档位，超出档位的我们会标出来但不隐藏）",
-                    style = WeftType.Body,
-                    color = WeftColors.TextDisabled,
-                )
-            }
-
-            Spacer(Modifier.height(14.dp))
-            // 滚到底自动续页：电视上让人为了"看更多"再去按一次按钮是反的，
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(WeftDimen.PosterWidth + 12.dp),
-                state = gridState,
-                modifier = Modifier
-                    .weight(1f)
-                    .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        // 第一行按「上」回到结果头，而不是被左侧导航抢走；往下翻过之后应该逐行往回走
-                        if (event.key == Key.DirectionUp) {
-                            val info = gridState.layoutInfo
-                            val rowTop = info.visibleItemsInfo.minByOrNull { it.index }?.offset?.y ?: 0
-                            val columns = info.visibleItemsInfo.count { it.offset.y == rowTop }
-                            if (gridState.firstVisibleItemIndex == 0 && focusedIndex in 0 until columns) {
-                                runCatching { filterRequester.requestFocus() }.isSuccess
-                            } else {
-                                false
-                            }
-                        } else {
-                            false
-                        }
-                    },
-                // start 留 10dp：卡片聚焦会放大约 1.04 倍并上浮，不留余量时第一列会被屏幕左缘裁掉
-                contentPadding = PaddingValues(start = 10.dp, bottom = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                gridItems(state.visible, key = { it.id.toString() }) { item ->
-                    val index = state.visible.indexOf(item)
-                    PosterCard(
-                        item = item,
-                        onClick = { onOpen(item) },
-                        onFocused = { if (it) focusedIndex = index },
-                        focusRequester = if (index == 0) gridRequester else null,
-                        entryFocus = true,
-                    )
-                }
-                if (state.hasMore || state.loadingMore) {
-                    // 跨一整行放按钮：各源条数不同步，下一页只能手动触发，不猜
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
-                            if (state.loadingMore) {
-                                Text("正在加载更多…", style = WeftType.Body, color = WeftColors.TextSecondary)
-                            } else {
-                                WeftButton(text = "加载更多", onClick = vm::loadMore)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (panelOpen) {
-            FilterPanel(
-                state = state,
-                vm = vm,
-                catRequester = catRequester,
-                sortRequester = sortRequester,
-                durationRequester = durationRequester,
-                onClose = ::closePanel,
-            )
-        }
-    }
-}
-
-/**
- * 筛选面板：分区 / 排序 / 时长三行，改一项立刻重搜。
- *
- * 方向键在这里是"行间移动"：↑ 回上一行、最后一行 ↓ 收起面板并回到「筛选」按钮。
- * 打开时焦点自动落到第一行第一项，遥控器用户不用再摸方向。
- */
-@Composable
-private fun FilterPanel(
-    state: SearchViewModel.UiState,
-    vm: SearchViewModel,
-    catRequester: FocusRequester,
-    sortRequester: FocusRequester,
-    durationRequester: FocusRequester,
-    onClose: () -> Unit,
-) {
-    val collapseRequester = remember { FocusRequester() }
-    // 返回键先收面板，而不是直接退出搜索页
-    androidx.activity.compose.BackHandler(enabled = true) { onClose() }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(WeftColors.Void.copy(alpha = 0.74f))
-            .padding(horizontal = 40.dp, vertical = 12.dp)
-            // 只吃触摸：clickable 默认可获焦，遥控器按确认键会落到这层遮罩上把面板关掉。
-            .pointerInput(Unit) { detectTapGestures { onClose() } },
-        contentAlignment = Alignment.Center,
-    ) {
-        // 高度写死：真机上"内容自适应"量出的高度会塌成 0，内容向下溢出、被屏幕下沿裁掉
-        // （手机横屏可用高度只有 ~300dp，靠 wrap 赌不赢）。给定高度 + 内部滚动最稳。
-        GlassPanel(modifier = Modifier.fillMaxWidth(0.88f).height(244.dp)) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 26.dp, vertical = 14.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("筛选", style = WeftType.Title.copy(fontSize = 20.sp), color = WeftColors.TextPrimary)
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        "改一项立刻重搜 · ↓ 收起",
-                        style = WeftType.Body,
-                        color = WeftColors.TextDisabled,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    KeywordChip(
-                        text = "收起",
-                        onClick = onClose,
-                        focusRequester = collapseRequester,
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                FilterRow(
-                    label = "分区",
-                    labels = CATEGORY_CHOICES.map { it.second to (state.filter.categoryId == it.first) },
-                    rowRequester = catRequester,
-                    onUp = collapseRequester,
-                    onDown = { runCatching { sortRequester.requestFocus() } },
-                    onPick = { index -> vm.setCategory(CATEGORY_CHOICES[index].first) },
-                )
-                Spacer(Modifier.height(6.dp))
-                FilterRow(
-                    label = "排序",
-                    labels = SearchSort.entries.map { it.label to (state.filter.sort == it) },
-                    rowRequester = sortRequester,
-                    onUp = catRequester,
-                    onDown = { runCatching { durationRequester.requestFocus() } },
-                    onPick = { index -> vm.setSort(SearchSort.entries[index]) },
-                )
-                Spacer(Modifier.height(6.dp))
-                FilterRow(
-                    label = "时长",
-                    labels = buildList {
-                        add("不限时长" to (state.filter.maxDurationSec == null))
-                        DURATION_CHOICES.forEach { add(it.second to (state.filter.maxDurationSec == it.first)) }
-                    },
-                    rowRequester = durationRequester,
-                    onUp = sortRequester,
-                    onDown = { onClose() },
-                    onPick = { index ->
-                        vm.setDuration(if (index == 0) null else DURATION_CHOICES[index - 1].first)
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun FilterRow(
-    label: String,
-    labels: List<Pair<String, Boolean>>,
-    rowRequester: FocusRequester,
-    onUp: FocusRequester?,
-    onDown: (() -> Unit)?,
-    onPick: (Int) -> Unit,
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.onPreviewKeyEvent { event ->
-            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-            when (event.key) {
-                Key.DirectionUp -> onUp?.let { runCatching { it.requestFocus() }.isSuccess } ?: false
-                Key.DirectionDown -> {
-                    onDown?.invoke()
-                    onDown != null
-                }
-                else -> false
-            }
-        },
-    ) {
-        // 标签放左边而不是上方：三行筛选因此只占三个 chip 的高度，
-        // 手机横屏那点垂直空间才够用（这也是电视跟手机同一套布局的代价）。
-        Text(
-            text = label,
-            style = WeftType.Mono,
-            color = WeftColors.TextDisabled,
-            modifier = Modifier.width(42.dp),
-        )
-        // 单行横向排列：每一项固定高度，面板高度因此可预测，不会像 FlowRow 那样换行顶出屏幕。
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(labels) { index, (text, selected) ->
-                KeywordChip(
-                    text = text,
-                    onClick = { onPick(index) },
-                    focusRequester = if (index == 0) rowRequester else null,
-                    forceFocused = selected,
-                )
-            }
         }
     }
 }

@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import dev.waylon.weft.tv.diag.Diag
 
 /**
  * 搜索页状态机。
@@ -114,7 +115,7 @@ class SearchViewModel(
 
     /** 筛选面板开合。状态放在 VM 里，重建结果区不会丢。 */
     fun setFilterPanelOpen(open: Boolean) {
-        android.util.Log.d("WeftSearch", "panelOpen=$open")
+        Diag.log("search", "panelOpen=$open")
         _state.update { it.copy(filterPanelOpen = open) }
     }
 
@@ -241,7 +242,7 @@ class SearchViewModel(
      * 而服务端能给出整整一页符合条件的。
      */
     fun setDuration(maxSec: Int?) {
-        android.util.Log.d("WeftSearch", "setDuration=$maxSec")
+        Diag.log("search", "setDuration=$maxSec")
         val next = _state.value.filter.copy(maxDurationSec = maxSec)
         if (next == _state.value.filter) return
         _state.update { it.copy(filter = next) }
@@ -249,7 +250,7 @@ class SearchViewModel(
     }
 
     fun setCategory(categoryId: Int?) {
-        android.util.Log.d("WeftSearch", "setCategory=$categoryId")
+        Diag.log("search", "setCategory=$categoryId")
         val next = _state.value.filter.copy(categoryId = categoryId)
         if (next == _state.value.filter) return
         _state.update { it.copy(filter = next) }
@@ -257,7 +258,7 @@ class SearchViewModel(
     }
 
     fun setSort(sort: SearchSort) {
-        android.util.Log.d("WeftSearch", "setSort=$sort")
+        Diag.log("search", "setSort=$sort")
         val next = _state.value.filter.copy(sort = sort)
         if (next == _state.value.filter) return
         _state.update { it.copy(filter = next) }

@@ -1,6 +1,5 @@
 package dev.waylon.weft.tv.ui
 
-import android.util.Log
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -20,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import dev.waylon.weft.tv.diag.Diag
 
 class DetailViewModel(
     private val hub: ProviderHub,
@@ -95,9 +95,9 @@ class DetailViewModel(
         val current = _state.value
         val reactions = hub.provider(mediaId.providerId) as? ReactionProvider
         // 这条日志是给真机验收用的：点了没反应时先分清「没点到按钮」还是「点到但源不支持」。
-        Log.i("WeftLike", "tap mediaId=${mediaId} provider=${mediaId.providerId} supported=${reactions != null} pending=${current.likePending}")
+        Diag.log("like", "tap mediaId=${mediaId} provider=${mediaId.providerId} supported=${reactions != null} pending=${current.likePending}")
         if (reactions == null) {
-            Log.w("WeftLike", "provider ${mediaId.providerId} 没有 ReactionProvider 能力")
+            Diag.log("like", "provider ${mediaId.providerId} 没有 ReactionProvider 能力")
             return
         }
         if (current.likePending) return
@@ -105,7 +105,7 @@ class DetailViewModel(
         viewModelScope.launch {
             _state.update { it.copy(likePending = true) }
             val ok = runCatching { reactions.setLiked(mediaId, target) }.getOrNull() ?: false
-            Log.i("WeftLike", "setLiked target=$target result=$ok")
+            Diag.log("like", "setLiked target=$target result=$ok")
             if (!ok) {
                 // 点赞失败必须说出来：静默失败在电视上就是"按了没反应"，用户只会以为遥控器坏了。
                 // 文案按真实原因分流：只有确实没登录才让人去扫码，其他情况别把用户支到登录页去。

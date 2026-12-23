@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import dev.waylon.weft.tv.diag.Diag
 
 /**
  * 「一句话片单」的状态机。
@@ -87,13 +88,10 @@ class PlanViewModel(
                                 filter = SearchFilter(maxDurationSec = intent.maxDurationSec),
                             )
                             val items = IntentFilter.apply(page.items, intent)
-                            android.util.Log.w(
-                                "WeftPlan",
-                                "row '${intent.keywords}' page=${page.items.size} afterFilter=${items.size}",
-                            )
+                            Diag.log("plan", "row '${intent.keywords}' page=${page.items.size} afterFilter=${items.size}")
                             items
                         } catch (e: Throwable) {
-                            android.util.Log.w("WeftPlan", "row '${intent.keywords}' FAILED", e)
+                            Diag.log("plan", "row '${intent.keywords}' FAILED ${e.message}")
                             throw e
                         }
                     },

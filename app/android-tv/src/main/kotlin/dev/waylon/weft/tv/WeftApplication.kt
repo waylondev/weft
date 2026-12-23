@@ -16,8 +16,8 @@ import kotlinx.coroutines.launch
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 import org.koin.dsl.module
+import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.store.WeftStore
-import dev.waylon.weft.provider.bilibili.BiliProvider
 import dev.waylon.weft.tv.di.appModule
 import dev.waylon.weft.tv.diag.CrashCatcher
 import dev.waylon.weft.tv.diag.DeviceProbe
@@ -50,7 +50,7 @@ class WeftApplication : Application(), SingletonImageLoader.Factory {
         runCatching {
             OfflineDownloads.init(
                 context = this,
-                hub = GlobalContext.get().get<dev.waylon.weft.core.provider.ProviderHub>(),
+                hub = GlobalContext.get().get<ProviderHub>(),
                 store = GlobalContext.get().get<WeftStore>(),
             )
         }.onFailure { Diag.log("download", "离线缓存初始化失败: ${it.message}") }
@@ -59,17 +59,20 @@ class WeftApplication : Application(), SingletonImageLoader.Factory {
         CoroutineScope(Dispatchers.IO).launch {
             runCatching {
                 val store = GlobalContext.get().get<WeftStore>()
+                val hub = GlobalContext.get().get<ProviderHub>()
                 store.load()
-                val session = store.settings.value.providerSessions["bili"]
-                if (!session.isNullOrBlank()) {
-                    GlobalContext.get().get<BiliProvider>().setSession(session)
-                    Diag.log("auth", "启动时恢复 B 站登录态")
-                }
-                // csrf 被 provider 内部补全后必须落盘，否则下次冷启动又用回旧的一次
-                GlobalContext.get().get<BiliProvider>().onSessionRefreshed { fresh ->
-                    CoroutineScope(Dispatchers.IO).launch {
-                        runCatching { store.setProviderSession("bili", fresh) }
-                        Diag.log("auth", "csrf 补全已落盘")
+                // 只问"有哪些源能登录"，不问"哪个源叫 bili"：加源不用改这里。
+                hub.accounts().forEach { (id, account) ->
+                    store.settings.value.providerSessions[id]?.takeIf { it.isNotBlank() }?.let { saved ->
+                        account.restoreSession(saved)
+                        Diag.log("auth", "启动时恢复登录态 source=$id")
+                    }
+                    // csrf 之类被源内部补全后必须落盘，否则下次冷启动又用回旧的一次
+                    account.onSessionRefreshed { fresh ->
+                        CoroutineScope(Dispatchers.IO).launch {
+                            runCatching { store.setProviderSession(id, fresh) }
+                            Diag.log("auth", "凭证已刷新并落盘 source=$id")
+                        }
                     }
                 }
             }

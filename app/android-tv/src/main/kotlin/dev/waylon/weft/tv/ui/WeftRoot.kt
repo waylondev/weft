@@ -19,7 +19,6 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
-import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,7 +43,6 @@ import dev.waylon.weft.core.model.composeTitle
 import dev.waylon.weft.core.model.isGenericEpisodeTitle
 import dev.waylon.weft.tv.di.PlayerEpisode
 import dev.waylon.weft.tv.di.PlayerRequest
-import dev.waylon.weft.provider.bilibili.BiliProvider
 import dev.waylon.weft.tv.di.koinGet
 import dev.waylon.weft.tv.nav.Destination
 import dev.waylon.weft.tv.player.PlayerScreen
@@ -55,6 +53,7 @@ import dev.waylon.weft.ui.tv.NavFocusState
 import dev.waylon.weft.ui.tv.NavItem
 import dev.waylon.weft.ui.tv.NavRail
 import kotlinx.coroutines.delay
+import dev.waylon.weft.tv.diag.Diag
 
 private val NAV_ITEMS = listOf(
     NavItem("home", "首页", Icons.Rounded.Home),
@@ -103,7 +102,7 @@ fun WeftRoot(
 
     fun push(destination: Destination) {
         backStack.add(destination)
-        Log.i("WeftNav", "push ${destination::class.simpleName} -> stack=${backStack.size}")
+        Diag.log("nav", "push ${destination::class.simpleName} -> stack=${backStack.size}")
     }
 
     /**
@@ -140,7 +139,7 @@ fun WeftRoot(
             },
             hasContentFocus = { FocusMemory.hasContentFocus() },
         )
-        Log.i("WeftNav", "at ${current::class.simpleName} stack=${backStack.size} focus=${result.stop} asks=${result.asks}")
+        Diag.log("nav", "at ${current::class.simpleName} stack=${backStack.size} focus=${result.stop} asks=${result.asks}")
     }
 
     LaunchedEffect(navReselectTick) {
@@ -490,7 +489,7 @@ fun WeftRoot(
                 Destination.Account -> {
                     val vm: AccountViewModel = viewModel(
                         factory = viewModelFactory {
-                            initializer { AccountViewModel(store = koinGet(), bili = koinGet()) }
+                            initializer { AccountViewModel(store = koinGet(), account = koinGet()) }
                         },
                     )
                     AccountScreen(vm = vm, onBack = { back() })

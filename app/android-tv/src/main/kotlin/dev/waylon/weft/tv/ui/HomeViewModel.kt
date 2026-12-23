@@ -1,6 +1,5 @@
 package dev.waylon.weft.tv.ui
 
-import android.util.Log
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -19,6 +18,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import dev.waylon.weft.tv.diag.Diag
 
 class HomeViewModel(
     private val hub: ProviderHub,
@@ -134,7 +134,7 @@ class HomeViewModel(
                 .distinctUntilChanged()
                 .drop(1)
                 .collect { ids ->
-                    Log.d("WeftHome", "sources changed -> $ids")
+                    Diag.log("home", "sources changed -> $ids")
                     pageOf.clear()
                     hasMore.clear()
                     rawItems.clear()
@@ -152,7 +152,7 @@ class HomeViewModel(
                 .collect { watched ->
                     if (rawSections.isEmpty()) return@collect
                     publish()
-                    if (watched.isEmpty()) Log.d("WeftHome", "history cleared")
+                    if (watched.isEmpty()) Diag.log("home", "history cleared")
                 }
         }
     }
@@ -165,7 +165,7 @@ class HomeViewModel(
             }
             store.load()
             val catalog = hub.catalog()
-            Log.d("WeftHome", "enabled=" + hub.active().map { it.id } + " sections=" + catalog.size)
+            Diag.log("home", "enabled=" + hub.active().map { it.id } + " sections=" + catalog.size)
             if (catalog.isEmpty()) {
                 // 源没有分区目录：退回"整页渲染"的老路径（第三方源仍走这条路）。
                 refreshWholePage()
@@ -214,7 +214,7 @@ class HomeViewModel(
         loadingKeys -= key
         if (page == null || page.items.isEmpty()) {
             markFailed(section.providerId)
-            Log.w("WeftHome", "section $key empty")
+            Diag.log("home", "section $key empty")
         } else {
             applyPage(key, page, at = 1)
         }
@@ -339,7 +339,7 @@ class HomeViewModel(
                 rawItems[sectionKey] = rawItems[sectionKey].orEmpty() + merged
             }
             hasMore[sectionKey] = more
-            Log.d("WeftHome", "more $sectionKey page=$fetched +${merged.size} more=$more tries=$tries")
+            Diag.log("home", "more $sectionKey page=$fetched +${merged.size} more=$more tries=$tries")
             _state.update { it.copy(loadingMore = it.loadingMore - sectionKey) }
             publish()
         }

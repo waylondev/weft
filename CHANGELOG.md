@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.62.0 — 宿主不再认识 B 站；搜索页从 903 行拆成四块
+
+1. **登录态抽成中立接口 `AccountProvider`（core/provider-api）**：扫码四态、昵称头像、凭证交给宿主落盘，
+   这些都写成与源无关的类型（`QrState` / `User` / `onSessionRefreshed`）。`Hub.accounts()` 遍历实现者，
+   但**不过滤启用开关**——登录态是账号，不是内容源，关掉一个源不该把登录弄丢。
+   宿主侧 `WeftApplication` / `WeftRoot` / `AccountViewModel` / `AccountScreen` 里所有 "bili" 字面量、
+   `BiliProvider` 类型与 `mid/face` 字段全部消失；`app/.../main` 只剩合成根 `AppModule` 还引用具体源，
+   这符合"加一个有账号的源，只改一行装配"。
+2. **`SearchScreen` 903 行 → 4 个文件**：`SearchDiscovery`（空态发现区/热搜）、`SearchResults`（结果墙）、
+   `SearchFilterPanel`（筛选面板 + 行标签），主屏只留"输入框 + 焦点接线"（395 行）。
+   拆的是文件边界，不是行为：焦点报名、loadMore 去重、筛选口径全按原样搬过去。
+3. **日志只有一个出口**：18 处 `android.util.Log` 全部改成 `Diag.log`（与诊断环同一通道，电视上能拍照取证），
+   搜索页四条纯参数回显（panelOpen / setDuration / setCategory / setSort）直接删掉——它们没有诊断价值，
+   只是把 `Log.d` 写在 ViewModel 里。release 包不再有任何未经门控的 logcat 写入。
+4. 测试跟着中立化：`AccountViewModelTest` 改成对着 `AccountProvider` 的 `FakeAccount` 写，
+   并补两条此前没有的分支（"手机确认但没带凭证"、"没有可登录的源时给状态行而不是崩"）。
 ## 0.61.2 — 大数字折叠与取流 UA 也收到一处
 
 1. **"万 / 亿"折叠只剩 `Counts.short()`**：播放量、弹幕数、直播在线、评论计数原来各写一份

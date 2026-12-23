@@ -12,6 +12,7 @@ import dev.waylon.weft.core.network.WeftHttp
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.provider.VideoProvider
 import dev.waylon.weft.core.store.WeftStore
+import dev.waylon.weft.core.provider.AccountProvider
 import dev.waylon.weft.provider.bilibili.BiliProvider
 import dev.waylon.weft.provider.playlist.PlaylistProvider
 import dev.waylon.weft.provider.playlist.PlaylistRef
@@ -65,6 +66,15 @@ val appModule = module {
     }
 
     single { BiliProvider(http = get()) }
+
+    /**
+     * 登录能力的注入点：宿主只认 [AccountProvider]，不认具体源。
+     * 以后再加一个有账号的源，宿主这四个文件一行都不用改。
+     */
+    single<AccountProvider> {
+        get<ProviderHub>().accounts().firstOrNull()?.second
+            ?: error("没有支持登录的源——登录入口需要至少一个 AccountProvider")
+    }
 
     single {
         val store: WeftStore = get()
