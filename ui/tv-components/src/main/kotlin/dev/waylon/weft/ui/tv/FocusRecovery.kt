@@ -48,6 +48,14 @@ class FocusRecovery(
         Exhausted,
         /** 超预算，别再把焦点从用户手里拽回来。 */
         Budget,
+        /**
+         * 这一页还没登记入口动作（异步页面的数据还没到）。
+         *
+         * 没有入口就没有"要落到哪"这一说，继续 clearFocus 只会把焦点从用户手里抢走、
+         * 再还回去——详情页那种要等接口的页面，以前每次进来都白跑满 11 轮才 Exhausted。
+         * 节点晚到会自己认领入口，不需要这里盲等。
+         */
+        NoEntry,
     }
 
     data class Result(val stop: Stop, val asks: Int, val elapsedMs: Long)
@@ -63,12 +71,15 @@ class FocusRecovery(
         pause: suspend (Long) -> Unit,
         demand: suspend () -> Unit,
         hasContentFocus: () -> Boolean,
+        /** 这一页此刻有没有登记入口动作；没有就不必发落点（默认当作有）。 */
+        hasEntry: () -> Boolean = { true },
     ): Result {
         var elapsed = 0L
         pause(animationMs)
         elapsed += animationMs
         var asks = 0
         while (true) {
+            if (!hasEntry()) return Result(Stop.NoEntry, asks, elapsed)
             if (asks > 0 && hasContentFocus()) return Result(Stop.Landed, asks, elapsed)
             if (asks > 0 && elapsed > budgetMs) return Result(Stop.Budget, asks, elapsed)
             if (asks >= maxAsks) return Result(Stop.Exhausted, asks, elapsed)

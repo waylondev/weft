@@ -37,12 +37,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -58,7 +56,6 @@ import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.AmbientBackdrop
-import dev.waylon.weft.ui.tv.FocusOnReady
 import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.ErrorPane
 import dev.waylon.weft.ui.tv.FocusableSurface
@@ -86,11 +83,10 @@ fun DetailScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     // 缓存进度只在这一页显示，直接从仓库订阅，不额外在 ViewModel 里再抄一份状态
     val downloads by vm.offline.collectAsStateWithLifecycle()
-    val playFocus = remember { FocusRequester() }
-    // 详情页是异步加载的，内容到位后焦点必须落到「播放」上：
-    // 只试一次常常打在还没挂载的节点上（runCatching 静默吞掉），于是遥控器第一下
-    // 方向键把焦点送去了别处。这里重试到成功为止，最多约 1 秒。
-    FocusOnReady(requester = playFocus, key = state.detail?.id)
+    // 「播放」就是这一页的焦点入口：交给全仓统一的入口机制（FocusMemory），
+    // 不再用 FocusOnReady 那条老路。以前两条机制同时生效——换页时根节点反复
+    // clearFocus(force) + 请求入口，而详情页没有登记入口，于是白跑满 11 轮、
+    // 还顺手把 FocusOnReady 刚抢到的焦点清掉。
 
     AmbientBackdrop(Modifier.fillMaxSize()) {
         val detail = state.detail
@@ -229,7 +225,8 @@ fun DetailScreen(
                                 },
                                 icon = Icons.Rounded.PlayArrow,
                                 onClick = { onPlay(detail.episodes.firstOrNull()) },
-                                focusRequester = playFocus,
+                                entryFocus = true,
+                                entryPrimary = true,
                             )
                             WeftButton(
                                 text = if (state.favorite) "已收藏" else "收藏",

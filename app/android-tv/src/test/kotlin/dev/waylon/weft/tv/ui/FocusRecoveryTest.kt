@@ -78,6 +78,26 @@ class FocusRecoveryTest {
     }
 
     @Test
+    fun `an async page without an entry never gets asked twice`() = runTest {
+        // 详情页这类要等接口的页面：数据回来之前页面上没有"主操作"，
+        // 补落点无处可落。以前会在这里跑满 11 轮 clearFocus(force)，
+        // 把用户刚按下的焦点抢走再还回去；现在一次都不发。
+        var demands = 0
+        val pauses = mutableListOf<Long>()
+
+        val result = FocusRecovery.PageChange.recover(
+            pause = { pauses += it },
+            demand = { demands++ },
+            hasContentFocus = { false },
+            hasEntry = { false },
+        )
+
+        assertEquals(FocusRecovery.Stop.NoEntry, result.stop)
+        assertEquals(0, demands, "没有入口就别清焦点")
+        assertEquals(listOf(90L), pauses, "只等换页动画那一下，之后立刻收手")
+    }
+
+    @Test
     fun `nav reselect is quicker than a page change`() {
         assertEquals(1_160L, FocusRecovery.NavReselect.budgetMs)
         assertTrue(FocusRecovery.NavReselect.budgetMs < FocusRecovery.PageChange.budgetMs)

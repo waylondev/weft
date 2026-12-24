@@ -138,6 +138,7 @@ fun WeftRoot(
                 FocusMemory.requestEntry(force = true)
             },
             hasContentFocus = { FocusMemory.hasContentFocus() },
+            hasEntry = { FocusMemory.hasEntry() },
         )
         Diag.log("nav", "at ${current::class.simpleName} stack=${backStack.size} focus=${result.stop} asks=${result.asks}")
     }
@@ -152,6 +153,7 @@ fun WeftRoot(
                 FocusMemory.requestEntry(force = true)
             },
             hasContentFocus = { FocusMemory.hasContentFocus() },
+            hasEntry = { FocusMemory.hasEntry() },
         )
     }
 

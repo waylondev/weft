@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.63.10 — 没有入口的页面不再被补落点抢焦点
+
+0.63.9 把详情页的「播放」登记成入口后，真机上仍然看到 11 轮 `entry request`：
+详情页要等接口，数据回来前页面上根本没有「主操作」，补落点无处可落，
+那 1.83 秒里只是反复 clearFocus(force)，把用户刚按下的焦点抢走再还回去。
+
+`FocusRecovery` 增加一个入口判据：这一页还没登记入口动作就直接收手（`Stop.NoEntry`），
+节点晚到自己会认领入口，不需要盲等。详情页、评论页这类异步页面从此一次都不发。
+
+## 0.63.9 — 详情页收起两套焦点机制，只留一套
+
+进详情页后，诊断日志每 200ms 一条 `entry request content=0 nav=0 force=true`，
+跑满 11 轮以 `focus=Exhausted` 收尾——这是换页的入口补偿在反复 clearFocus，
+而详情页「播放」按钮走的是另一条老路（`FocusOnReady` + 自己的 FocusRequester），
+从没登记成页面入口，于是补偿永远没人认领；两套机制还互相清对方的焦点。
+
+改成把「播放」声明为这一页的焦点入口（`entryFocus` + `entryPrimary`），
+删掉 `FocusOnReady(playFocus)` 和那只 FocusRequester：进详情页一轮就拿到落点，
+确认键直接进播放，全仓只剩 FocusMemory 一种入口机制。
+
 ## 0.63.8 — 「已经到底了」不再骗人
 
 热评是上游 `mode=3` 的第一批，常常三五行就 `is_end`：某条视频 2798 条评论，

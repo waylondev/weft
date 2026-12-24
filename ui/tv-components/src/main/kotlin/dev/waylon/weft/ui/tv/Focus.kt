@@ -376,6 +376,14 @@ object FocusMemory {
     /** 内容区（卡片/按钮）里有没有落点——换页补落点只认这一种。 */
     fun hasContentFocus(): Boolean = contentNodes.isNotEmpty()
 
+    /**
+     * 这一页有没有登记入口动作。
+     *
+     * 异步页（详情、评论）的数据回来之前，页面上根本没有"主操作"，此时补落点无处可落：
+     * 继续发信号等于反复 clearFocus，把用户刚按下的焦点抢走。节点晚到会自己认领，不用盲等。
+     */
+    fun hasEntry(): Boolean = entryActions.isNotEmpty()
+
     fun requestEntry(force: Boolean = false) {
         debugSink?.invoke("entry request content=${contentNodes.size} nav=${navNodes.size} force=$force")
         entryForce = force
