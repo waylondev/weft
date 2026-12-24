@@ -73,11 +73,11 @@ fun MineScreen(
             .verticalScroll(scrollState)
             .padding(horizontal = WeftDimen.ScreenPadding),
     ) {
-        Spacer(Modifier.height(40.dp))
+        Spacer(Modifier.height(30.dp))
         Text("我的", style = WeftType.Display.copy(fontSize = 42.sp), color = WeftColors.TextPrimary)
         Spacer(Modifier.height(6.dp))
         Text(
-            "收藏、缓存、观看记录存在本机 · 稍后再看与收藏、点赞、历史在「我的库」里",
+            "收藏、缓存、观看记录都在本机 · 账号同步的内容在「我的库」",
             style = WeftType.Body,
             color = WeftColors.TextSecondary,
         )
@@ -106,7 +106,7 @@ fun MineScreen(
             )
         }
 
-        Spacer(Modifier.height(36.dp))
+        Spacer(Modifier.height(26.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("收藏 · ${state.favorites.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
             Spacer(Modifier.width(20.dp))
@@ -135,20 +135,14 @@ fun MineScreen(
             }
         }
 
-        Spacer(Modifier.height(44.dp))
+        Spacer(Modifier.height(32.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("离线缓存 · ${downloads.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
-            Spacer(Modifier.width(20.dp))
-            Text(
-                "已缓存的片子断网也能播 · 详情页按「缓存」添加",
-                style = WeftType.Body,
-                color = WeftColors.TextDisabled,
-            )
         }
         Spacer(Modifier.height(14.dp))
         if (downloads.isEmpty()) {
             InlineHint(
-                text = "还没有缓存 · 在详情页按「缓存」，下载完这里会出现",
+                text = "还没有缓存 · 从详情页「缓存」开始，下完断网也能看",
                 icon = Icons.Rounded.Download,
             )
         } else {
@@ -171,7 +165,7 @@ fun MineScreen(
             }
         }
 
-        Spacer(Modifier.height(44.dp))
+        Spacer(Modifier.height(32.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("观看记录 · ${state.history.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
             Spacer(Modifier.width(20.dp))

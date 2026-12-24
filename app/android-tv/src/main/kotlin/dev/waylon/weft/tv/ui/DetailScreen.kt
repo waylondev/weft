@@ -301,7 +301,7 @@ fun DetailScreen(
                                 text = summary.trim(),
                                 style = WeftType.Body,
                                 color = WeftColors.TextSecondary.copy(alpha = 0.92f),
-                                maxLines = 5,
+                                maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
