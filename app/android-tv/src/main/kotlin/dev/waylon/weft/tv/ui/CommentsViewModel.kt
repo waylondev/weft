@@ -33,6 +33,15 @@ class CommentsViewModel(
     ) {
         val empty: Boolean get() = !loading && items.isEmpty() && error == null
         val canLoadMore: Boolean get() = nextPage != null && !loadingMore
+
+        /**
+         * 列表末尾的说明。
+         *
+         * 热评只有一小撮（上游 `mode=3` 的第一批常常三五行就到底），此时总数仍有几千条，
+         * 再写「已经到底了」就是骗人；如实说清"只是热评到底了"，用户才知道还有多少没看到。
+         */
+        val listEndLabel: String
+            get() = if (total > items.size) "热门评论就这些了 · 全部 $total 条" else "已经到底了"
     }
 
     private val _state = MutableStateFlow(UiState())

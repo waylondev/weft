@@ -153,7 +153,7 @@ fun CommentsScreen(
                             )
                         } else {
                             Text(
-                                text = "已经到底了",
+                                text = state.listEndLabel,
                                 style = WeftType.Label,
                                 color = WeftColors.TextDisabled,
                                 modifier = Modifier.padding(vertical = 16.dp),
