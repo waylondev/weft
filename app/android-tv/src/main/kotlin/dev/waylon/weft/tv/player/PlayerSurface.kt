@@ -37,7 +37,14 @@ internal fun PlayerSurface(
                 // 电视用遥控器，这条路径根本不会被走到，所以只有手机实测才暴露。
                 isClickable = false
                 isLongClickable = false
-                setOnTouchListener { _, _ -> false }
+                // 诊断：这一行只回答一个问题——播放页的触摸到底有没有落到承载 View 上。
+                // 有这一行、却没有 Compose 侧的「tap -> controls」，说明是互操作层把事件吃在了 Compose 之前。
+                setOnTouchListener { _, event ->
+                    if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                        dev.waylon.weft.tv.diag.Diag.log("player", "surface down x=${event.x.toInt()} y=${event.y.toInt()}")
+                    }
+                    false
+                }
             }
         },
         update = { view ->

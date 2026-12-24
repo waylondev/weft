@@ -353,6 +353,9 @@ fun SearchScreen(
             )
 
             state.searched -> EmptyPane(
+                // 1080p 上非紧凑版上下留白 52dp + 72dp 图标，带按钮时会把人顶到屏幕外，
+                // 用户只看到一句"没有找到"、找不到出口。结果区空态一律用紧凑版。
+                compact = true,
                 title = "没有找到「${state.effectiveQuery.ifBlank { state.query.trim() }}」",
                 // 被筛选筛空的时候，让人「换个说法」是在帮倒忙：词没错，条件太紧。
                 hint = when {
