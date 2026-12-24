@@ -29,7 +29,9 @@ internal object BiliCommentParser {
         }
         val data = root["data"] as? JsonObject ?: return BiliCommentPage(emptyList(), 0, null)
         val pageNode = data["page"] as? JsonObject
-        val total = pageNode?.int("count") ?: 0
+        val cursor = data["cursor"] as? JsonObject
+        // 现在的评论接口只在 cursor.all_count 给总数，老接口才有 page.count
+        val total = cursor?.int("all_count") ?: pageNode?.int("count") ?: 0
         val replies = data["replies"] as? JsonArray ?: JsonArray(emptyList())
         val items = replies.mapNotNull { element ->
             val node = element as? JsonObject ?: return@mapNotNull null
@@ -46,10 +48,17 @@ internal object BiliCommentParser {
                 ctimeSec = node.long("ctime") ?: 0L,
             )
         }
-        val size = pageNode?.int("size") ?: items.size
-        val num = pageNode?.int("num") ?: 1
-        val hasMore = size > 0 && num * size < total
-        return BiliCommentPage(items = items, total = total, nextPage = if (hasMore) num + 1 else null)
+        // 热门评论按游标翻页：cursor.next 每页 +1，cursor.is_end 表示到底。
+        // 老接口的 page.size/num 只在没有 cursor 的响应里兜底，避免两套推进逻辑并存。
+        val nextPage = when {
+            cursor != null -> if (cursor.string("is_end") == "true") null else cursor.int("next")
+            else -> {
+                val size = pageNode?.int("size") ?: items.size
+                val num = pageNode?.int("num") ?: 1
+                if (size > 0 && num * size < total) num + 1 else null
+            }
+        }
+        return BiliCommentPage(items = items, total = total, nextPage = nextPage)
     }
 
     private fun JsonObject.string(key: String): String? =

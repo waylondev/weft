@@ -39,6 +39,22 @@ class BiliRealResponseTest {
     }
 
     @Test
+    fun `cursor driven reply page carries the next cursor`() {
+        // 老端点 /x/v2/reply 现在恒定只回 3 条，评论页因此「三条就到底」；
+        // 新端点 /x/v2/reply/main 用 cursor 翻页，total 也从 cursor.all_count 来。
+        val page = BiliCommentParser.parse(resource("reply_main_sample.json").decodeToString())
+        assertEquals(2, page.items.size)
+        assertEquals(184141, page.total)
+        assertEquals(2, page.nextPage, "cursor.next 就是下一次请求要带的 next")
+    }
+
+    @Test
+    fun `reply page stops when cursor says end`() {
+        val page = BiliCommentParser.parse(resource("reply_main_end_sample.json").decodeToString())
+        assertEquals(null, page.nextPage, "is_end=true 时必须收口，不能让「再看一批」点出空页")
+    }
+
+    @Test
     fun `closed comment section is reported not invented`() {
         val body = """{"code":-404,"message":"啥都木有","ttl":1}"""
         assertFailsWith<ProviderError.NotFound> { BiliCommentParser.parse(body) }

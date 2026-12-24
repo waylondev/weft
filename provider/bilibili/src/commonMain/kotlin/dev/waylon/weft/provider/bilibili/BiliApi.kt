@@ -809,11 +809,14 @@ internal class BiliApi(private val http: WeftHttp) {
     }
 
     /**
-     * 评论。`sort=2` 是热度排序——电视端只想看"大家最认可的几条"，不是按时间刷。
+     * 评论。`mode=3` 是热度排序——电视端只想看"大家最认可的几条"，不是按时间刷。
+     *
+     * 老端点 `/x/v2/reply` 现在恒定只回 3 条（其余字段还在、内容没了），
+     * 换成 `/x/v2/reply/main`：首页 `next=0`，之后 `next` 直接用上一次返回的 cursor.next（2、3、4…）。
      */
     suspend fun comments(aid: Long, page: Int): BiliCommentPage {
         val body = http.getText(
-            "$API/x/v2/reply?type=1&oid=$aid&sort=2&ps=20&pn=$page",
+            "$API/x/v2/reply/main?type=1&oid=$aid&mode=3&ps=20&next=${if (page <= 1) 0 else page}",
             headers = headers() + mapOf("Referer" to "https://www.bilibili.com/video/av$aid"),
             timeoutMs = 10_000,
         )

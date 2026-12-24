@@ -33,6 +33,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.waylon.weft.core.model.MediaItem
@@ -88,16 +89,19 @@ internal fun ResultsBlock(
                 Spacer(Modifier.width(12.dp))
                 MetaChip(text = "来自 ${state.sourceCount} 个源")
                 Spacer(Modifier.width(12.dp))
+                // 关键词长度不可控：给它可变宽度并省略，否则长关键词会把右边的「筛选」按钮顶出屏幕
                 Text(
                     text = "关键词「${state.effectiveQuery.ifBlank { state.query.trim() }}」",
                     style = WeftType.Body,
                     color = WeftColors.TextDisabled,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 if (state.loading) {
                     Spacer(Modifier.width(12.dp))
                     Text("正在刷新…", style = WeftType.Body, color = WeftColors.Accent)
                 }
-                Spacer(Modifier.weight(1f))
                 WeftButton(
                     text = if (summary.isBlank()) "筛选" else "筛选 · $summary",
                     icon = Icons.Rounded.Tune,

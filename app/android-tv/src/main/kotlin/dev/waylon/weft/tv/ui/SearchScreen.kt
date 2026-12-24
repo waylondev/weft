@@ -68,9 +68,9 @@ import dev.waylon.weft.ui.tv.WeftButton
  * 第四个在 1080p 上会被面板右缘切掉一半（真机截图复现），看起来像坏了。
  */
 internal val DURATION_CHOICES = listOf(
-    600 to "10 分内",
-    1_800 to "30 分内",
-    3_600 to "60 分内",
+    600 to "10分内",
+    1_800 to "30分内",
+    3_600 to "60分内",
 )
 
 /**
