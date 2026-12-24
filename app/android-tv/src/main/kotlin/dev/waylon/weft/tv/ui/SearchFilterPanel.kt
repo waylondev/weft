@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -112,7 +113,7 @@ internal fun FilterPanel(
                 FilterRow(
                     label = "时长",
                     labels = buildList {
-                        add("不限时长" to (state.filter.maxDurationSec == null))
+                        add("不限" to (state.filter.maxDurationSec == null))
                         DURATION_CHOICES.forEach { add(it.second to (state.filter.maxDurationSec == it.first)) }
                     },
                     rowRequester = durationRequester,
@@ -159,7 +160,11 @@ internal fun FilterRow(
             modifier = Modifier.width(42.dp),
         )
         // 单行横向排列：每一项固定高度，面板高度因此可预测，不会像 FlowRow 那样换行顶出屏幕。
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // end 留 6dp：条目超宽时最后一片贴着面板右缘会被裁成半截，留白让它看得出"还能往右"。
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(end = 6.dp),
+        ) {
             itemsIndexed(labels) { index, (text, selected) ->
                 KeywordChip(
                     text = text,

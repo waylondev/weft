@@ -61,11 +61,16 @@ import dev.waylon.weft.ui.tv.MetaChip
 import dev.waylon.weft.ui.tv.WeftButton
 
 
-/** 时长档位与 B 站服务端一致（10 / 30 / 60 分钟），保证筛选真的能落到请求上。 */
+/**
+ * 时长档位与 B 站服务端一致（10 / 30 / 60 分钟），保证筛选真的能落到请求上。
+ *
+ * 标签刻意短：面板一行只有 ~750dp 放四个 chip，写成「10 分钟内」时
+ * 第四个在 1080p 上会被面板右缘切掉一半（真机截图复现），看起来像坏了。
+ */
 internal val DURATION_CHOICES = listOf(
-    600 to "10 分钟内",
-    1_800 to "30 分钟内",
-    3_600 to "60 分钟内",
+    600 to "10 分内",
+    1_800 to "30 分内",
+    3_600 to "60 分内",
 )
 
 /**
@@ -347,36 +352,38 @@ fun SearchScreen(
                 durationRequester = durationRequester,
             )
 
-            state.searched -> Column {
-                EmptyPane(
-                    title = "没有找到「${state.effectiveQuery.ifBlank { state.query.trim() }}」",
-                    hint = if (state.aiIntent != null) {
-                        "AI 改写过的词可能搜不到东西：可以按你原话再搜一次。"
-                    } else {
-                        "换个说法试试，或到「源管理」多启用几个源——搜索会同时问遍所有已启用的源。"
-                    },
-                )
-                if (state.aiIntent != null) {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        WeftButton(text = "按我原话重搜", tone = ButtonTone.Ghost, onClick = vm::retryWithoutAi)
+            state.searched -> EmptyPane(
+                title = "没有找到「${state.effectiveQuery.ifBlank { state.query.trim() }}」",
+                // 被筛选筛空的时候，让人「换个说法」是在帮倒忙：词没错，条件太紧。
+                hint = when {
+                    state.blockedByFilter -> "词没错，是「${state.filterSummary}」这个条件太紧——放宽它就能看到结果。"
+                    state.aiIntent != null -> "AI 改写过的词可能搜不到东西：可以按你原话再搜一次。"
+                    else -> "换个说法试试，或到「源管理」多启用几个源——搜索会同时问遍所有已启用的源。"
+                },
+                // 空态里的动作以前挂在 EmptyPane 外面，被 52dp 的上下留白顶到屏幕外，
+                // 用户只看到一句话、找不到出口。EmptyPane 自带 action 槽位，用它。
+                action = when {
+                    state.blockedByFilter -> {
+                        {
+                            WeftButton(
+                                text = "清除筛选并重搜",
+                                tone = ButtonTone.Ghost,
+                                onClick = {
+                                    vm.setCategory(null)
+                                    vm.setSort(SearchSort.entries.first())
+                                    vm.setDuration(null)
+                                },
+                            )
+                        }
                     }
-                }
-                // 筛得一条不剩时结果头整块不渲染，用户会卡在"没有找到"这一屏，退不回条件
-                if (state.filter != SearchFilter.Default) {
-                    Spacer(Modifier.height(16.dp))
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        WeftButton(
-                            text = "当前筛选条件下没有结果，清除筛选重搜",
-                            tone = ButtonTone.Ghost,
-                            onClick = {
-                                vm.setCategory(null)
-                                vm.setSort(SearchSort.entries.first())
-                                vm.setDuration(null)
-                            },
-                        )
+                    state.aiIntent != null -> {
+                        {
+                            WeftButton(text = "按我原话重搜", tone = ButtonTone.Ghost, onClick = vm::retryWithoutAi)
+                        }
                     }
-                }
-            }
+                    else -> null
+                },
+            )
 
             else -> DiscoveryPane(
                 recent = state.recent,

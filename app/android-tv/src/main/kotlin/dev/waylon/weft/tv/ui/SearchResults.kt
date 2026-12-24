@@ -36,7 +36,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.waylon.weft.core.model.MediaItem
-import dev.waylon.weft.core.provider.SearchSort
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
@@ -70,15 +69,8 @@ internal fun ResultsBlock(
     var focusedIndex by remember { mutableStateOf(-1) }
     val panelOpen = state.filterPanelOpen
 
-    val summary = buildList {
-        state.filter.categoryId?.let { id ->
-            CATEGORY_CHOICES.firstOrNull { it.first == id }?.second?.let(::add)
-        }
-        if (state.filter.sort != SearchSort.entries.first()) add(state.filter.sort.label)
-        state.filter.maxDurationSec?.let { sec ->
-            DURATION_CHOICES.firstOrNull { it.first == sec }?.second?.let(::add)
-        }
-    }.joinToString(" · ")
+    // 摘要由 UiState 统一算：结果头、空态、筛选按钮同一份，改文案不会漏。
+    val summary = state.filterSummary
 
     // 收起只管关；焦点回「筛选」由上层 SearchScreen 统一处理（它比结果区活得久）
     fun closePanel() {
@@ -136,11 +128,13 @@ internal fun ResultsBlock(
                 }
             }
 
-            if (state.filter.maxDurationSec != null) {
+            // 只在"筛选没说全"的时候才解释：源不认这个约束时，结果里会混进超长的，
+            // 那是用户唯一需要知道的例外。全部命中就不必占一行字。
+            val beyond = state.results.size - state.withinDuration
+            if (state.filter.maxDurationSec != null && beyond > 0) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "本页 ${state.results.size} 条里有 ${state.withinDuration} 条满足「${state.durationLabel}」" +
-                        "（上游只有 10/30/60 分钟档位，超出档位的我们会标出来但不隐藏）",
+                    text = "「${summary}」命中 ${state.withinDuration} 条 · 另 $beyond 条超出时长（该源不按时长过滤）",
                     style = WeftType.Body,
                     color = WeftColors.TextDisabled,
                 )

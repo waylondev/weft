@@ -228,6 +228,22 @@ class HomeViewModel(
         viewModelScope.launch { loadFirstPage(key) }
     }
 
+    /**
+     * 只重取这一屏的分区（空态里那颗「重试」）。
+     *
+     * 以前它接的是 [refresh]：整页刷新只抓「推荐」一区，于是在直播区点重试，
+     * 九秒里画面一动不动——用户的原话是"点了像坏了"。这里把这一区的缓存清掉再取，
+     * loadingSections 立刻让它显示「正在加载…」。
+     */
+    fun retrySection(key: String) {
+        if (key.isBlank()) return refresh()
+        rawItems.remove(key)
+        pageOf.remove(key)
+        hasMore.remove(key)
+        _state.update { it.copy(failedSources = emptyList()) }
+        viewModelScope.launch { loadFirstPage(key) }
+    }
+
     private fun displayName(providerId: String): String? =
         hub.descriptors().firstOrNull { it.id == providerId }?.displayName
 

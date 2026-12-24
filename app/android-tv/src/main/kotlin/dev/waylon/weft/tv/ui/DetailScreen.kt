@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
@@ -49,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import dev.waylon.weft.core.model.Episode
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
@@ -68,6 +70,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyRow
 import dev.waylon.weft.tv.download.DownloadEntry
 import dev.waylon.weft.ui.tv.WeftButton
+
+/** 动作回话显示多久。跟播放页 HUD 用同一档节奏（1.4s 太短，读不完一行话）。 */
+private const val NOTICE_MS = 2600L
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -285,6 +290,30 @@ fun DetailScreen(
                                             durationMs = detail.episodes.firstOrNull()?.durationMs ?: 0,
                                         )
                                     },
+                                )
+                            }
+                        }
+
+                        // 动作的结果就地回话（点赞未登录、写失败）。放在按钮行正下方：
+                        // 用户刚按下的那颗按钮旁边，视线不用离开。
+                        state.notice?.let { notice ->
+                            LaunchedEffect(notice) {
+                                delay(NOTICE_MS)
+                                vm.clearNotice()
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Info,
+                                    contentDescription = null,
+                                    tint = WeftColors.Accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = notice,
+                                    style = WeftType.Body,
+                                    color = WeftColors.TextSecondary,
                                 )
                             }
                         }

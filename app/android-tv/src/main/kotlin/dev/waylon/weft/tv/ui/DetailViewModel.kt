@@ -39,6 +39,12 @@ class DetailViewModel(
         val likedSupported: Boolean = false,
         val liked: Boolean = false,
         val likePending: Boolean = false,
+        /**
+         * 需要原样告诉用户的一句实话（比如点赞没成功）。
+         * 以前这类提示走系统 Toast：电视上弹在屏幕最下方，遥控器用户根本不会往那看，
+         * 而且样式和这个应用别的提示完全不同。现在回到页面里，和 HUD 同一套写法。
+         */
+        val notice: String? = null,
         /** 相关推荐。空表示该源不给或暂时取不到——不显示这一块，而不是显示"暂无"。 */
         val related: List<MediaItem> = emptyList(),
     )
@@ -69,11 +75,13 @@ class DetailViewModel(
                 .onFailure { error ->
                     _state.update { it.copy(loading = false, error = error.toUserMessage()) }
                 }
-            // 点赞态单独问一次：它是写操作的前置，失败就当不支持，不挡详情渲染
+            // 点赞态单独问一次：它是写操作的前置。
+            // 问不到（没登录的源会直接失败）就不出现这枚按钮 —— 以前一律置 true，
+            // 于是未登录的 B 站也会露出「点赞」，按下去必然失败，用户只会觉得按钮坏了。
             val reactions = hub.provider(mediaId.providerId) as? ReactionProvider
             if (reactions != null) {
                 val liked = runCatching { reactions.isLiked(mediaId) }.getOrNull()
-                _state.update { it.copy(likedSupported = true, liked = liked == true) }
+                _state.update { it.copy(likedSupported = liked != null, liked = liked == true) }
             }
             // 相关推荐独立加载：它是"锦上添花"，慢或失败都不能拖住详情页主体
             runCatching { hub.related(mediaId, limit = 30) }
@@ -106,26 +114,25 @@ class DetailViewModel(
             _state.update { it.copy(likePending = true) }
             val ok = runCatching { reactions.setLiked(mediaId, target) }.getOrNull() ?: false
             Diag.log("like", "setLiked target=$target result=$ok")
-            if (!ok) {
-                // 点赞失败必须说出来：静默失败在电视上就是"按了没反应"，用户只会以为遥控器坏了。
-                // 文案按真实原因分流：只有确实没登录才让人去扫码，其他情况别把用户支到登录页去。
-                val loggedIn = !store.settings.value.providerSessions[mediaId.providerId].isNullOrBlank()
-                val hint = if (loggedIn) "点赞没成功，请稍后再试" else "点赞需要登录：到「我的 · 账号」扫码登录"
-                runCatching {
-                    val ctx = org.koin.core.context.GlobalContext.get().get<android.content.Context>()
-                    android.widget.Toast
-                        .makeText(ctx, hint, android.widget.Toast.LENGTH_SHORT)
-                        .show()
-                }
+            // 点赞失败必须说出来：静默失败在电视上就是"按了没反应"，用户只会以为遥控器坏了。
+            // 文案按真实原因分流：只有确实没登录才让人去扫码，其他情况别把用户支到登录页去。
+            val loggedIn = !store.settings.value.providerSessions[mediaId.providerId].isNullOrBlank()
+            val hint = when {
+                ok -> null
+                loggedIn -> "点赞没成功，过一会儿再试"
+                else -> "点赞需要登录：到「我的 · 账号」扫码登录"
             }
             _state.update {
                 it.copy(
                     likePending = false,
                     liked = if (ok) target else it.liked,
+                    notice = hint,
                 )
             }
         }
     }
+
+    fun clearNotice() = _state.update { it.copy(notice = null) }
 
     /** 离线缓存清单，详情页据此显示「缓存 / 缓存 42% / 已缓存」。 */
     val offline: StateFlow<List<DownloadEntry>> get() = OfflineDownloads.items

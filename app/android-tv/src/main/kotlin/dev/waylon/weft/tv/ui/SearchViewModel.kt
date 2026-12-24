@@ -83,12 +83,23 @@ class SearchViewModel(
         /** 「20 分钟以内 · 动画」这类约束摘要，没有约束时为 null。 */
         val aiSummary: String? get() = IntentFilter.describe(aiIntent)
 
-        /** 时长上限的展示值（分钟），没有上限时为 null。 */
-        val durationLabel: String?
-            get() = filter.maxDurationSec?.let {
-                if (it % 60 == 0) "${it / 60} 分钟以内" else "${it / 60} 分 ${it % 60} 秒以内"
-            }
+        /**
+         * 已生效筛选的一句话：「番剧 · 最多播放 · 10 分内」，没有条件时为空串。
+         * 结果头、空态、筛选按钮共用这一份：以前三处各拼一次，改文案必然漏一处。
+         */
+        val filterSummary: String
+            get() = buildList {
+                filter.categoryId?.let { id ->
+                    CATEGORY_CHOICES.firstOrNull { it.first == id }?.second?.let(::add)
+                }
+                if (filter.sort != SearchSort.Relevance) add(filter.sort.label)
+                filter.maxDurationSec?.let { sec ->
+                    DURATION_CHOICES.firstOrNull { it.first == sec }?.second?.let(::add)
+                }
+            }.joinToString(" · ")
 
+        /** 筛选把结果筛空了：这时空态要给的是「放宽条件」，不是「换个词」。 */
+        val blockedByFilter: Boolean get() = !filter.isDefault
 
         /** 结果来自几个源——用来告诉用户「跨源」不是文案，是真的合并过。 */
         val sourceCount: Int get() = results.map { it.id.providerId }.distinct().size

@@ -113,7 +113,11 @@ fun HomeScreen(
                 },
                 onLoadMore = { section?.let { vm.loadMore(it.key) } },
                 error = state.error,
-                onRetry = vm::refresh,
+                // 空态的「重试」只该重取这一区：接整页刷新时它只抓推荐区，
+                // 在别的分区按下去画面一动不动（真机复现），看起来就是按钮坏了。
+                onRetry = {
+                    if (state.error != null || chosenKey.isBlank()) vm.refresh() else vm.retrySection(chosenKey)
+                },
                 failedSources = if (state.loading) emptyList() else state.failedSources,
                 compact = shortViewport,
                 modifier = Modifier.weight(1f),

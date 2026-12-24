@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.media3.exoplayer.ExoPlayer
 import dev.waylon.weft.core.playback.PlayerMath
+import dev.waylon.weft.tv.diag.Diag
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -81,7 +82,10 @@ internal fun rememberPlayerGestures(host: GestureHost): Modifier {
         .pointerInput(Unit) {
             detectTapGestures(
                 onTap = {
-                    live.onControlsVisible(!live.controlsVisible())
+                    val next = !live.controlsVisible()
+                    // 真机上"点一下没反应"时，先分清是没收到这次点击、还是收到了但没人响应。
+                    Diag.log("player", "tap -> controls=$next")
+                    live.onControlsVisible(next)
                     live.onInteraction()
                 },
                 onDoubleTap = { at ->
