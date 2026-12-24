@@ -18,5 +18,10 @@ kotlin {
             implementation(libs.kotlin.test)
             implementation(libs.kotlinx.coroutines.test)
         }
+        // 端到端那一条要真的开一个端口（com.sun.net.httpserver 只在 JVM 上有）。
+        getByName("jvmTest").dependencies {
+            implementation(libs.kotlin.test)
+            implementation(libs.kotlinx.coroutines.test)
+        }
     }
 }

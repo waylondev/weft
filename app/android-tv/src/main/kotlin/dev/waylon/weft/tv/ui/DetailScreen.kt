@@ -57,6 +57,7 @@ import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.AmbientBackdrop
 import dev.waylon.weft.ui.tv.ButtonTone
+import dev.waylon.weft.ui.tv.EntryFocusWhenReady
 import dev.waylon.weft.ui.tv.ErrorPane
 import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.LoadingPane
@@ -90,6 +91,10 @@ fun DetailScreen(
 
     AmbientBackdrop(Modifier.fillMaxSize()) {
         val detail = state.detail
+        // 详情接口要几百毫秒到几秒，进来时页面上还没有「播放」这个入口。
+        // 内容一到位就补发一次落点信号，播放按钮按统一的入口机制接住焦点——
+        // 否则进页面只有自绘的假高亮，第一次按确认键没人认领。
+        EntryFocusWhenReady(detail != null)
         when {
             state.loading -> LoadingPane()
 

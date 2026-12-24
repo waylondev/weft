@@ -54,3 +54,20 @@ object FocusOnReady {
     const val DEFAULT_ATTEMPTS = 12
     const val DEFAULT_INTERVAL_MS = 80L
 }
+
+/**
+ * 异步页的内容就绪后，再发一次入口落点信号。
+ *
+ * 详情、评论这类页面进来时页面上还没有任何按钮（数据在路上），换页那一轮补落点
+ * 无处可落（见 `FocusMemory.hasEntry`），入口卡只能靠 `entryHighlight` 自绘一块高亮——
+ * **看着像被选中，按确认键却没人接**，因为真正持有焦点的控件一个都没有。
+ *
+ * 所以内容一到就补发一次信号：谁是新一页的入口，谁按统一的入口机制自己把焦点接过来。
+ * 不发强制信号（force=false）：用户在数据回来前已经用方向键挪走了焦点时，不能被拽回来。
+ */
+@Composable
+fun EntryFocusWhenReady(ready: Boolean) {
+    LaunchedEffect(ready) {
+        if (ready) FocusMemory.requestEntry()
+    }
+}

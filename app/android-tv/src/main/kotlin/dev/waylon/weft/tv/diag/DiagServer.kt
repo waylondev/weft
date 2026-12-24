@@ -72,6 +72,13 @@ object DiagServer {
             val body = Diag.report()
             val (status, type, payload) = when {
                 path.startsWith("/report.txt") -> Triple("200 OK", "text/plain; charset=utf-8", body)
+                // 报告只留日志尾 30 条：够"一屏可拍照"，不够排查"按了没反应"这类时序问题
+                // （一次缓冲就能刷掉那几行）。全量单独给一个端点，按需拉。
+                path.startsWith("/log.txt") -> Triple(
+                    "200 OK",
+                    "text/plain; charset=utf-8",
+                    Diag.eventsTail(Diag.eventCount()).joinToString("\n"),
+                )
                 path.startsWith("/health") -> Triple("200 OK", "text/plain; charset=utf-8", "ok")
                 else -> Triple("200 OK", "text/html; charset=utf-8", html(body))
             }
@@ -108,7 +115,8 @@ object DiagServer {
           a{color:#4fd3ff;text-decoration:none;font:13px system-ui,sans-serif}
         </style></head><body><div class="wrap">
         <h1>Weft 诊断</h1>
-        <p class="hint">这份内容可以直接全选复制发给开发。纯文本：<a href="/report.txt">/report.txt</a></p>
+        <p class="hint">这份内容可以直接全选复制发给开发。纯文本：<a href="/report.txt">/report.txt</a>
+        · 全量日志：<a href="/log.txt">/log.txt</a></p>
         <pre>${report.replace("&", "&amp;").replace("<", "&lt;")}</pre>
         </div></body></html>
     """.trimIndent()
