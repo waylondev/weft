@@ -7,7 +7,7 @@
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 ![minSdk](https://img.shields.io/badge/minSdk-26-green.svg)
 
-主页 <https://waylondev.github.io/weft/> · 装包从 [Releases](https://github.com/waylondev/weft/releases/latest) 下 `weft-*-release.apk`，或 `adb install -r weft-0.63.11-release.apk`
+主页 <https://waylondev.github.io/weft/> · 装包从 [Releases](https://github.com/waylondev/weft/releases/latest) 下 `weft-*-release.apk`，或 `adb install -r weft-0.63.12-release.apk`
 
 ## 不一样在哪
 

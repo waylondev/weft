@@ -218,9 +218,12 @@ private fun DownloadEntry.toCardItem(): MediaItem = MediaItem(
     title = title,
     posterUrl = coverUrl,
     durationMs = durationMs,
-    badge = when (state) {
-        DownloadEntry.DONE -> "已缓存"
-        DownloadEntry.FAILED -> "缓存失败"
-        else -> "${(progress * 100).toInt()}%"
+    badge = when {
+        state == DownloadEntry.DONE -> "已缓存"
+        state == DownloadEntry.FAILED -> "缓存失败"
+        // 总量还没量出来时进度是 0：写 "0%" 会让人以为卡住了，跟这一屏其余地方
+        // 用词也不一致（按钮叫「缓存」，不是「下载」）。
+        progress > 0f -> "${(progress * 100).toInt()}%"
+        else -> "缓存中"
     },
 )
