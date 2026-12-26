@@ -86,17 +86,9 @@ fun LibraryScreen(
         LibraryViewModel.Tab.HISTORY -> true
         LibraryViewModel.Tab.LIKES -> true
     }
-    // 历史、点赞与稍后再看共用一个网格，只是数据来源不同
-    val visibleItems = when (state.tab) {
-        LibraryViewModel.Tab.HISTORY -> state.historyItems
-        LibraryViewModel.Tab.LIKES -> state.likesItems
-        else -> state.items
-    }
-    val gridMore = when (state.tab) {
-        LibraryViewModel.Tab.HISTORY -> state.historyHasMore
-        LibraryViewModel.Tab.LIKES -> state.likesHasMore
-        else -> state.hasMore
-    }
+    // 历史、点赞与稍后再看共用一个网格，数据来源由 VM 按当前页签选定
+    val visibleItems = state.shown.items
+    val gridMore = state.shown.hasMore
     val gridLoadingMore = state.loadingMore
 
     Column(
@@ -138,7 +130,7 @@ fun LibraryScreen(
         dev.waylon.weft.ui.tv.EntryFocusEffect(tabEntry)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             KeywordChip(
-                text = "稍后再看 ${if (state.tab == LibraryViewModel.Tab.WATCH_LATER) state.items.size else ""}".trim(),
+                text = "稍后再看 ${if (state.tab == LibraryViewModel.Tab.WATCH_LATER) state.watching.items.size else ""}".trim(),
                 onClick = { vm.selectTab(LibraryViewModel.Tab.WATCH_LATER) },
                 forceFocused = state.tab == LibraryViewModel.Tab.WATCH_LATER,
                 // 进「我的库」把落点放在第一枚页签上：遥控器用户不用先猜焦点在哪
@@ -153,7 +145,7 @@ fun LibraryScreen(
             if (state.hasHistory) {
                 KeywordChip(
                     text = if (state.tab == LibraryViewModel.Tab.HISTORY) {
-                        "观看历史 ${state.historyItems.size}".trim()
+                        "观看历史 ${state.history.items.size}".trim()
                     } else {
                         "观看历史"
                     },
@@ -164,7 +156,7 @@ fun LibraryScreen(
             if (state.hasLikes) {
                 KeywordChip(
                     text = if (state.tab == LibraryViewModel.Tab.LIKES) {
-                        "我点赞的 ${state.likesItems.size}".trim()
+                        "我点赞的 ${state.likes.items.size}".trim()
                     } else {
                         "我点赞的"
                     },
