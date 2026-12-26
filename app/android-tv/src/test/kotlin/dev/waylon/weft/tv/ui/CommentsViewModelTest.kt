@@ -12,6 +12,7 @@ import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.PlaybackCandidate
 import dev.waylon.weft.core.model.PlaybackSpec
 import dev.waylon.weft.core.model.Quality
+import dev.waylon.weft.core.provider.CommentSort
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.provider.VideoProvider
 import kotlinx.coroutines.Dispatchers
@@ -45,8 +46,13 @@ class CommentsViewModelTest {
 
     private class FakeProvider(
         private val pages: Map<Int, CommentPage>,
+        /** 「最新」序的页；不传就等于这个源给不出最新序。 */
+        private val newest: Map<Int, CommentPage> = emptyMap(),
         private val fail: Boolean = false,
     ) : VideoProvider {
+
+        /** 依次收到过哪些请求，用来断言"换档会从头重取"。 */
+        val requested = mutableListOf<Pair<CommentSort, Int>>()
 
         override val id: String = "fake"
         override val displayName: String = "假源"
@@ -58,9 +64,11 @@ class CommentsViewModelTest {
         override suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec =
             PlaybackSpec(listOf(PlaybackCandidate("https://x/y.mp4", Container.PROGRESSIVE)))
 
-        override suspend fun comments(id: MediaId, page: Int): CommentPage {
+        override suspend fun comments(id: MediaId, page: Int, sort: CommentSort): CommentPage {
+            requested += sort to page
             if (fail) error("评论炸了")
-            return pages[page] ?: CommentPage(emptyList(), 0, null)
+            val source = if (sort == CommentSort.Newest) newest else pages
+            return source[page] ?: CommentPage(emptyList(), 0, null)
         }
     }
 
@@ -153,4 +161,56 @@ class CommentsViewModelTest {
 
         assertEquals(listOf("c9"), viewModel.state.value.items.map { it.id })
     }
+
+    @Test
+    fun `switching to newest refetches from the first page`() = runTest(dispatcher) {
+        val provider = FakeProvider(
+            mapOf(1 to CommentPage(listOf(comment(1), comment(2)), total = 2487, nextPage = 2)),
+            newest = mapOf(1 to CommentPage(listOf(comment(7)), total = 300, nextPage = 2)),
+        )
+        val viewModel = vm(provider)
+        advanceUntilIdle()
+
+        viewModel.select(CommentSort.Newest)
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals(CommentSort.Newest, state.sort)
+        assertEquals(listOf("c7"), state.items.map { it.id }, "换档不能把热评那批留在屏幕上")
+        assertEquals(1, state.items.size, "换档是从头取，不是往后接")
+        assertEquals(
+            listOf(CommentSort.Hot to 1, CommentSort.Newest to 1),
+            provider.requested,
+            "换档只该取新档第 1 页",
+        )
+    }
+
+    @Test
+    fun `selecting the sort already shown does not refetch`() = runTest(dispatcher) {
+        val provider = FakeProvider(
+            mapOf(1 to CommentPage(listOf(comment(1)), total = 1, nextPage = null)),
+        )
+        val viewModel = vm(provider)
+        advanceUntilIdle()
+
+        viewModel.select(CommentSort.Hot)
+        advanceUntilIdle()
+
+        assertEquals(1, provider.requested.size, "按已选中的那一档不该再发请求")
+    }
+
+    @Test
+    fun `newest list reaching its end says so instead of pretending more hot comments exist`() =
+        runTest(dispatcher) {
+            val provider = FakeProvider(
+                mapOf(1 to CommentPage(listOf(comment(1)), total = 5000, nextPage = null)),
+                newest = mapOf(1 to CommentPage(listOf(comment(7)), total = 3, nextPage = null)),
+            )
+            val viewModel = vm(provider)
+            advanceUntilIdle()
+            viewModel.select(CommentSort.Newest)
+            advanceUntilIdle()
+
+            assertEquals("已经到底了 · 全部 3 条", viewModel.state.value.listEndLabel)
+        }
 }

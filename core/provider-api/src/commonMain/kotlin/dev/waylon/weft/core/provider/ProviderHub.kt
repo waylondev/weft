@@ -322,9 +322,9 @@ class ProviderHub(
         return withProviderTimeout(homeTimeoutMs) { provider.detail(id) }
     }
 
-    suspend fun comments(id: MediaId, page: Int = 1): CommentPage {
+    suspend fun comments(id: MediaId, page: Int = 1, sort: CommentSort = CommentSort.Hot): CommentPage {
         val provider = provider(id.providerId) ?: throw ProviderError.NotFound("未知源 ${id.providerId}")
-        return withProviderTimeout(homeTimeoutMs) { provider.comments(id, page) }
+        return withProviderTimeout(homeTimeoutMs) { provider.comments(id, page, sort) }
     }
 
     /**

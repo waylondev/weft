@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.waylon.weft.core.model.Counts
 import dev.waylon.weft.core.model.MediaComment
+import dev.waylon.weft.core.provider.CommentSort
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
@@ -46,7 +47,9 @@ import dev.waylon.weft.ui.tv.FocusOnReady
 import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.loadMoreNearEnd
 import dev.waylon.weft.ui.tv.ErrorPane
+import dev.waylon.weft.ui.tv.ExpandableText
 import dev.waylon.weft.ui.tv.FocusableSurface
+import dev.waylon.weft.ui.tv.KeywordChip
 import dev.waylon.weft.ui.tv.LoadingPane
 import dev.waylon.weft.ui.tv.PosterArt
 import dev.waylon.weft.ui.tv.WeftButton
@@ -55,7 +58,7 @@ import dev.waylon.weft.ui.tv.WeftButton
  * 评论区。
  *
  * 电视端的评论页不是"信息流"，是"读几条最值得看的"：
- * - 只按热度排，不做倒序与楼层钻取；
+ * - 两档排序（热门 / 最新），不做楼层钻取；
  * - 一条评论最多 4 行，超出折叠——三米外没人读长文；
  * - 续页靠滑到底自动来（跟首页、搜索结果、我的库同一个判据），不摆按钮。
  */
@@ -114,6 +117,21 @@ fun CommentsScreen(
                 }
             }
             Spacer(Modifier.height(24.dp))
+            // 两档排序：热门看"大家认可什么"，最新看"现在大家在说什么"。
+            // 换档等于换一条列表，从头取（vm.select 负责重置），排序状态跟着页面走。
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                KeywordChip(
+                    text = "热门",
+                    onClick = { vm.select(CommentSort.Hot) },
+                    forceFocused = state.sort == CommentSort.Hot,
+                )
+                KeywordChip(
+                    text = "最新",
+                    onClick = { vm.select(CommentSort.Newest) },
+                    forceFocused = state.sort == CommentSort.Newest,
+                )
+            }
+            Spacer(Modifier.height(20.dp))
 
             when {
                 state.loading -> LoadingPane()
@@ -165,14 +183,12 @@ fun CommentsScreen(
  * 一条评论。
  *
  * 正文默认压到 4 行——热评经常是整段故事，让它铺开会把后面几条全挤出屏幕。
- * 但压掉之后必须能看全：以前这里 `onClick = { }`，卡片看着能按、按下去什么都没发生，
- * 长评论的结尾就永远读不到。现在确认键在"展开/收起"之间切换，
- * 被截断时还留一句「确认键看全文」，遥控器用户不用猜。
+ * 但压掉之后必须能看全：整张卡片就是一个焦点，确认键在"展开/收起"之间切换，
+ * 被截断时 [ExpandableText] 会补一句「确认键看全文」，遥控器用户不用猜。
  */
 @Composable
 private fun CommentCard(comment: MediaComment) {
     var expanded by remember(comment.id) { mutableStateOf(false) }
-    var truncated by remember(comment.id) { mutableStateOf(false) }
     FocusableSurface(
         onClick = { expanded = !expanded },
         modifier = Modifier.fillMaxWidth(),
@@ -233,22 +249,12 @@ private fun CommentCard(comment: MediaComment) {
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Text(
+                ExpandableText(
                     text = cleanCommentText(comment.text),
+                    expanded = expanded,
                     style = WeftType.Body,
                     color = WeftColors.TextPrimary,
-                    maxLines = if (expanded) Int.MAX_VALUE else 4,
-                    overflow = TextOverflow.Ellipsis,
-                    onTextLayout = { if (it.hasVisualOverflow) truncated = true },
                 )
-                if (truncated) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = if (expanded) "确认键收起" else "确认键看全文",
-                        style = WeftType.Label,
-                        color = WeftColors.Accent,
-                    )
-                }
             }
         }
     }

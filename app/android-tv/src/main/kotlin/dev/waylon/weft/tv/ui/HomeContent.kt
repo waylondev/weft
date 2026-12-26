@@ -199,7 +199,7 @@ internal fun HomeContent(
                     )
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        text = "Weft · 多源聚合 · 经纬成布",
+                        text = "Weft · 多源聚合",
                         style = WeftType.Mono,
                         color = WeftColors.TextDisabled,
                     )

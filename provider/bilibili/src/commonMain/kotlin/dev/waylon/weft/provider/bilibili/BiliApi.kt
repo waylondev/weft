@@ -5,6 +5,7 @@ import dev.waylon.weft.core.model.DanmakuComment
 import dev.waylon.weft.core.model.PlaybackCandidate
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.network.WeftHttp
+import dev.waylon.weft.core.provider.CommentSort
 import dev.waylon.weft.core.provider.SearchFilter
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -811,14 +812,17 @@ internal class BiliApi(private val http: WeftHttp) {
     }
 
     /**
-     * 评论。`mode=3` 是热度排序——电视端只想看"大家最认可的几条"，不是按时间刷。
+     * 评论。`mode=3` 热度、`mode=2` 最新（实测同一个 aid 上 mode=3 回点赞最高的一批、
+     * mode=2 回 `ctime` 倒序的刚发的几条，参数有效）。
      *
      * 老端点 `/x/v2/reply` 现在恒定只回 3 条（其余字段还在、内容没了），
      * 换成 `/x/v2/reply/main`：首页 `next=0`，之后 `next` 直接用上一次返回的 cursor.next（2、3、4…）。
+     * 缺 `buvid3` cookie 时这个端点在云端 IP 上会 `-352`，登录态/本地 IP 正常。
      */
-    suspend fun comments(aid: Long, page: Int): BiliCommentPage {
+    suspend fun comments(aid: Long, page: Int, sort: CommentSort): BiliCommentPage {
+        val mode = if (sort == CommentSort.Newest) 2 else 3
         val body = http.getText(
-            "$API/x/v2/reply/main?type=1&oid=$aid&mode=3&ps=20&next=${if (page <= 1) 0 else page}",
+            "$API/x/v2/reply/main?type=1&oid=$aid&mode=$mode&ps=20&next=${if (page <= 1) 0 else page}",
             headers = headers() + mapOf("Referer" to "https://www.bilibili.com/video/av$aid"),
             timeoutMs = 10_000,
         )

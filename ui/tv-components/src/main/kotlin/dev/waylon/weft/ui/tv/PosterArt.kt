@@ -87,7 +87,7 @@ private fun TypographicArt(title: String, modifier: Modifier = Modifier) {
                     end = Offset(size.width, size.height),
                 ),
             )
-            // 2. 斜向织纹：呼应 weft 的经纬线
+            // 2. 斜向织纹：呼应 weft（纬线）的斜纹布质感
             rotate(degrees = -20f, pivot = Offset(size.width / 2f, size.height / 2f)) {
                 val bandWidth = size.width * 0.09f
                 val gap = bandWidth * 1.35f

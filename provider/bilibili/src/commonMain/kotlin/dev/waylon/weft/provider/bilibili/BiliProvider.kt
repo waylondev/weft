@@ -22,6 +22,7 @@ import dev.waylon.weft.core.model.QualityPolicy
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.network.WeftHttp
+import dev.waylon.weft.core.provider.CommentSort
 import dev.waylon.weft.core.provider.AccountProvider
 import dev.waylon.weft.core.provider.DanmakuProvider
 import dev.waylon.weft.core.provider.FilterableSearch
@@ -355,11 +356,11 @@ class BiliProvider(
         return list
     }
 
-    override suspend fun comments(id: MediaId, page: Int): CommentPage {
+    override suspend fun comments(id: MediaId, page: Int, sort: CommentSort): CommentPage {
         val bvid = bvidOf(id.value)
         val aid = BvId.toAid(bvid)
             ?: throw ProviderError.Unsupported("无法从 $bvid 解析出 av 号，评论区暂不可用")
-        return api.comments(aid, page).let { raw ->
+        return api.comments(aid, page, sort).let { raw ->
             CommentPage(
                 items = raw.items.map {
                     MediaComment(

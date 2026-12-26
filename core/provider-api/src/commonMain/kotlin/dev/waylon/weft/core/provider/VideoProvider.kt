@@ -64,8 +64,19 @@ interface VideoProvider {
      * 评论。默认空实现：不是每个源都有评论区，没有的时候详情页自然不显示入口，
      * 而不是让五个 provider 都写一个 `return CommentPage()`。
      */
-    suspend fun comments(id: MediaId, page: Int = 1): CommentPage = CommentPage()
+    suspend fun comments(id: MediaId, page: Int = 1, sort: CommentSort = CommentSort.Hot): CommentPage =
+        CommentPage()
 }
+
+/**
+ * 评论排序。只有两档，别再加"楼层/时间倒序"这类上游给不了的选项。
+ *
+ * [Hot] 上游要「大家最认可的那几条」，[Newest] 要「刚发出来的」——B 站分别对应
+ * `mode=3` 与 `mode=2`（实测带 `buvid3` 可通，返回评论的 `ctime` 严格倒序）。
+ * 不支持排序的源忽略这个参数即可，UI 只在源声明 [Capability.Comments] 且给得出两档时
+ * 才摆切换。
+ */
+enum class CommentSort { Hot, Newest }
 
 /** 认证形态。当前版本只用到 [None]，其余为后续 provider 预留。 */
 sealed interface AuthFlow {

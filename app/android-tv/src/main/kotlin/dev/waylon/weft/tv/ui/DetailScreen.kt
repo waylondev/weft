@@ -37,6 +37,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -59,6 +62,7 @@ import dev.waylon.weft.ui.tv.AmbientBackdrop
 import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.EntryFocusWhenReady
 import dev.waylon.weft.ui.tv.ErrorPane
+import dev.waylon.weft.ui.tv.ExpandableText
 import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.LoadingPane
 import dev.waylon.weft.ui.tv.MetaChip
@@ -333,12 +337,17 @@ fun DetailScreen(
                                 color = WeftColors.TextPrimary,
                             )
                             Spacer(Modifier.height(8.dp))
-                            Text(
+                            // 折叠 3 行 + 确认键展开：简介常有整段长文，全铺开会把选集和相关推荐
+                            // 挤出屏幕；只压不给展开，长简介的结尾就永远读不到。展开态跟着条目重置。
+                            var summaryExpanded by remember(detail.id.value) { mutableStateOf(false) }
+                            ExpandableText(
                                 text = summary.trim(),
+                                expanded = summaryExpanded,
+                                onToggle = { summaryExpanded = !summaryExpanded },
                                 style = WeftType.Body,
                                 color = WeftColors.TextSecondary.copy(alpha = 0.92f),
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
+                                collapsedLines = 3,
+                                modifier = Modifier.fillMaxWidth(0.78f),
                             )
                         }
 
