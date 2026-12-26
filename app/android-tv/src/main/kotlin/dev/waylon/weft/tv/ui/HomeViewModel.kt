@@ -198,8 +198,21 @@ class HomeViewModel(
             // 首屏只抓「推荐」这一区：一个内容请求，而不是九个。
             val first = rawSections.firstOrNull { HomeTabs.isRecommend(it) } ?: rawSections.firstOrNull()
             if (first != null) loadFirstPage(first.key)
+            // 刷新后用户要看的还是他现在这一屏：热门里选着「直播」时刷新，
+            // 只补推荐会把热门留在空墙上，文案还是"没取到这个分区"——那不是网络问题。
+            selectedKey().takeIf { it.isNotEmpty() && it != first?.key }?.let { loadFirstPage(it) }
             finishLoading()
         }
+    }
+
+    /**
+     * 进首页时调：已经有内容就什么都不做。
+     *
+     * 从详情/播放返回会重建 Home 组合，以前这里接的是 [refresh]，等于每次回来都把
+     * 列表和已经翻过的页全丢回第一页，重取的那一次一旦超时就是"没取到这个分区"。
+     */
+    fun ensureHome() {
+        if (rawSections.isEmpty()) refresh()
     }
 
     /** 一页内容落到内存里只有这一处：页号、"还有没有下一页"、原始条目必须一起更新。 */
@@ -269,6 +282,10 @@ class HomeViewModel(
     /** 「热门」默认落在第一个真实分区上（推荐是一级页签，不算里头的一项）。 */
     private fun defaultHotKey(): String =
         rawSections.firstOrNull { !HomeTabs.isRecommend(it) }?.key.orEmpty()
+
+    /** 当前这一屏该看的分区：推荐页签就是空串（推荐由 [refresh] 管），热门页签是选中的那一区。 */
+    private fun selectedKey(): String =
+        if (_state.value.topTab != 1) "" else _state.value.hotKey.ifBlank { defaultHotKey() }
 
     private fun finishLoading() {
         val shown = _state.value.sections

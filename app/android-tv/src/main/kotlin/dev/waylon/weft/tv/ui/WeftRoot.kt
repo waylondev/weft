@@ -356,7 +356,7 @@ fun WeftRoot(
                             initializer { HomeViewModel(hub = koinGet(), store = koinGet()) }
                         },
                     )
-                    LaunchedEffect(Unit) { vm.refresh() }
+                    LaunchedEffect(Unit) { vm.ensureHome() }
                     HomeScreen(
                         vm = vm,
                         reselectTick = homeReselectTick,

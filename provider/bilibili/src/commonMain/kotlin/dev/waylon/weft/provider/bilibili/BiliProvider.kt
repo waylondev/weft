@@ -88,6 +88,10 @@ class BiliProvider(
         Spec("rank_film", "影视排行", { page -> rankPage(rid = 181, page = page) }),
         Spec("rank_game", "游戏排行", { page -> rankPage(rid = 4, page = page) }),
         Spec("rank_knowledge", "知识排行", { page -> rankPage(rid = 36, page = page) }),
+        // 科技区是 B 站 AI / 数码 / 极客内容的实际归属地：B 站没有「AI」分区，
+        // 排行接口按 rid 只认 188（科技）/36（知识）——想给"技术前沿"一个入口，只能开这一区。
+        Spec("rank_tech", "科技排行", { page -> rankPage(rid = 188, page = page) }),
+        Spec("rank_doc", "纪录片排行", { page -> rankPage(rid = 177, page = page) }),
         Spec("rank_music", "音乐排行", { page -> rankPage(rid = 3, page = page) }),
         Spec("rank_life", "生活排行", { page -> rankPage(rid = 160, page = page) }),
         Spec("live", "正在直播", { page ->
