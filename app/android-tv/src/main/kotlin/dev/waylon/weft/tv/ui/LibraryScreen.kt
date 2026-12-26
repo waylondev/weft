@@ -205,6 +205,8 @@ fun LibraryScreen(
                 onOpen = onOpen,
                 onResume = onResume,
                 onLoadMore = vm::loadMore,
+                // 切页签 / 换收藏夹 = 换了一份内容，滚动位置必须归零
+                resetKey = state.tab to state.openFolder?.id,
             )
 
             // 收藏夹目录
@@ -239,6 +241,7 @@ private fun ItemsGrid(
     onOpen: (MediaItem) -> Unit,
     onResume: (MediaItem) -> Unit,
     onLoadMore: () -> Unit,
+    resetKey: Any?,
 ) {
     if (items.isEmpty()) {
         EmptyPane(title = emptyTitle, hint = emptyHint, icon = Icons.Rounded.BookmarkBorder)
@@ -247,6 +250,8 @@ private fun ItemsGrid(
     BoxWithConstraints(modifier) {
         val wallColumns = WallGrid.columns(maxWidth, LocalCompactUi.current)
         val gridState = rememberLazyGridState()
+        // 换了内容就回到顶部：否则切到「观看历史」会停在上一条列表的中间
+        LaunchedEffect(resetKey) { gridState.scrollToItem(0) }
         // 续页跟首页、搜索结果一致：滑到底自己来，不再摆按钮
         gridState.loadMoreNearEnd(enabled = hasMore, onLoadMore = onLoadMore)
         LazyVerticalGrid(
