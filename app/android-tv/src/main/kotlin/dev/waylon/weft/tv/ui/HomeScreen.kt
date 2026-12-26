@@ -66,7 +66,7 @@ fun HomeScreen(
 
     // 手机横屏只有 ~390dp 高，电视约 540dp：顶部留白按视口给，别把第一排挤出去。
     val shortViewport = LocalConfiguration.current.screenHeightDp < 500
-    val firstCardRequester = remember { FocusRequester() }
+    val entryRequester = remember { FocusRequester() }
     val showContinue = !showHot && state.continueWatching.isNotEmpty()
 
     // 冷启动焦点：落在这一屏的第一张卡上，按确定就开始看。
@@ -74,7 +74,7 @@ fun HomeScreen(
     // 数据是异步回来的、卡片也才刚进组合，一次性 request 常打在"还没绑上"的空档里，
     // 而且失败会被静默吞掉——所以重试几次，谁先成功谁算。
     FocusOnReady(
-        requester = firstCardRequester,
+        requester = entryRequester,
         key = if (section != null || showContinue) chosenKey else null,
         attempts = 6,
         intervalMs = 300,
@@ -103,7 +103,7 @@ fun HomeScreen(
                 onResume = onResume,
                 onOpen = onOpen,
                 gridState = gridState,
-                firstCardRequester = firstCardRequester,
+                entryRequester = entryRequester,
                 loadingMore = chosenKey in state.loadingMore,
                 loadingSection = sectionLoading,
                 emptyHint = when {

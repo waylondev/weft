@@ -28,14 +28,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,6 +56,7 @@ import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.HistoryCard
 import dev.waylon.weft.ui.tv.PosterCard
 import dev.waylon.weft.ui.tv.WeftButton
+import dev.waylon.weft.ui.tv.loadMoreNearEnd
 
 @Composable
 internal fun HomeContent(
@@ -61,7 +66,8 @@ internal fun HomeContent(
     onResume: (MediaItem) -> Unit,
     onOpen: (MediaItem) -> Unit,
     gridState: LazyGridState,
-    firstCardRequester: FocusRequester?,
+    /** 冷启动焦点落点：有「继续观看」就在它首卡，没有就在内容墙首卡。 */
+    entryRequester: FocusRequester?,
     loadingMore: Boolean,
     /** 这一屏的第一页还在路上。 */
     loadingSection: Boolean = false,
@@ -75,16 +81,11 @@ internal fun HomeContent(
 ) {
     val pad = if (compact) 30.dp else WeftDimen.ScreenPadding
     val items = section?.items.orEmpty()
+    val wallRequester = remember { FocusRequester() }
+    val hasContinue = showContinue && continueItems.isNotEmpty()
 
-    // 快到尾部就要下一批：等真滑到最后一格才要，用户会看到空白等待。
-    LaunchedEffect(gridState, section?.key, items.size) {
-        snapshotFlow {
-            val info = gridState.layoutInfo
-            (info.visibleItemsInfo.lastOrNull()?.index ?: 0) to info.totalItemsCount
-        }.collect { (last, total) ->
-            if (total > 0 && last >= total - 6) onLoadMore()
-        }
-    }
+    // 续页靠滑到底自动触发，和搜索结果、我的库同一处逻辑；这里不再摆「加载更多」按钮。
+    gridState.loadMoreNearEnd(enabled = section != null && section.providerId.isNotBlank(), onLoadMore = onLoadMore)
 
     BoxWithConstraints(modifier) {
         // 列数按"这一屏有多宽"算，而不是写死：同一个 APK 要落在 960dp 的盒子和 4K 电视上。
@@ -108,12 +109,14 @@ internal fun HomeContent(
 
             // 播过的已经从下面这片内容里滤掉了（WatchedFilter.seenKeys），
             // 那"看到一半的怎么回去"就必须有明确入口，否则藏掉等于丢掉。
-            if (showContinue && continueItems.isNotEmpty()) {
+            if (hasContinue) {
                 item(span = { GridItemSpan(maxLineSpan) }, key = "continue-watching") {
                     ContinueWatchingRow(
                         items = continueItems,
                         onResume = onResume,
-                        firstCardRequester = firstCardRequester,
+                        entryRequester = entryRequester,
+                        // 横向行里的卡片往下一按，焦点要落到内容墙首卡：几何焦点搜索跨不出 LazyRow。
+                        onExitDown = { moveFocusTo(wallRequester) },
                     )
                 }
             }
@@ -154,8 +157,14 @@ internal fun HomeContent(
                         item = item,
                         onClick = { onOpen(item) },
                         width = maxWidth,
-                        focusRequester = if (isFirst && !showContinue) firstCardRequester else null,
-                        entryFocus = isFirst,
+                        modifier = if (isFirst && hasContinue && entryRequester != null) {
+                            // 反向同理：内容墙首卡往上，回到「继续观看」首卡。
+                            Modifier.crossFocus(Key.DirectionUp) { moveFocusTo(entryRequester) }
+                        } else {
+                            Modifier
+                        },
+                        focusRequester = if (isFirst) wallRequester else null,
+                        entryFocus = isFirst && !hasContinue,
                     )
                 }
             }
@@ -164,13 +173,6 @@ internal fun HomeContent(
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
                         Text("正在加载更多…", style = WeftType.Body, color = WeftColors.TextSecondary)
-                    }
-                }
-            } else if (section != null && items.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
-                        // 键盘/遥控器到不了"滑到底"这个动作时，这里给一个能按的续页。
-                        WeftButton(text = "加载更多", onClick = onLoadMore, tone = ButtonTone.Ghost)
                     }
                 }
             }
@@ -206,6 +208,25 @@ internal fun HomeContent(
         }
     }
 }
+
+/**
+ * 方向键桥：把「按了这个方向」直接交给另一个焦点。
+ *
+ * Compose 的焦点搜索是按几何位置找最近的邻居，跨不过一个可滚动容器——横向的
+ * 「继续观看」和它下面的内容墙就是两棵独立的懒列表，两向都得在这里接上，
+ * 否则遥控器在两张卡之间按上下毫无反应（不是"慢"，是没有落点）。
+ */
+private fun Modifier.crossFocus(key: Key, to: () -> Boolean): Modifier =
+    onKeyEvent { event -> event.type == KeyEventType.KeyDown && event.key == key && to() }
+
+/**
+ * requestFocus 在目标还没绑上时会抛，这里如实变成"没接住"。
+ *
+ * 没接住必须返回 false 让事件继续往下走：空态时内容墙没有卡片，硬吞掉这个方向键
+ * 就是遥控器按下去毫无反应——用户会以为应用卡死，而不是"这里没东西"。
+ */
+private fun moveFocusTo(requester: FocusRequester): Boolean =
+    runCatching { requester.requestFocus() }.isSuccess
 
 /**
  * 胶囊：页签、分区 chip、搜索入口共用。

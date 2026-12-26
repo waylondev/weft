@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -55,6 +56,7 @@ import dev.waylon.weft.ui.tv.KeywordChip
 import dev.waylon.weft.ui.tv.LoadingPane
 import dev.waylon.weft.ui.tv.PosterCard
 import dev.waylon.weft.ui.tv.WeftButton
+import dev.waylon.weft.ui.tv.loadMoreNearEnd
 
 /**
  * 我的库：稍后再看 + 收藏夹。
@@ -252,8 +254,12 @@ private fun ItemsGrid(
     }
     BoxWithConstraints(modifier) {
         val wallColumns = WallGrid.columns(maxWidth, LocalCompactUi.current)
+        val gridState = rememberLazyGridState()
+        // 续页跟首页、搜索结果一致：滑到底自己来，不再摆按钮
+        gridState.loadMoreNearEnd(enabled = hasMore, onLoadMore = onLoadMore)
         LazyVerticalGrid(
             columns = GridCells.Fixed(wallColumns),
+            state = gridState,
             modifier = Modifier.fillMaxSize(),
             // 左右留白由外层的 ScreenPadding 给，这里只管底部（再给一次就是双重缩进）
             contentPadding = PaddingValues(bottom = 24.dp),
@@ -269,14 +275,10 @@ private fun ItemsGrid(
                     )
                 }
             }
-            if (hasMore || loadingMore) {
+            if (loadingMore) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
-                        if (loadingMore) {
-                            Text("正在加载更多…", style = WeftType.Body, color = WeftColors.TextSecondary)
-                        } else {
-                            WeftButton(text = "加载更多", onClick = onLoadMore)
-                        }
+                        Text("正在加载更多…", style = WeftType.Body, color = WeftColors.TextSecondary)
                     }
                 }
             }

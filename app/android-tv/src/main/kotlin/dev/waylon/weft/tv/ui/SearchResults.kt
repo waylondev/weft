@@ -47,6 +47,7 @@ import dev.waylon.weft.ui.tv.KeywordChip
 import dev.waylon.weft.ui.tv.MetaChip
 import dev.waylon.weft.ui.tv.PosterCard
 import dev.waylon.weft.ui.tv.WeftButton
+import dev.waylon.weft.ui.tv.loadMoreNearEnd
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
@@ -150,6 +151,8 @@ internal fun ResultsBlock(
             // 滚到底自动续页：电视上让人为了"看更多"再去按一次按钮是反的，
             BoxWithConstraints(Modifier.weight(1f)) {
                 val wallColumns = WallGrid.columns(maxWidth, LocalCompactUi.current)
+                // 续页跟首页一样靠滑到底自动来，不再让人停下去找按钮
+                gridState.loadMoreNearEnd(enabled = state.hasMore && state.results.isNotEmpty(), onLoadMore = vm::loadMore)
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(wallColumns),
                     state = gridState,
@@ -189,15 +192,10 @@ internal fun ResultsBlock(
                             )
                         }
                     }
-                    if (state.hasMore || state.loadingMore) {
-                        // 跨一整行放按钮：各源条数不同步，下一页只能手动触发，不猜
+                    if (state.loadingMore) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
-                                if (state.loadingMore) {
-                                    Text("正在加载更多…", style = WeftType.Body, color = WeftColors.TextSecondary)
-                                } else {
-                                    WeftButton(text = "加载更多", onClick = vm::loadMore)
-                                }
+                                Text("正在加载更多…", style = WeftType.Body, color = WeftColors.TextSecondary)
                             }
                         }
                     }

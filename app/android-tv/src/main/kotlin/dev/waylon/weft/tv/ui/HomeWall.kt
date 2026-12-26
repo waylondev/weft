@@ -23,6 +23,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,7 +44,9 @@ import dev.waylon.weft.ui.tv.edgeFadeRight
 internal fun ContinueWatchingRow(
     items: List<MediaItem>,
     onResume: (MediaItem) -> Unit,
-    firstCardRequester: FocusRequester? = null,
+    entryRequester: FocusRequester? = null,
+    /** 往下一按要走哪：这行是横向列表，焦点搜索自己下不去。返回 false 表示没接住。 */
+    onExitDown: (() -> Boolean)? = null,
 ) {
     val listState = rememberLazyListState()
     Column {
@@ -66,12 +73,23 @@ internal fun ContinueWatchingRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 1200.dp)
-                .edgeFadeRight(),
+                .edgeFadeRight()
+                .then(
+                    if (onExitDown == null) {
+                        Modifier
+                    } else {
+                        Modifier.onKeyEvent { event ->
+                            event.type == KeyEventType.KeyDown &&
+                                event.key == Key.DirectionDown &&
+                                onExitDown()
+                        }
+                    },
+                ),
         ) {
             items(items.size, key = { items[it].id.toString() }) { index ->
                 val item = items[index]
-                val modifier = if (index == 0 && firstCardRequester != null) {
-                    Modifier.focusRequester(firstCardRequester)
+                val modifier = if (index == 0 && entryRequester != null) {
+                    Modifier.focusRequester(entryRequester)
                 } else {
                     Modifier
                 }
