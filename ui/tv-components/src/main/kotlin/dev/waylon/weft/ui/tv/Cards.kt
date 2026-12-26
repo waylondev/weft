@@ -174,6 +174,8 @@ fun WideCard(
     height: Dp = WeftDimen.WideCardHeight,
     focusRequester: FocusRequester? = null,
     entryFocus: Boolean = false,
+    // 观看记录卡自己在同一位置写「剩余」，两枚角标叠在一起会糊成一团数字。
+    durationBadge: Boolean = true,
 ) {
     val cardWidth = WeftDimen.WideCardWidth * (height.value / WeftDimen.WideCardHeight.value)
     FocusableSurface(
@@ -202,7 +204,8 @@ fun WideCard(
                 } else {
                     // 宽卡是首页的直播/大图行用，但同一条内容也可能不是直播；
                     // 时长角标跟窄卡保持一致，用户不用在两套卡片之间重新学怎么看。
-                    item.durationMs?.takeIf { it > 0 }?.let {
+                    val duration = item.durationMs?.takeIf { it > 0 && durationBadge }
+                    duration?.let {
                         DurationBadge(
                             ms = it,
                             modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
@@ -338,7 +341,7 @@ fun HistoryCard(
     onFocused: (Boolean) -> Unit = {},
 ) {
     Box(modifier = modifier.width(WeftDimen.WideCardWidth).height(WeftDimen.WideCardHeight)) {
-        WideCard(item = item, onClick = onClick, onFocused = onFocused)
+        WideCard(item = item, onClick = onClick, onFocused = onFocused, durationBadge = false)
         val remainingMs = item.durationMs
             ?.takeIf { it > 0 }
             ?.let { (it * (1f - (item.progress ?: 0f))).toLong() }

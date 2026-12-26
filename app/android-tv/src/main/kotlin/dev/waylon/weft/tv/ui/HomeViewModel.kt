@@ -45,6 +45,13 @@ class HomeViewModel(
         val loadingSections: Set<String> = emptySet(),
         /** 本轮没给出内容的源（显示名）。行级提示用，不是整页错误。 */
         val failedSources: List<String> = emptyList(),
+        /**
+         * 取到了、但上游确实一条都没有的分区 key。
+         *
+         * 不在这个集合里的空墙等于"没取到"（超时/抛错/被风控），
+         * 两者对用户是两件事：一个是"这儿本来就没有"，一个是"网没通，再试一次"。
+         */
+        val emptyKeys: Set<String> = emptySet(),
         /** 一级页签：0 = 推荐，1 = 热门。 */
         val topTab: Int = 0,
         /** 「热门」里选中的分区 key；空表示还没选过，UI 取第一个。 */
@@ -161,7 +168,7 @@ class HomeViewModel(
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
             _state.update {
-                it.copy(loading = true, error = null, failedSources = emptyList(), loadingSections = emptySet())
+                it.copy(loading = true, error = null, failedSources = emptyList(), emptyKeys = emptySet(), loadingSections = emptySet())
             }
             store.load()
             val catalog = hub.catalog()
@@ -212,10 +219,16 @@ class HomeViewModel(
         _state.update { it.copy(loadingSections = loadingKeys.toSet()) }
         val page = hub.section(section.providerId, key, 1)
         loadingKeys -= key
-        if (page == null || page.items.isEmpty()) {
+        if (page == null) {
+            // 没取到 ≠ 没有内容：文案必须说的是"网没通"，否则用户以为这个分区废了。
             markFailed(section.providerId)
+            _state.update { it.copy(emptyKeys = it.emptyKeys - key) }
+            Diag.log("home", "section $key failed")
+        } else if (page.items.isEmpty()) {
+            _state.update { it.copy(emptyKeys = it.emptyKeys + key) }
             Diag.log("home", "section $key empty")
         } else {
+            _state.update { it.copy(emptyKeys = it.emptyKeys - key) }
             applyPage(key, page, at = 1)
         }
         publish()
@@ -240,7 +253,7 @@ class HomeViewModel(
         rawItems.remove(key)
         pageOf.remove(key)
         hasMore.remove(key)
-        _state.update { it.copy(failedSources = emptyList()) }
+        _state.update { it.copy(failedSources = emptyList(), emptyKeys = it.emptyKeys - key) }
         viewModelScope.launch { loadFirstPage(key) }
     }
 

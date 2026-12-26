@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.provider.LibraryFolder
+import dev.waylon.weft.ui.tokens.LocalCompactUi
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
@@ -248,26 +250,31 @@ private fun ItemsGrid(
         EmptyPane(title = emptyTitle, hint = emptyHint, icon = Icons.Rounded.BookmarkBorder)
         return
     }
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(WeftDimen.PosterWidth + 12.dp),
-        modifier = modifier,
-        contentPadding = PaddingValues(bottom = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
-        gridItems(items, key = { it.id.toString() }) { item ->
-            PosterCard(
-                item = item,
-                onClick = { if ((item.progress ?: 0f) > 0f) onResume(item) else onOpen(item) },
-            )
-        }
-        if (hasMore || loadingMore) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
-                    if (loadingMore) {
-                        Text("正在加载更多…", style = WeftType.Body, color = WeftColors.TextSecondary)
-                    } else {
-                        WeftButton(text = "加载更多", onClick = onLoadMore)
+    BoxWithConstraints(modifier) {
+        val wallColumns = WallGrid.columns(maxWidth, LocalCompactUi.current)
+        val wallCardWidth = WallGrid.cardWidth(maxWidth, wallColumns)
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(wallColumns),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            gridItems(items, key = { it.id.toString() }) { item ->
+                PosterCard(
+                    item = item,
+                    onClick = { if ((item.progress ?: 0f) > 0f) onResume(item) else onOpen(item) },
+                    width = wallCardWidth,
+                )
+            }
+            if (hasMore || loadingMore) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+                        if (loadingMore) {
+                            Text("正在加载更多…", style = WeftType.Body, color = WeftColors.TextSecondary)
+                        } else {
+                            WeftButton(text = "加载更多", onClick = onLoadMore)
+                        }
                     }
                 }
             }

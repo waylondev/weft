@@ -106,10 +106,10 @@ fun HomeScreen(
                 firstCardRequester = firstCardRequester,
                 loadingMore = chosenKey in state.loadingMore,
                 loadingSection = sectionLoading,
-                emptyHint = if (!showHot && recommendKey == null) {
-                    "这个源没有推荐流，去「热门」按分区看"
-                } else {
-                    "这个分区暂时没有内容"
+                emptyHint = when {
+                    !showHot && recommendKey == null -> "这个源没有推荐流，去「热门」按分区看"
+                    chosenKey in state.emptyKeys -> "这个分区暂时没有内容"
+                    else -> "没取到这个分区，检查网络后重试"
                 },
                 onLoadMore = { section?.let { vm.loadMore(it.key) } },
                 error = state.error,

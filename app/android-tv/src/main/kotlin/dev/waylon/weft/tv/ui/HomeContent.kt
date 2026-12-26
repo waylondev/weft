@@ -88,15 +88,10 @@ internal fun HomeContent(
 
     BoxWithConstraints(modifier) {
         // 列数按"这一屏有多宽"算，而不是写死：同一个 APK 要落在 960dp 的盒子和 4K 电视上。
-        // 手机横屏很矮，列数多一档，一屏能看见两排，不然一次只看到一排卡。
-        val columns = when {
-            maxWidth >= 1000.dp -> 6
-            maxWidth >= 620.dp -> if (compact) 6 else 5
-            else -> 4
-        }
+        // 阈值与搜索结果、我的库共用 [WallGrid] 一处，三页才对得齐。
+        val columns = WallGrid.columns(maxWidth, compact)
         val gap = WeftDimen.CardGap
-        val cardWidth = ((maxWidth - pad * 2 - gap * (columns - 1)) / columns)
-            .coerceIn(104.dp, 232.dp)
+        val cardWidth = WallGrid.cardWidth(maxWidth, columns, pad)
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),

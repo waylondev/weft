@@ -102,39 +102,55 @@ class BiliProvider(
      */
     override suspend fun section(key: String, page: Int): FeedPage? {
         val spec = specs.firstOrNull { it.key == key } ?: return null
-        val items = runCatching { spec.load(page) }
-            .onFailure { log.w { "$key p$page failed: ${it::class.simpleName} ${it.message}" } }
-            .getOrDefault(emptyList())
+        // 失败要抛给 ProviderHub 判成「没取到」，不能就地吞成空列表：
+        // 吞了之后界面分不清「断网」和「这个分区真的没有内容」，断网也只会说"暂时没有内容"。
+        val items = try {
+            spec.load(page)
+        } catch (t: Throwable) {
+            log.w { "$key p$page failed: ${t::class.simpleName} ${t.message}" }
+            throw t
+        }
         log.v { "$key p$page -> ${items.size}" }
         return FeedPage(items = items, nextPage = if (items.size >= PAGE_SIZE) page + 1 else null)
     }
 
-    /** 热门第 N 页；被风控时回落各榜单切片，别让"滑到底"直接断流。 */
+    /**
+     * 热门第 N 页；被风控时回落各榜单切片，别让"滑到底"直接断流。
+     *
+     * 回落到底还是空，说明这一轮一个接口都没通（断网/风控），直接抛：
+     * 返回空列表会让界面说"这个分区暂时没有内容"，把"网没通"说成"这里没东西"。
+     */
     private suspend fun popularPage(page: Int): List<MediaItem> {
+        var reachable = false
         val direct = runCatching { api.popular(ps = PAGE_SIZE, pn = page) }
+            .onSuccess { reachable = true }
             .onFailure { log.w { "popular pn=$page failed: ${it::class.simpleName} ${it.message}" } }
             .getOrDefault(emptyList())
         if (direct.isNotEmpty()) return direct.map(::toItem)
         log.w { "popular pn=$page 空，回落榜单切片" }
         val offset = (page - 1) * PAGE_SIZE
         for (rid in listOf(0, 1, 4, 36)) {
-            val all = runCatching { api.ranking(rid = rid, ps = RANK_DEPTH) }.getOrElse { emptyList() }
+            val all = runCatching { api.ranking(rid = rid, ps = RANK_DEPTH) }
+                .onSuccess { reachable = true }
+                .onFailure { log.w { "ranking $rid failed: ${it::class.simpleName} ${it.message}" } }
+                .getOrElse { emptyList() }
             val slice = all.drop(offset).take(PAGE_SIZE)
             if (slice.isNotEmpty()) return slice.map(::toItem)
         }
+        if (!reachable) error("popular pn=$page 一个接口都没通")
         return emptyList()
     }
 
     /** 入站必刷：接口一次给全集，按偏移量本地切。 */
     private suspend fun preciousPage(page: Int): List<MediaItem> {
-        val all = runCatching { api.precious(ps = PRECIOUS_DEPTH) }.getOrElse { emptyList() }
+        val all = api.precious(ps = PRECIOUS_DEPTH)
         val offset = (page - 1) * PAGE_SIZE
         return all.drop(offset).take(PAGE_SIZE).map(::toItem)
     }
 
     /** 榜单：接口只给一整张榜，本地切片。 */
     private suspend fun rankPage(rid: Int, page: Int): List<MediaItem> {
-        val all = runCatching { api.ranking(rid = rid, ps = RANK_DEPTH) }.getOrElse { emptyList() }
+        val all = api.ranking(rid = rid, ps = RANK_DEPTH)
         val offset = (page - 1) * PAGE_SIZE
         return all.drop(offset).take(PAGE_SIZE).map(::toItem)
     }

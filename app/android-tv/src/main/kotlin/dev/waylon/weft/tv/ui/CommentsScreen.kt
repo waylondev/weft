@@ -26,7 +26,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -166,10 +168,20 @@ fun CommentsScreen(
     }
 }
 
+/**
+ * 一条评论。
+ *
+ * 正文默认压到 4 行——热评经常是整段故事，让它铺开会把后面几条全挤出屏幕。
+ * 但压掉之后必须能看全：以前这里 `onClick = { }`，卡片看着能按、按下去什么都没发生，
+ * 长评论的结尾就永远读不到。现在确认键在"展开/收起"之间切换，
+ * 被截断时还留一句「确认键看全文」，遥控器用户不用猜。
+ */
 @Composable
 private fun CommentCard(comment: MediaComment) {
+    var expanded by remember(comment.id) { mutableStateOf(false) }
+    var truncated by remember(comment.id) { mutableStateOf(false) }
     FocusableSurface(
-        onClick = { },
+        onClick = { expanded = !expanded },
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(WeftDimen.RadiusCard),
     ) {
@@ -232,9 +244,18 @@ private fun CommentCard(comment: MediaComment) {
                     text = cleanCommentText(comment.text),
                     style = WeftType.Body,
                     color = WeftColors.TextPrimary,
-                    maxLines = 4,
+                    maxLines = if (expanded) Int.MAX_VALUE else 4,
                     overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { if (it.hasVisualOverflow) truncated = true },
                 )
+                if (truncated) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (expanded) "确认键收起" else "确认键看全文",
+                        style = WeftType.Label,
+                        color = WeftColors.Accent,
+                    )
+                }
             }
         }
     }

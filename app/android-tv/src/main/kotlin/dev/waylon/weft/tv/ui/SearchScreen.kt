@@ -264,43 +264,48 @@ fun SearchScreen(
             }
         }
 
-        // 一句话片单：不依赖 AI 也可以进（进去会告诉你去哪配置），
-        // 因为"不知道搜什么"本身就是搜索页最常见的起点。
-        Spacer(Modifier.height(14.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            WeftButton(
-                text = "一句话片单",
-                icon = Icons.Rounded.AutoAwesome,
-                tone = ButtonTone.Ghost,
-                focusRequester = planRequester,
-                entryFocus = true,
-                entryPrimary = true,
-                onClick = onOpenPlan,
-            )
-            Spacer(Modifier.width(14.dp))
-            Text(
-                text = "不想打关键词？说个场景，让它拆成几组检索词",
-                style = WeftType.Body,
-                color = WeftColors.TextDisabled,
-            )
-        }
-
-        // AI 入口：只有配好了才出现。位置紧贴输入框——它是"另一种提交方式"，不是另一个页面。
-        if (state.aiAvailable) {
+        // AI 两个入口只在「还没搜」的空态出现：搜出结果后正文是结果墙，
+        // 这两行会把头部撑掉半屏，卡片标题被挤到屏幕外（真机 6 列时实测）。
+        if (!state.searched) {
+            // 一句话片单：不依赖 AI 也可以进（进去会告诉你去哪配置），
+            // 因为"不知道搜什么"本身就是搜索页最常见的起点。
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 WeftButton(
-                    text = if (state.aiLoading) "正在理解…" else "AI 理解这句话",
+                    text = "一句话片单",
                     icon = Icons.Rounded.AutoAwesome,
                     tone = ButtonTone.Ghost,
-                    onClick = vm::submitWithAi,
+                    focusRequester = planRequester,
+                    entryFocus = true,
+                    entryPrimary = true,
+                    onClick = onOpenPlan,
                 )
                 Spacer(Modifier.width(14.dp))
                 Text(
-                    text = "把「给四岁孩子看二十分钟以内的动画」这类人话翻成检索",
+                    text = "不想打关键词？说个场景，让它拆成几组检索词",
                     style = WeftType.Body,
                     color = WeftColors.TextDisabled,
                 )
+            }
+
+            // AI 入口：配好 AI 且输入框里真的有话才出现。位置紧贴输入框——它是"另一种提交方式"，
+            // 不是另一个页面；输入框空时它按下去什么也不会发生，就不该出现在那儿。
+            if (state.aiAvailable && state.query.isNotBlank()) {
+                Spacer(Modifier.height(14.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    WeftButton(
+                        text = if (state.aiLoading) "正在理解…" else "AI 理解这句话",
+                        icon = Icons.Rounded.AutoAwesome,
+                        tone = ButtonTone.Ghost,
+                        onClick = vm::submitWithAi,
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Text(
+                        text = "把「给四岁孩子看二十分钟以内的动画」这类人话翻成检索",
+                        style = WeftType.Body,
+                        color = WeftColors.TextDisabled,
+                    )
+                }
             }
         }
 

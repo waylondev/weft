@@ -2,6 +2,7 @@ package dev.waylon.weft.tv.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -37,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.ui.tokens.LocalCompactUi
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
@@ -146,11 +148,14 @@ internal fun ResultsBlock(
 
             Spacer(Modifier.height(14.dp))
             // 滚到底自动续页：电视上让人为了"看更多"再去按一次按钮是反的，
+            BoxWithConstraints(Modifier.weight(1f)) {
+            val wallColumns = WallGrid.columns(maxWidth, LocalCompactUi.current)
+            val wallCardWidth = WallGrid.cardWidth(maxWidth, wallColumns, 10.dp)
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(WeftDimen.PosterWidth + 12.dp),
+                columns = GridCells.Fixed(wallColumns),
                 state = gridState,
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxSize()
                     .onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         // 第一行按「上」回到结果头，而不是被左侧导航抢走；往下翻过之后应该逐行往回走
@@ -177,6 +182,7 @@ internal fun ResultsBlock(
                     PosterCard(
                         item = item,
                         onClick = { onOpen(item) },
+                        width = wallCardWidth,
                         onFocused = { if (it) focusedIndex = index },
                         focusRequester = if (index == 0) gridRequester else null,
                         entryFocus = true,
@@ -194,6 +200,7 @@ internal fun ResultsBlock(
                         }
                     }
                 }
+            }
             }
         }
 
