@@ -81,6 +81,7 @@ class BiliProvider(
             api.recommend(freshIdx = page - 1, ps = PAGE_SIZE).map(::toItem)
         }),
         Spec("popular", "热门", { page -> popularPage(page) }),
+        Spec("rank_all", "全站排行", { page -> rankPage(rid = 0, page = page) }),
         Spec("precious", "入站必刷", { page -> preciousPage(page) }),
         Spec("rank_anime", "动画排行", { page -> rankPage(rid = 1, page = page) }),
         Spec("rank_film", "影视排行", { page -> rankPage(rid = 181, page = page) }),
@@ -88,7 +89,6 @@ class BiliProvider(
         Spec("rank_knowledge", "知识排行", { page -> rankPage(rid = 36, page = page) }),
         Spec("rank_music", "音乐排行", { page -> rankPage(rid = 3, page = page) }),
         Spec("rank_life", "生活排行", { page -> rankPage(rid = 160, page = page) }),
-        Spec("rank_all", "全站排行", { page -> rankPage(rid = 0, page = page) }),
         Spec("live", "正在直播", { page ->
             api.liveRooms(limit = PAGE_SIZE, page = page).map(::toLiveItem)
         }),
