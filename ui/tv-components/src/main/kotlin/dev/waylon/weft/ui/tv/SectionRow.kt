@@ -18,8 +18,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -59,17 +57,8 @@ fun SectionRow(
 ) {
     if (items.isEmpty()) return
 
-    if (onReachEnd != null) {
-        LaunchedEffect(listState, items.size) {
-            snapshotFlow {
-                val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                last to listState.layoutInfo.totalItemsCount
-            }.collect { (last, total) ->
-                // 提前 4 张就要下一批：等真滑到最后一张才要，用户会看到空白等待。
-                if (total > 0 && last >= total - 4) onReachEnd()
-            }
-        }
-    }
+    // 横向一排滑到尾部也续页：判据跟首页、搜索结果、评论同一个（[loadMoreNearEnd]）。
+    if (onReachEnd != null) listState.loadMoreNearEnd(enabled = true, onLoadMore = onReachEnd)
 
     Column(modifier = modifier) {
         Row(

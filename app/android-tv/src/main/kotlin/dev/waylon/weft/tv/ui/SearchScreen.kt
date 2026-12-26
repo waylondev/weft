@@ -27,7 +27,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -147,18 +146,6 @@ fun SearchScreen(
         if (focusResultsAfterSubmit && !state.loading && state.results.isNotEmpty()) {
             focusResultsAfterSubmit = false
             submitFocusTick++ // 结果墙换了一批，落点重算（见下方 FocusOnReady）
-        }
-    }
-
-    // 滑到接近底部自动续一页：翻页按钮只当自动加载失败时的兜底。
-    // 手机用户不会为了"下一页"专门去点按钮，电视端更是要按十几次方向键。
-    LaunchedEffect(gridState) {
-        snapshotFlow {
-            val info = gridState.layoutInfo
-            (info.visibleItemsInfo.lastOrNull()?.index ?: -1) to info.totalItemsCount
-        }.collect { (last, total) ->
-            val snapshot = vm.state.value
-            if (!snapshot.loadingMore && snapshot.hasMore && last >= total - 8) vm.loadMore()
         }
     }
 

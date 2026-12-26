@@ -24,12 +24,10 @@ import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +44,7 @@ import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.AmbientBackdrop
 import dev.waylon.weft.ui.tv.FocusOnReady
 import dev.waylon.weft.ui.tv.ButtonTone
+import dev.waylon.weft.ui.tv.loadMoreNearEnd
 import dev.waylon.weft.ui.tv.ErrorPane
 import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.LoadingPane
@@ -58,7 +57,7 @@ import dev.waylon.weft.ui.tv.WeftButton
  * 电视端的评论页不是"信息流"，是"读几条最值得看的"：
  * - 只按热度排，不做倒序与楼层钻取；
  * - 一条评论最多 4 行，超出折叠——三米外没人读长文；
- * - 翻页靠一个按钮，不靠无限滚动（遥控器按到底比翻页更累）。
+ * - 续页靠滑到底自动来（跟首页、搜索结果、我的库同一个判据），不摆按钮。
  */
 @Composable
 fun CommentsScreen(
@@ -72,15 +71,9 @@ fun CommentsScreen(
     // 首次进入把焦点给「返回」，避免遥控器方向键落在看不见的地方
     FocusOnReady(requester = backFocus, key = Unit)
 
-    // 滚到接近底部就自动续一页：手机上没人愿意为了"再看一批"把手指挪到底部按钮上，
-    // 电视端方向键一路按到底部按钮更是折磨。按钮保留，作为自动加载失败时的手动兜底。
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
-            .collect { last ->
-                val snapshot = vm.state.value
-                if (snapshot.canLoadMore && last >= snapshot.items.size - 3) vm.loadMore()
-            }
-    }
+    // 滚到接近底部就自动续一页：判据跟首页、搜索结果、我的库同一个（[loadMoreNearEnd]）。
+    // 不再摆「再看一批」按钮——同一件事在五个页面有五种做法，用户记不住。
+    listState.loadMoreNearEnd(enabled = state.canLoadMore, onLoadMore = vm::loadMore)
 
     AmbientBackdrop(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(horizontal = WeftDimen.ScreenPadding)) {
@@ -148,14 +141,14 @@ fun CommentsScreen(
                     }
                     item {
                         Spacer(Modifier.height(12.dp))
-                        if (state.canLoadMore) {
-                            WeftButton(
-                                text = if (state.loadingMore) "加载中…" else "再看一批",
-                                onClick = vm::loadMore,
-                            )
-                        } else {
+                        val footer = when {
+                            state.loadingMore -> "正在加载更多…"
+                            state.canLoadMore -> ""
+                            else -> state.listEndLabel
+                        }
+                        if (footer.isNotEmpty()) {
                             Text(
-                                text = state.listEndLabel,
+                                text = footer,
                                 style = WeftType.Label,
                                 color = WeftColors.TextDisabled,
                                 modifier = Modifier.padding(vertical = 16.dp),
