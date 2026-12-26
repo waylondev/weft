@@ -120,6 +120,7 @@ class HomeScreenshotTest {
                         sections = chips.map { FeedSection(key = it.first, title = it.second, items = emptyList()) },
                         selectedKey = "影视",
                         onSelect = {},
+                        onMore = {},
                         compact = false,
                     )
                     HomeContent(

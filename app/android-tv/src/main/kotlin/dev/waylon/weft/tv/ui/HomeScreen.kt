@@ -27,6 +27,8 @@ fun HomeScreen(
     reselectTick: Int = 0,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    /** 「更多 N」展开的类别面板：纯界面状态，不进 VM，退出首页自然收起。 */
+    var categoriesOpen by remember { mutableStateOf(false) }
 
     if (state.loading && state.sections.isEmpty()) {
         AmbientBackdrop(Modifier.fillMaxSize()) { HomeSkeleton() }
@@ -93,6 +95,7 @@ fun HomeScreen(
                     sections = hot,
                     selectedKey = chosenKey,
                     onSelect = vm::selectHotKey,
+                    onMore = { categoriesOpen = true },
                     compact = shortViewport,
                 )
             }
@@ -121,6 +124,18 @@ fun HomeScreen(
                 failedSources = if (state.loading) emptyList() else state.failedSources,
                 compact = shortViewport,
                 modifier = Modifier.weight(1f),
+            )
+        }
+        // 全部分区：盖在首页上，选完即收起。放这一层是为了不打断内容墙的滚动位置。
+        if (categoriesOpen && showHot) {
+            CategoryPanel(
+                sections = hot,
+                selectedKey = chosenKey,
+                onPick = {
+                    vm.selectHotKey(it)
+                    categoriesOpen = false
+                },
+                onClose = { categoriesOpen = false },
             )
         }
     }

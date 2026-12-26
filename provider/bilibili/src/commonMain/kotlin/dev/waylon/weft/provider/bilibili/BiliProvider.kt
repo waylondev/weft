@@ -84,6 +84,13 @@ class BiliProvider(
         Spec("popular", "热门", { page -> popularPage(page) }),
         Spec("rank_all", "全站排行", { page -> rankPage(rid = 0, page = page) }),
         Spec("precious", "入站必刷", { page -> preciousPage(page) }),
+        // 直播紧跟榜单入口：它是这里唯一"非点播"的类型，跟着"全站/必刷"放比塞在一排题材后面好找。
+        // （这条不再承担首屏横幅图，位置与封面观感无关了。）
+        Spec("live", "正在直播", { page ->
+            api.liveRooms(limit = PAGE_SIZE, page = page).map(::toLiveItem)
+        }),
+        // 以下是题材排行：rid 就是 B 站排行榜接口认得的分区号，接口支持多少就开多少。
+        // 注意 13（番剧）走的是另一套 bangumi 接口，这里取不到，所以不在表里。
         Spec("rank_anime", "动画排行", { page -> rankPage(rid = 1, page = page) }),
         Spec("rank_film", "影视排行", { page -> rankPage(rid = 181, page = page) }),
         Spec("rank_game", "游戏排行", { page -> rankPage(rid = 4, page = page) }),
@@ -94,9 +101,16 @@ class BiliProvider(
         Spec("rank_doc", "纪录片排行", { page -> rankPage(rid = 177, page = page) }),
         Spec("rank_music", "音乐排行", { page -> rankPage(rid = 3, page = page) }),
         Spec("rank_life", "生活排行", { page -> rankPage(rid = 160, page = page) }),
-        Spec("live", "正在直播", { page ->
-            api.liveRooms(limit = PAGE_SIZE, page = page).map(::toLiveItem)
-        }),
+        Spec("rank_guichu", "鬼畜排行", { page -> rankPage(rid = 119, page = page) }),
+        Spec("rank_dance", "舞蹈排行", { page -> rankPage(rid = 129, page = page) }),
+        Spec("rank_fashion", "时尚排行", { page -> rankPage(rid = 155, page = page) }),
+        Spec("rank_food", "美食排行", { page -> rankPage(rid = 211, page = page) }),
+        Spec("rank_animal", "动物圈排行", { page -> rankPage(rid = 217, page = page) }),
+        Spec("rank_car", "汽车排行", { page -> rankPage(rid = 223, page = page) }),
+        Spec("rank_sport", "运动排行", { page -> rankPage(rid = 234, page = page) }),
+        Spec("rank_ent", "娱乐排行", { page -> rankPage(rid = 5, page = page) }),
+        Spec("rank_movie", "电影排行", { page -> rankPage(rid = 23, page = page) }),
+        Spec("rank_guochuang", "国创排行", { page -> rankPage(rid = 168, page = page) }),
     )
 
     /** 类别列表：不发网络请求，首页可以立刻把 chips 画出来。 */

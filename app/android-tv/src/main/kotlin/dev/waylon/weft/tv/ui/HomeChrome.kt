@@ -49,19 +49,31 @@ internal fun HomeTopBar(
     }
 }
 
-/** 「热门」的分区选择：横排 chip，选中一项就换下面这一屏内容。 */
+/**
+ * 「热门」的分区选择：横排 chip，选中一项就换下面这一屏内容。
+ *
+ * 分区表按接口能力全部接上了（B 站排行接口认得的 rid 都开成了 chip），一共二十来个。
+ * 全铺在一行里不是不能滚，是"每次扫一遍"的成本太高，所以一行只放 [CHIP_VISIBLE] 枚
+ * （运营顺序的前 [CHIP_VISIBLE] 个就是最常看的那些），剩下的收进末尾「更多 N」，
+ * 点开后一屏列全——既没丢任何一个分区，日常也不用扫长队。
+ */
 @Composable
 internal fun ChipRow(
     sections: List<FeedSection>,
     selectedKey: String,
     onSelect: (String) -> Unit,
+    onMore: () -> Unit,
     compact: Boolean,
 ) {
     val pad = if (compact) 30.dp else WeftDimen.ScreenPadding
     val listState = rememberLazyListState()
-    // 选中项要始终在可视区里：分区多的时候（B 站自带 8 个），不然用户选完看不到自己选的是哪个。
+    val rest = sections.drop(CHIP_VISIBLE)
+    // 选到折叠区里的分区时，把它临时顶到前面替换最后一枚：否则用户看不到自己选的是哪个。
+    val extra = rest.firstOrNull { it.key == selectedKey }
+    val shown = if (extra != null) sections.take(CHIP_VISIBLE - 1) + extra else sections.take(CHIP_VISIBLE)
+    // 选中项要始终在可视区里，不然用户选完看不到自己选的是哪个。
     LaunchedEffect(selectedKey, sections.size) {
-        val index = sections.indexOfFirst { it.key == selectedKey }
+        val index = shown.indexOfFirst { it.key == selectedKey }
         if (index >= 0) runCatching { listState.animateScrollToItem(index) }
     }
     LazyRow(
@@ -72,7 +84,7 @@ internal fun ChipRow(
             .fillMaxWidth()
             .edgeFadeRight(),
     ) {
-        items(sections, key = { it.key }) { section ->
+        items(shown, key = { it.key }) { section ->
             Pill(
                 text = HomeTabs.labelOf(section),
                 selected = section.key == selectedKey,
@@ -80,8 +92,21 @@ internal fun ChipRow(
                 small = true,
             )
         }
+        if (rest.isNotEmpty()) {
+            item(key = "more") {
+                Pill(
+                    text = "更多 ${rest.size}",
+                    selected = extra != null,
+                    onClick = onMore,
+                    small = true,
+                )
+            }
+        }
     }
 }
+
+/** chip 行常显几枚：一屏横排放得下的数量，再多就靠「更多」。 */
+private const val CHIP_VISIBLE = 12
 
 /**
  * 一屏内容墙。
