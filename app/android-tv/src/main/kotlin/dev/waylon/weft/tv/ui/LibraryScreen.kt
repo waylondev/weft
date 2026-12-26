@@ -252,20 +252,22 @@ private fun ItemsGrid(
     }
     BoxWithConstraints(modifier) {
         val wallColumns = WallGrid.columns(maxWidth, LocalCompactUi.current)
-        val wallCardWidth = WallGrid.cardWidth(maxWidth, wallColumns)
         LazyVerticalGrid(
             columns = GridCells.Fixed(wallColumns),
             modifier = Modifier.fillMaxSize(),
+            // 左右留白由外层的 ScreenPadding 给，这里只管底部（再给一次就是双重缩进）
             contentPadding = PaddingValues(bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             gridItems(items, key = { it.id.toString() }) { item ->
-                PosterCard(
-                    item = item,
-                    onClick = { if ((item.progress ?: 0f) > 0f) onResume(item) else onOpen(item) },
-                    width = wallCardWidth,
-                )
+                BoxWithConstraints {
+                    PosterCard(
+                        item = item,
+                        onClick = { if ((item.progress ?: 0f) > 0f) onResume(item) else onOpen(item) },
+                        width = maxWidth,
+                    )
+                }
             }
             if (hasMore || loadingMore) {
                 item(span = { GridItemSpan(maxLineSpan) }) {

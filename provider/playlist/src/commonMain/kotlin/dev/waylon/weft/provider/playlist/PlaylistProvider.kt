@@ -65,7 +65,11 @@ class PlaylistProvider(
         if (keyword.length < 2) return FeedPage(emptyList())
         val hits = mutableListOf<MediaItem>()
         playlists().filter { it.enabled }.forEach { config ->
-            val channels = runCatching { channels(config.id) }.getOrElse { emptyList() }
+            // 只查已经缓存的频道：搜索不能为了拉一个播单的 M3U 去等十几秒。
+            // 真机上「我的播单」是开着的，一个连不上的播单地址就把整次搜索拖到
+            // 聚合超时，B 站一秒回来的结果跟着一起变成"没有找到"。
+            // 缓存由首页/直播页负责填，缺了就这轮不参与。
+            val channels = cachedChannels(config.id)
             channels.filter { it.name.contains(keyword, ignoreCase = true) }.take(20).forEach { channel ->
                 hits += MediaItem(
                     id = MediaId(this.id, channelValue(config.id, channel.index)),
@@ -129,6 +133,12 @@ class PlaylistProvider(
             isLive = true,
             title = channel.name,
         )
+    }
+
+    /** 只读缓存，不发起网络请求。 */
+    private fun cachedChannels(playlistId: String): List<PlaylistChannel> {
+        val cached = cache[playlistId] ?: return emptyList()
+        return if (clock() - cached.fetchedAt < CACHE_TTL_MS) cached.channels else emptyList()
     }
 
     private suspend fun channels(playlistId: String): List<PlaylistChannel> {

@@ -59,6 +59,7 @@ import dev.waylon.weft.ui.tv.KeywordChip
 import dev.waylon.weft.ui.tv.LoadingPane
 import dev.waylon.weft.ui.tv.MetaChip
 import dev.waylon.weft.ui.tv.WeftButton
+import dev.waylon.weft.ui.tv.tvKeyboardGuard
 
 
 /**
@@ -130,10 +131,10 @@ fun SearchScreen(
 
     // 进页面不抢输入框：BasicTextField 一拿到焦点就弹软键盘，手机横屏直接吃掉半屏，
     // 电视上则是"还没想好搜什么，键盘先糊上来"。
-    // 所以默认焦点给「一句话片单」，用户真想打字时按一次上就到输入框。
-    // 交给系统按几何位置猜的话会落在左侧导航（首页图标亮着，用户以为按错了页）。
-    val planRequester = remember { FocusRequester() }
-    FocusOnReady(requester = planRequester, key = Unit)
+    // 入口给「最近搜索」的第一个词，没有就给大家都在搜第一个：遥控器一进来按确认就能搜到东西。
+    // 输入框不当入口——Android TV 上遥控器唤不起软键盘（模拟器 1920×1080 实测 show 全部无效），
+    // 焦点落在打不了字的框里等于死路。想打字用手指或外接键盘，那条路是通的。
+    FocusOnReady(requester = if (state.recent.isNotEmpty()) recentRequester else hotRequester, key = Unit)
     // 筛选面板一打开，焦点直接进入第一组条件：遥控器用户不用再找一次入口。
     FocusOnReady(requester = catRequester, key = if (state.filterPanelOpen) true else null, intervalMs = 60)
     // 提交过搜索后，焦点交给结果墙的第一张卡；没提交过就别抢。
@@ -230,6 +231,8 @@ fun SearchScreen(
                         }),
                         modifier = Modifier
                             .fillMaxWidth()
+                            // 遥控器上别让键盘跟着焦点糊上来，按确认才弹（见 tvKeyboardGuard）
+                            .tvKeyboardGuard()
                             .focusRequester(inputRequester)
                             .onPreviewKeyEvent { event ->
                                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -275,9 +278,6 @@ fun SearchScreen(
                     text = "一句话片单",
                     icon = Icons.Rounded.AutoAwesome,
                     tone = ButtonTone.Ghost,
-                    focusRequester = planRequester,
-                    entryFocus = true,
-                    entryPrimary = true,
                     onClick = onOpenPlan,
                 )
                 Spacer(Modifier.width(14.dp))

@@ -5,7 +5,7 @@ import androidx.compose.ui.unit.dp
 import dev.waylon.weft.ui.tokens.WeftDimen
 
 /**
- * 内容墙的列数与卡片宽度。
+ * 内容墙一排能摆几张。
  *
  * 首页、搜索结果、我的库都是"一排贴图"，同一块屏上必须长得一模一样。以前首页按视口
  * 算列数、另外两页用 `Adaptive(PosterWidth)`，结果手机横屏上首页 6 列、搜索 3 列：
@@ -22,15 +22,7 @@ internal object WallGrid {
         else -> 4
     }
 
-    /**
-     * 单张卡片的宽度：把一行的空白按列数均分。
-     *
-     * 下限 104dp 是"还认得出封面"，上限 232dp 是"别把电视上的大卡搬到手机上"。
-     */
-    fun cardWidth(
-        width: Dp,
-        columns: Int,
-        padding: Dp = WeftDimen.ScreenPadding,
-    ): Dp = ((width - padding * 2 - WeftDimen.CardGap * (columns - 1)) / columns)
-        .coerceIn(104.dp, 232.dp)
+    // 单张卡片的宽度不在这里算：列宽由 GridCells.Fixed 均分屏幕，卡片直接吃这一格的宽度。
+    // 以前这里再算一遍「屏宽 - 两道留白 - 列间距」当卡宽，两边各算一次，几 dp 的差
+    // 在电视上就是最后一列顶出屏幕（模拟器 1920×1080 复现）。
 }

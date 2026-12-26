@@ -91,7 +91,6 @@ internal fun HomeContent(
         // 阈值与搜索结果、我的库共用 [WallGrid] 一处，三页才对得齐。
         val columns = WallGrid.columns(maxWidth, compact)
         val gap = WeftDimen.CardGap
-        val cardWidth = WallGrid.cardWidth(maxWidth, columns, pad)
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
@@ -149,13 +148,16 @@ internal fun HomeContent(
             itemsIndexed(items, key = { _, item -> item.id.toString() }) { index, item ->
                 // 只有第一张卡承担"冷启动落点"；「继续观看」在的时候它已经接走了。
                 val isFirst = index == 0
-                PosterCard(
-                    item = item,
-                    onClick = { onOpen(item) },
-                    width = cardWidth,
-                    focusRequester = if (isFirst && !showContinue) firstCardRequester else null,
-                    entryFocus = isFirst,
-                )
+                // 卡宽就吃这一格的实际宽度：列宽由 GridCells 均分，卡片跟着走。
+                BoxWithConstraints {
+                    PosterCard(
+                        item = item,
+                        onClick = { onOpen(item) },
+                        width = maxWidth,
+                        focusRequester = if (isFirst && !showContinue) firstCardRequester else null,
+                        entryFocus = isFirst,
+                    )
+                }
             }
 
             if (loadingMore) {

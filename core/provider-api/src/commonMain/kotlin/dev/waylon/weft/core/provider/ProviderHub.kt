@@ -212,8 +212,12 @@ class ProviderHub(
                 .map { provider ->
                     async {
                         try {
+                            // 必须走 withProviderTimeout：裸 withTimeout 抛的是
+                            // TimeoutCancellationException，它是 CancellationException，
+                            // 会被下面的 catch 当成"用户取消"往上抛，于是一个源慢 20 秒
+                            // 就把整次搜索静默取消，界面只剩"没有找到"（真机复现）。
                             Result.success(
-                                withTimeout(searchTimeoutMs) {
+                                withProviderTimeout(searchTimeoutMs) {
                                     if (filter.isDefault) {
                                         provider.search(keyword, page)
                                     } else if (provider is FilterableSearch) {
@@ -295,7 +299,7 @@ class ProviderHub(
                 .map { provider ->
                     async {
                         try {
-                            withTimeout(searchTimeoutMs) { provider.hotKeywords(limit) }
+                            withProviderTimeout(searchTimeoutMs) { provider.hotKeywords(limit) }
                         } catch (cancel: CancellationException) {
                             throw cancel
                         } catch (error: Throwable) {

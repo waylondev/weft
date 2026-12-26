@@ -149,58 +149,59 @@ internal fun ResultsBlock(
             Spacer(Modifier.height(14.dp))
             // 滚到底自动续页：电视上让人为了"看更多"再去按一次按钮是反的，
             BoxWithConstraints(Modifier.weight(1f)) {
-            val wallColumns = WallGrid.columns(maxWidth, LocalCompactUi.current)
-            val wallCardWidth = WallGrid.cardWidth(maxWidth, wallColumns, 10.dp)
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(wallColumns),
-                state = gridState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        // 第一行按「上」回到结果头，而不是被左侧导航抢走；往下翻过之后应该逐行往回走
-                        if (event.key == Key.DirectionUp) {
-                            val info = gridState.layoutInfo
-                            val rowTop = info.visibleItemsInfo.minByOrNull { it.index }?.offset?.y ?: 0
-                            val columns = info.visibleItemsInfo.count { it.offset.y == rowTop }
-                            if (gridState.firstVisibleItemIndex == 0 && focusedIndex in 0 until columns) {
-                                runCatching { filterRequester.requestFocus() }.isSuccess
+                val wallColumns = WallGrid.columns(maxWidth, LocalCompactUi.current)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(wallColumns),
+                    state = gridState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            // 第一行按「上」回到结果头，而不是被左侧导航抢走；往下翻过之后应该逐行往回走
+                            if (event.key == Key.DirectionUp) {
+                                val info = gridState.layoutInfo
+                                val rowTop = info.visibleItemsInfo.minByOrNull { it.index }?.offset?.y ?: 0
+                                val columns = info.visibleItemsInfo.count { it.offset.y == rowTop }
+                                if (gridState.firstVisibleItemIndex == 0 && focusedIndex in 0 until columns) {
+                                    runCatching { filterRequester.requestFocus() }.isSuccess
+                                } else {
+                                    false
+                                }
                             } else {
                                 false
                             }
-                        } else {
-                            false
+                        },
+                    // 左右各留 10dp：卡片聚焦会放大约 1.04 倍并上浮，不留余量时第一列/最后一列会被屏幕边缘裁掉
+                    contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    gridItems(state.visible, key = { it.id.toString() }) { item ->
+                        val index = state.visible.indexOf(item)
+                        BoxWithConstraints {
+                            PosterCard(
+                                item = item,
+                                onClick = { onOpen(item) },
+                                width = maxWidth,
+                                onFocused = { if (it) focusedIndex = index },
+                                focusRequester = if (index == 0) gridRequester else null,
+                                entryFocus = true,
+                            )
                         }
-                    },
-                // start 留 10dp：卡片聚焦会放大约 1.04 倍并上浮，不留余量时第一列会被屏幕左缘裁掉
-                contentPadding = PaddingValues(start = 10.dp, bottom = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                gridItems(state.visible, key = { it.id.toString() }) { item ->
-                    val index = state.visible.indexOf(item)
-                    PosterCard(
-                        item = item,
-                        onClick = { onOpen(item) },
-                        width = wallCardWidth,
-                        onFocused = { if (it) focusedIndex = index },
-                        focusRequester = if (index == 0) gridRequester else null,
-                        entryFocus = true,
-                    )
-                }
-                if (state.hasMore || state.loadingMore) {
-                    // 跨一整行放按钮：各源条数不同步，下一页只能手动触发，不猜
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
-                            if (state.loadingMore) {
-                                Text("正在加载更多…", style = WeftType.Body, color = WeftColors.TextSecondary)
-                            } else {
-                                WeftButton(text = "加载更多", onClick = vm::loadMore)
+                    }
+                    if (state.hasMore || state.loadingMore) {
+                        // 跨一整行放按钮：各源条数不同步，下一页只能手动触发，不猜
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+                                if (state.loadingMore) {
+                                    Text("正在加载更多…", style = WeftType.Body, color = WeftColors.TextSecondary)
+                                } else {
+                                    WeftButton(text = "加载更多", onClick = vm::loadMore)
+                                }
                             }
                         }
                     }
                 }
-            }
             }
         }
 
