@@ -558,6 +558,7 @@ class BiliProvider(
             author = info?.owner,
             episodes = episodes,
             providerLabel = displayName,
+            coverAspect = info?.coverAspect,
         )
     }
 

@@ -150,17 +150,22 @@ fun DetailScreen(
                         .padding(horizontal = WeftDimen.ScreenPadding)
                         .padding(top = 104.dp, bottom = 56.dp),
                 ) {
+                  // 横版封面（宽高比 > 1.1）塞进竖版框会被 Crop 切掉两边，标题字常常正好在边上。
+                  // 拿到真实比例就按同一比例放大整块海报：图完整，也不再是一小块缩在左边。
+                  val wideCover = detail.coverAspect?.takeIf { it > 1.1f }
+                  val posterWidth = if (wideCover != null) POSTER_W * 1.5f else POSTER_W
+                  val posterHeight = wideCover?.let { posterWidth / it } ?: POSTER_H
                   Row(
                     horizontalArrangement = Arrangement.spacedBy(34.dp),
                     verticalAlignment = Alignment.Top,
                   ) {
-                    Column(Modifier.width(WeftDimen.PosterWidth)) {
+                    Column(Modifier.width(posterWidth)) {
                         // 海报同样只吃触摸：遥控器上"播放"就是海报的等价物，
                         // 多一个可聚焦节点只会让方向键多绕一步。
                         Box(
                             modifier = Modifier
-                                .width(POSTER_W)
-                                .height(POSTER_H)
+                                .width(posterWidth)
+                                .height(posterHeight)
                                 .clip(RoundedCornerShape(WeftDimen.RadiusCard))
                                 .pointerInput(Unit) { detectTapGestures { onPlay(detail.episodes.firstOrNull()) } },
                         ) {

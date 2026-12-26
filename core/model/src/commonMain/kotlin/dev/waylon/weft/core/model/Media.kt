@@ -127,6 +127,13 @@ data class MediaDetail(
     val episodes: List<Episode> = emptyList(),
     val isLive: Boolean = false,
     val providerLabel: String? = null,
+    /**
+     * 封面本身的宽高比（宽 ÷ 高），null 表示源没给。
+     *
+     * 竖版框里塞横版封面，`Crop` 会把标题字切掉半张脸；知道真实比例，
+     * 详情页就能把框改成横版高度，整张图完整呈现。
+     */
+    val coverAspect: Float? = null,
 ) {
     /** 无分集信息时，详情页直接播放自身。 */
     val playableId: String get() = episodes.firstOrNull()?.id ?: id.value

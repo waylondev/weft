@@ -38,6 +38,8 @@ internal data class BiliVideo(
     val likes: Long? = null,
     /** 发布日（yyyy-MM-dd）。电视上比"年份"更有信息量。 */
     val pubDate: String? = null,
+    /** 封面宽高比（宽 ÷ 高）。只有 view 接口的 dimension 给，列表接口没有。 */
+    val coverAspect: Float? = null,
     /** 看到第几秒。只有「稍后再看」这类带进度的列表返回，其余为 null。 */
     val progressSec: Int? = null,
     /**
@@ -974,6 +976,12 @@ internal class BiliApi(private val http: WeftHttp) {
             likes = stat?.long("like"),
             pubDate = pubdate?.let { isoDate(it) },
             parts = data.int("videos")?.takeIf { it > 1 },
+            coverAspect = (data["dimension"] as? JsonObject)?.let { dim ->
+                val rotate = dim.int("rotate") ?: 0
+                val w = dim.int(if (rotate == 1) "height" else "width") ?: 0
+                val h = dim.int(if (rotate == 1) "width" else "height") ?: 0
+                if (w > 0 && h > 0) w.toFloat() / h else null
+            },
         )
     }
 
