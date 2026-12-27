@@ -34,6 +34,20 @@ object HomeTabs {
     fun hotOf(sections: List<FeedSection>): List<FeedSection> =
         sections.filterNot(::isRecommend)
 
+    /** 分区属于哪个源：优先用 section 自带的 providerId，老数据回落到 key 前缀。 */
+    fun sourceOf(section: FeedSection): String =
+        section.providerId.ifBlank { section.key.substringBefore('/') }
+
+    /**
+     * 把分区按源切开，源内相邻、源序按分区表首次出现的顺序（不另排序）。
+     *
+     * 为什么必须切开：B 站二十来个分区和 A 站十来个频道是两套完全不同的类目体系，
+     * 平铺成一张表以后「鬼畜」（B 站）和「搞笑」（A 站）看着像同级，其实是两个站的东西，
+     * 用户在里头挑等于在两个目录之间跳。一个源一张表，选源是第一步。
+     */
+    fun groupBySource(sections: List<FeedSection>): List<Pair<String, List<FeedSection>>> =
+        sections.groupBy(::sourceOf).map { (source, list) -> source to list }
+
     /**
      * 分区 chip 上的短标签。
      *

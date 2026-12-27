@@ -46,7 +46,7 @@ import dev.waylon.weft.ui.tv.KeywordChip
 private const val COLUMNS = 6
 
 /**
- * 全部分区：chip 行放不下的那些，一屏列全。
+ * 全部分区：当前源的分区一屏列全。
  *
  * 存在的理由不是"再多一个二级页"，而是 chip 行必须短：分区表按接口能力全接上了，
  * 二十来枚挤在一行里，用户每次找"纪录片"都要横着扫一遍。这里铺成网格，一眼看全。
@@ -66,6 +66,8 @@ private const val COLUMNS = 6
 @Composable
 internal fun CategoryPanel(
     sections: List<FeedSection>,
+    /** 当前源的显示名：面板只列这一个源的分区，标题里得写清是哪个源。 */
+    sourceName: String = "",
     selectedKey: String,
     cursor: Int,
     onCursor: (Int) -> Unit,
@@ -137,14 +139,18 @@ internal fun CategoryPanel(
         contentAlignment = Alignment.Center,
     ) {
         // 高度写死不靠内容自适应：真机上量出的高度会塌成 0，内容向下溢出被屏幕裁掉。
-        GlassPanel(modifier = Modifier.fillMaxWidth(0.92f).height(320.dp)) {
+        GlassPanel(modifier = Modifier.fillMaxWidth(0.92f).height(336.dp)) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 26.dp, vertical = 14.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("全部分区", style = WeftType.Title.copy(fontSize = 20.sp), color = WeftColors.TextPrimary)
+                    Text(
+                        text = if (sourceName.isBlank()) "全部分区" else "全部分区 · $sourceName",
+                        style = WeftType.Title.copy(fontSize = 20.sp),
+                        color = WeftColors.TextPrimary,
+                    )
                     Spacer(Modifier.width(10.dp))
                     Text("确认键切过去 · 返回收起", style = WeftType.Body, color = WeftColors.TextDisabled)
                     Spacer(Modifier.weight(1f))
@@ -163,6 +169,10 @@ internal fun CategoryPanel(
                     itemsIndexed(sections, key = { _, section -> section.key }) { index, section ->
                         KeywordChip(
                             text = HomeTabs.labelOf(section),
+                            // 两行：面板是"全部分区"的最后一站，长名（A 站"新鲜事&正能量"这类）
+                            // 在六列里一行放不下，折行也不能省成省略号。
+                            maxLines = 2,
+                            dense = true,
                             onClick = { onPick(section.key) },
                             // 高亮跟着游标走，不跟系统焦点走：电视上"焦点"和"选中"本来就该是同一个游标。
                             forceFocused = index == cursor,

@@ -44,7 +44,17 @@ fun HomeScreen(
     }
     val recommendKey = remember(tabs) { HomeTabs.recommendOf(tabs)?.key }
     val hot = remember(tabs) { HomeTabs.hotOf(tabs) }
+    // 热门分区按源切开：B 站分区与 A 站频道是两套类目，混成一张表用户没法挑（见 HomeTabs.groupBySource）。
+    val groups = remember(hot) { HomeTabs.groupBySource(hot) }
     val hotKey = state.hotKey.ifBlank { hot.firstOrNull()?.key.orEmpty() }
+    // 当前源不单独存一份状态：它就是"选中的那一区属于哪个源"。少一份状态就少一处不同步。
+    val activeSource = remember(hot, hotKey) {
+        hot.firstOrNull { it.key == hotKey }?.let(HomeTabs::sourceOf)
+            ?: groups.firstOrNull()?.first.orEmpty()
+    }
+    val sourceSections = remember(groups, activeSource) {
+        groups.firstOrNull { it.first == activeSource }?.second.orEmpty()
+    }
     val showHot = state.topTab == 1
     // 选中的 key 决定"现在该看哪一区"；内容按 key 去 sections 里取，取不到就是还没回来。
     val chosenKey = if (showHot) hotKey else recommendKey.orEmpty()
@@ -93,14 +103,22 @@ fun HomeScreen(
                 onSearch = onSearch,
                 compact = shortViewport,
             )
-            if (showHot && hot.isNotEmpty()) {
+            if (showHot && sourceSections.isNotEmpty()) {
+                SourceRow(
+                    groups = groups,
+                    names = state.sourceNames,
+                    active = activeSource,
+                    // 换源 = 选这个源的第一区：源本身不是"一屏内容"，选完总得落到某一区上。
+                    onSelect = { id -> groups.firstOrNull { it.first == id }?.second?.firstOrNull()?.let { vm.selectHotKey(it.key) } },
+                    compact = shortViewport,
+                )
                 ChipRow(
-                    sections = hot,
+                    sections = sourceSections,
                     selectedKey = chosenKey,
                     onSelect = vm::selectHotKey,
                     // 打开面板时把游标落在当前分区上：一眼看到"我原来在哪"，一次按键换到隔壁。
                     onMore = {
-                        categoryCursor = hot.indexOfFirst { it.key == chosenKey }.coerceAtLeast(0)
+                        categoryCursor = sourceSections.indexOfFirst { it.key == chosenKey }.coerceAtLeast(0)
                         categoriesOpen = true
                     },
                     compact = shortViewport,
@@ -136,7 +154,8 @@ fun HomeScreen(
         // 全部分区：盖在首页上，选完即收起。放这一层是为了不打断内容墙的滚动位置。
         if (categoriesOpen && showHot) {
             CategoryPanel(
-                sections = hot,
+                sections = sourceSections,
+                sourceName = state.sourceNames[activeSource] ?: activeSource,
                 selectedKey = chosenKey,
                 cursor = categoryCursor,
                 onCursor = { categoryCursor = it },

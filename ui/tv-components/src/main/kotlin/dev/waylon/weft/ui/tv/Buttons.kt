@@ -145,7 +145,6 @@ fun WeftButton(
                 color = contentColor,
                 maxLines = 1,
                 softWrap = false,
-                // 万一将来有更长的分区名，宁可收成省略号也不要被硬切掉半个字。
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -199,9 +198,18 @@ fun KeywordChip(
     forceFocused: Boolean = false,
     /** 本屏入口：进页面 / 触摸后第一次按键时，焦点落到这一枚上。 */
     entryFocus: Boolean = false,
+    /**
+     * 文本最多几行。默认 1 行（横排 chip 行里就该一刀切），给 2 时胶囊长高、允许折行：
+     * 分区网格里有些源的名字长到六列放不下一行（"新鲜事&正能量"），那里宁可折行也不许省略，
+     * 因为面板是"全部分区"的最后一站，在这儿收掉字就等于那个分区没了。
+     */
+    maxLines: Int = 1,
+    /** 密集网格（分区面板）：横向内边距收一档，窄列里也尽量一行放下五个字。 */
+    dense: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(24.dp)
+    val chipHeight = if (maxLines > 1) 56.dp else 48.dp
     val active = focused || forceFocused
     val fill by animateColorAsState(
         targetValue = if (active) WeftColors.AccentDeep else WeftColors.SurfaceHigh,
@@ -215,7 +223,7 @@ fun KeywordChip(
     )
     FocusableSurface(
         onClick = onClick,
-        modifier = modifier.height(48.dp),
+        modifier = modifier.height(chipHeight),
         shape = shape,
         focusScale = 1.06f,
         glow = false,
@@ -233,8 +241,8 @@ fun KeywordChip(
                     color = outline,
                     shape = shape,
                 )
-                .padding(horizontal = 22.dp)
-                .height(48.dp),
+                .padding(horizontal = if (dense) 14.dp else 22.dp)
+                .height(chipHeight),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -250,9 +258,9 @@ fun KeywordChip(
                 text = text,
                 style = WeftType.Label.copy(fontSize = 16.sp),
                 color = WeftColors.TextPrimary,
-                maxLines = 1,
-                softWrap = false,
-                // 万一将来有更长的分区名，宁可收成省略号也不要被硬切掉半个字。
+                maxLines = maxLines,
+                softWrap = maxLines > 1,
+                // 单行处万一更长，宁可收成省略号也不要被硬切掉半个字；多行时同理兜底。
                 overflow = TextOverflow.Ellipsis,
             )
         }

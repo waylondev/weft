@@ -56,6 +56,8 @@ class HomeViewModel(
         val topTab: Int = 0,
         /** 「热门」里选中的分区 key；空表示还没选过，UI 取第一个。 */
         val hotKey: String = "",
+        /** 源的显示名（源 id → 名字）：热门的分区表按源分组，分组头要人话。 */
+        val sourceNames: Map<String, String> = emptyMap(),
     )
 
     /**
@@ -115,6 +117,7 @@ class HomeViewModel(
                 continueWatching = history,
                 activeSources = hub.active().size,
                 loadingSections = loadingKeys.toSet(),
+                sourceNames = hub.descriptors().associate { it.id to it.displayName },
             )
         }
     }
