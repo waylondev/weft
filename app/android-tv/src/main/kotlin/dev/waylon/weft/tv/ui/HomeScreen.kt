@@ -82,7 +82,17 @@ fun HomeScreen(
     // 手机横屏只有 ~390dp 高，电视约 540dp：顶部留白按视口给，别把第一排挤出去。
     val shortViewport = LocalConfiguration.current.screenHeightDp < 500
     val entryRequester = remember { FocusRequester() }
+    val wallRequester = remember { FocusRequester() }
+    // 顶部三行的焦点入口：页签 → 源行 → 分区行 → 内容墙首卡。
+    // 每一行都是独立的懒列表，Compose 的几何焦点搜索跨不过去（真机上从源行按 ↓ 会
+    // 在两枚源胶囊之间横跳，永远下不到分区行），所以下行一律显式接。
+    val sourceRequester = remember { FocusRequester() }
+    val chipRequester = remember { FocusRequester() }
+    val topRequester = remember { FocusRequester() }
     val showContinue = !showHot && state.continueWatching.isNotEmpty()
+    // 源行只在接了不止一个源时出现：出现与否只在这里判断一次，渲染和按键路由都用它。
+    val hasSourceRow = showHot && groups.size >= 2
+    val hasChipRow = showHot && sourceSections.isNotEmpty()
 
     // 冷启动焦点：落在这一屏的第一张卡上，按确定就开始看。
     // 停在顶部页签的话，用户得先摸方向键才能开始，这是"打开就能用"和"打开还要找"的区别。
@@ -102,16 +112,26 @@ fun HomeScreen(
                 onTab = vm::selectTopTab,
                 onSearch = onSearch,
                 compact = shortViewport,
+                onExitDown = {
+                    when {
+                        hasSourceRow -> moveFocusTo(sourceRequester)
+                        hasChipRow -> moveFocusTo(chipRequester)
+                        else -> false
+                    }
+                },
+                requester = topRequester,
+                // 源选择并进这一行：页签、源都是"看哪个"这一级
+                sources = if (hasSourceRow) groups.map { (id, _) -> id to (state.sourceNames[id] ?: id) } else emptyList(),
+                activeSource = activeSource,
+                // 换源 = 选这个源的第一区：源本身不是"一屏内容"，选完总得落到某一区上。
+                onSelectSource = { id ->
+                    groups.firstOrNull { it.first == id }?.second?.firstOrNull()?.let { vm.selectHotKey(it.key) }
+                },
+                sourceRequester = sourceRequester,
+                sourceOnExitUp = { moveFocusTo(topRequester) },
+                sourceOnExitDown = if (hasChipRow) ({ moveFocusTo(chipRequester) }) else null,
             )
-            if (showHot && sourceSections.isNotEmpty()) {
-                SourceRow(
-                    groups = groups,
-                    names = state.sourceNames,
-                    active = activeSource,
-                    // 换源 = 选这个源的第一区：源本身不是"一屏内容"，选完总得落到某一区上。
-                    onSelect = { id -> groups.firstOrNull { it.first == id }?.second?.firstOrNull()?.let { vm.selectHotKey(it.key) } },
-                    compact = shortViewport,
-                )
+            if (hasChipRow) {
                 ChipRow(
                     sections = sourceSections,
                     selectedKey = chosenKey,
@@ -122,6 +142,11 @@ fun HomeScreen(
                         categoriesOpen = true
                     },
                     compact = shortViewport,
+                    requester = chipRequester,
+                    onExitUp = {
+                        if (hasSourceRow) moveFocusTo(sourceRequester) else moveFocusTo(topRequester)
+                    },
+                    onExitDown = { moveFocusTo(wallRequester) },
                 )
             }
             HomeContent(
@@ -132,6 +157,9 @@ fun HomeScreen(
                 onOpen = onOpen,
                 gridState = gridState,
                 entryRequester = entryRequester,
+                wallRequester = wallRequester,
+                // 首页首卡/「继续观看」首卡往上：热门页回分区行，推荐页回当前页签（几何搜索会落到「热门」）。
+                headerExitUp = if (hasChipRow) ({ moveFocusTo(chipRequester) }) else ({ moveFocusTo(topRequester) }),
                 loadingMore = chosenKey in state.loadingMore,
                 loadingSection = sectionLoading,
                 emptyHint = when {

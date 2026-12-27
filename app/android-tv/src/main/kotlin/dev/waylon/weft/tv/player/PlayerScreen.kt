@@ -123,7 +123,9 @@ fun PlayerScreen(
     }
 
     // 只在「正在播放 + 没有面板 + 5 秒无操作」时自动收起控制条；判定在 ControlsAutoHide 里（可测）
-    LaunchedEffect(page.controlsVisible, page.playWhenReady, page.panel) {
+    // lastInteraction 也进 key：每按一次遥控器就重新起算，否则"控制条亮着、正在按左右键"时
+    // 计时不会重置，到点照样收——手还在动，条自己消失，用户只能说"按钮不跟手"。
+    LaunchedEffect(page.controlsVisible, page.playWhenReady, page.panel, page.lastInteraction) {
         if (!page.controlsVisible || page.panel != null || !page.playWhenReady) return@LaunchedEffect
         delay(ControlsAutoHide.IDLE_MS)
         if (

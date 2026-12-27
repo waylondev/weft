@@ -72,6 +72,13 @@ fun FocusableSurface(
     entryPrimary: Boolean = false,
     focusBorderColor: Color = WeftColors.Accent,
     forceFocused: Boolean = false,
+    /**
+     * 这个控件在所在列表里的位置（可选）。
+     *
+     * 返回还焦点时用得上：内容墙会"看过即隐藏"，用户刚看完的那张卡可能已经不在列表里，
+     * 这时按 key 永远找不回来——按位置落回去，才是"退出来还在原地"的观感。
+     */
+    focusIndex: Int? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     var focusedState by remember { mutableStateOf(false) }
@@ -95,10 +102,13 @@ fun FocusableSurface(
         if (entryFocus) FocusMemory.pushEntry(entryToken, entryPrimary) { onClickLatest.value() }
         onDispose { FocusMemory.popEntry(entryToken) }
     }
-    LaunchedEffect(focusKey, FocusMemory.signal) {
-        if (focusKey != null && FocusMemory.claim(focusKey)) {
-            runCatching { effectiveRequester.requestFocus() }
+    LaunchedEffect(focusKey, focusIndex, FocusMemory.signal) {
+        val landed = if (FocusMemory.restorePending) {
+            FocusMemory.claimRestore(focusKey, focusIndex)
+        } else {
+            focusKey != null && FocusMemory.claim(focusKey)
         }
+        if (landed) runCatching { effectiveRequester.requestFocus() }
     }
     val keyInput = LocalInputMode.current == InputMode.Key
     // 页面里没有任何控件持有焦点时，入口卡自己亮起来：用户看到的仍是"进页面先有一块高亮"，
@@ -223,7 +233,9 @@ fun FocusableSurface(
                 FocusMemory.debugSink?.invoke(
                     "focus key=$focusKey node=${System.identityHashCode(focusNodeId)} on=${it.isFocused}",
                 )
-                if (it.isFocused && focusKey != null) FocusMemory.note(focusKey)
+                if (it.isFocused && focusKey != null) {
+                    FocusMemory.note(focusKey, focusIndex)
+                }
                 if (focusedState != it.isFocused) {
                     focusedState = it.isFocused
                 }
@@ -249,6 +261,7 @@ fun FocusableSurface(
  */
 object FocusMemory {
     private var lastKey: String? = null
+    private var lastIndex: Int? = null
     private var claimedFor = -1
     var signal by mutableIntStateOf(0)
         private set
@@ -275,9 +288,28 @@ object FocusMemory {
     /** 诊断钩子：宿主接上以后，入口焦点的每次尝试都会留一行记录（遥控器问题只能这样查）。 */
     var debugSink: ((String) -> Unit)? = null
 
-    fun note(key: String) {
+    fun note(key: String, index: Int? = null) {
+        // 焦点一旦自己落回"离开时那张卡"（或它的原位置），这次返回还焦点就算完成，重试循环据此收手。
+        val landed = restorePending && (key == lastKey || (index != null && index == lastIndex))
         lastKey = key
+        lastIndex = index
+        if (landed) restorePending = false
     }
+
+    /** 离开时焦点所在卡片的身份：key 认卡，index 认位置（卡被过滤掉时用）。 */
+    class Spot(val key: String?, val index: Int?)
+
+    val spot: Spot?
+        get() = lastKey?.let { Spot(it, lastIndex) }
+
+    /**
+     * 这次返回还有没有"等焦点回到原卡片"没完成。
+     *
+     * 页面刚重建时卡片可能还没被懒列表组合出来，一次信号打不中，需要有限次追问；
+     * 追问的节奏交给 `FocusRecovery.Restore`，这里只暴露"成没成"。
+     */
+    var restorePending by mutableStateOf(false)
+        private set
 
     /** 内容区（卡片/按钮）里持有焦点的节点数。入口卡的高亮与"确认键归谁"都看它。 */
     var contentCount by mutableIntStateOf(0)
@@ -309,6 +341,13 @@ object FocusMemory {
         entryActions[token] = primary
         entryHandlers[token] = action
         topEntry = entryActions.keys.lastOrNull()
+        // 入口登记完成的那一刻，如果整页还没有任何控件拿到焦点，就在这里补发一次落点信号。
+        //
+        // 为什么必须挂在这里：信号原本由各屏自己发（EntryFocusWhenReady），而"详情数据命中缓存"
+        // 这类页面第一帧就已经 ready——信号在入口卡登记之前发出去了，白跑一趟，于是整页没有焦点：
+        // 屏幕上只有一块自绘的假高亮，方向键第一次按下去是"把焦点捡回来"，看起来就是没反应。
+        // 入口卡自己知道"我刚挂上"，由它触发最可靠，各屏也就不必再各自掐时机。
+        if (navNodes.isEmpty() && contentNodes.isEmpty()) requestEntry()
     }
 
     internal fun popEntry(token: Any) {
@@ -343,8 +382,15 @@ object FocusMemory {
         if (focusedContentId === node) focusedContentId = null
     }
 
+    /** 还给原卡片这一轮失败（那张卡已经不在了）：收手，让页面按自己的入口逻辑给落点。 */
+    fun cancelRestore() {
+        restorePending = false
+    }
+
     /** 返回动作发生时调用：下一次组合里命中 key 的控件会要回焦点。 */
     fun requestRestore() {
+        if (lastKey == null) return
+        restorePending = true
         signal += 1
     }
 
@@ -354,6 +400,28 @@ object FocusMemory {
         claimedFor = signal
         return true
     }
+
+    /**
+     * 返回还焦点：原卡片优先，卡片已经不在（刚看完被"看过过滤"藏掉）就落到它原来的位置。
+     *
+     * 位置命中只在这轮信号还没被认领时生效，且必须由列表显式给出 index——
+     * 没有 index 的控件（按钮、入口卡）永远走 key 那条路，不会被位置误命中。
+     */
+    fun claimRestore(key: String?, index: Int?): Boolean {
+        if (!restorePending || claimedFor == signal) return false
+        if (!claimsRestore(lastKey, lastIndex, key, index)) return false
+        claimedFor = signal
+        return true
+    }
+
+    /**
+     * 返回还焦点该由谁接住。
+     *
+     * **纯函数**：原卡片还在就认卡（同一个视频可能被看过过滤挪了位置，卡还在就还是它）；
+     * 原卡不在了（刚看完被藏掉）就认位置——用户看到的"退出来还在原地"就是这一条。
+     */
+    fun claimsRestore(spotKey: String?, spotIndex: Int?, key: String?, index: Int?): Boolean =
+        (key != null && key == spotKey) || (index != null && index == spotIndex)
 
     /** 入口卡认领：一轮信号只放一张卡；非强制轮次在已经有焦点时不抢。 */
     fun claimEntry(): Boolean {

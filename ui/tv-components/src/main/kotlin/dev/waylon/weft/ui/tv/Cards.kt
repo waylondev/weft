@@ -44,6 +44,8 @@ fun PosterCard(
     focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     /** 本屏焦点入口：触摸滚过之后第一次按方向键，焦点落到这张卡上。 */
     entryFocus: Boolean = false,
+    /** 这张卡在列表里的位置：返回还焦点时用来"落回原位置"（原卡可能已被看过过滤藏掉）。 */
+    focusIndex: Int? = null,
     /**
      * 卡片宽度由所在行按「这一段能放几张」反算出来。
      *
@@ -69,6 +71,7 @@ fun PosterCard(
         onFocused = onFocused,
         focusRequester = focusRequester,
         focusKey = item.id.toString(),
+        focusIndex = focusIndex,
         entryFocus = entryFocus,
     ) {
         Column(Modifier.fillMaxSize()) {
@@ -174,6 +177,7 @@ fun WideCard(
     height: Dp = WeftDimen.WideCardHeight,
     focusRequester: FocusRequester? = null,
     entryFocus: Boolean = false,
+    focusIndex: Int? = null,
     // 观看记录卡自己在同一位置写「剩余」，两枚角标叠在一起会糊成一团数字。
     durationBadge: Boolean = true,
 ) {
@@ -182,6 +186,7 @@ fun WideCard(
         onClick = onClick,
         focusRequester = focusRequester,
         focusKey = item.id.toString(),
+        focusIndex = focusIndex,
         entryFocus = entryFocus,
         modifier = modifier
             .width(cardWidth)
@@ -339,9 +344,16 @@ fun HistoryCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onFocused: (Boolean) -> Unit = {},
+    focusIndex: Int? = null,
 ) {
     Box(modifier = modifier.width(WeftDimen.WideCardWidth).height(WeftDimen.WideCardHeight)) {
-        WideCard(item = item, onClick = onClick, onFocused = onFocused, durationBadge = false)
+        WideCard(
+            item = item,
+            onClick = onClick,
+            onFocused = onFocused,
+            durationBadge = false,
+            focusIndex = focusIndex,
+        )
         val remainingMs = item.durationMs
             ?.takeIf { it > 0 }
             ?.let { (it * (1f - (item.progress ?: 0f))).toLong() }

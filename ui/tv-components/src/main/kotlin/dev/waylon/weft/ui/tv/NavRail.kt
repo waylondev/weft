@@ -181,13 +181,13 @@ fun NavRail(
                     colors = listOf(Color(0xFF090B0F), Color(0x00090B0F)),
                 ),
             )
-            .padding(vertical = 36.dp),
+            .padding(vertical = 24.dp),
     ) {
         // 品牌区
         Column(
             Modifier.padding(
                 start = if (compactRail) 0.dp else 30.dp,
-                bottom = if (compactRail) 30.dp else 38.dp,
+                bottom = if (compactRail) 24.dp else 26.dp,
             ).then(if (compactRail) Modifier.fillMaxWidth() else Modifier),
             horizontalAlignment = if (compactRail) Alignment.CenterHorizontally else Alignment.Start,
         ) {

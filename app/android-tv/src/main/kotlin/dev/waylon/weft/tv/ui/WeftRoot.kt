@@ -89,6 +89,8 @@ fun WeftRoot(
     var searchReselectTick by remember { mutableIntStateOf(0) }
     /** 这一次换页是"返回"，焦点要还给原卡片，不要再补入口落点。 */
     var skipEntryOnce by remember { mutableStateOf(false) }
+    /** 返回次数：每次返回都重新发起一轮"把焦点还给原卡片"的追问。 */
+    var restoreTick by remember { mutableIntStateOf(0) }
     /** 换页时要把焦点从导航栏收回来，这里需要独立的 FocusManager。 */
     val focusManager = LocalFocusManager.current
     // 导航栏焦点通道：左键从哪里进、进来落在哪一项，全部显式指定，不交给几何推导
@@ -143,6 +145,21 @@ fun WeftRoot(
         Diag.log("nav", "at ${current::class.simpleName} stack=${backStack.size} focus=${result.stop} asks=${result.asks}")
     }
 
+    LaunchedEffect(restoreTick) {
+        if (restoreTick == 0) return@LaunchedEffect
+        FocusRecovery.Restore.recover(
+            pause = { delay(it) },
+            demand = { FocusMemory.requestRestore() },
+            hasContentFocus = { !FocusMemory.restorePending },
+        )
+        // 原卡片不在了（看过过滤把它藏掉、换了源）：别让页面停在"没有高亮"，
+        // 交回入口逻辑，由新页面的第一张卡接住。
+        if (FocusMemory.restorePending) {
+            FocusMemory.cancelRestore()
+            FocusMemory.requestEntry()
+        }
+    }
+
     LaunchedEffect(navReselectTick) {
         if (navReselectTick == 0) return@LaunchedEffect
         navFocus.deactivate()
@@ -164,7 +181,13 @@ fun WeftRoot(
             backStack.removeAt(backStack.lastIndex)
             // 返回后焦点要落回刚才那张卡：留在详情页那层已经销毁，不主动要回来，
             // 遥控器用户回到列表时没有任何高亮，按方向键会跳到别的行。
+            //
+            // 发一次信号不够：新页面刚组合的那一帧，卡片可能还没被懒列表摆出来，
+            // requestFocus 会"成功但不给焦点"（真机：从分区列表进详情再退出来，
+            // 焦点落在顶部页签上，得再按一次方向键才回到原卡片）。所以这里交给
+            // FocusRecovery.Restore 在预算内追问几次，落到就停。
             FocusMemory.requestRestore()
+            restoreTick += 1
         }
     }
 
@@ -203,18 +226,20 @@ fun WeftRoot(
     }
 
     if (current is Destination.Player) {
-        PlayerScreen(
-            request = current.request,
-            onExit = { back() },
-            onPlayNext = { next ->
-                // 连播是"换一集"而不是"再开一层"：直接替换栈顶，返回键仍然回到详情页
-                backStack[backStack.lastIndex] = Destination.Player(next)
-            },
-            onSwitch = { item ->
-                // 上下键换视频同理：替换栈顶，不叠层
-                backStack[backStack.lastIndex] = Destination.Player(requestOf(item))
-            },
-        )
+        FullBleedPage {
+            PlayerScreen(
+                request = current.request,
+                onExit = { back() },
+                onPlayNext = { next ->
+                    // 连播是"换一集"而不是"再开一层"：直接替换栈顶，返回键仍然回到详情页
+                    backStack[backStack.lastIndex] = Destination.Player(next)
+                },
+                onSwitch = { item ->
+                    // 上下键换视频同理：替换栈顶，不叠层
+                    backStack[backStack.lastIndex] = Destination.Player(requestOf(item))
+                },
+            )
+        }
         return
     }
 
@@ -230,32 +255,34 @@ fun WeftRoot(
                 }
             },
         )
-        DetailScreen(
-            vm = vm,
-            onBack = { back() },
-            onOpenComments = { title -> push(Destination.Comments(mediaId, title)) },
-            onOpenRelated = { item ->
-                backStack[backStack.lastIndex] = Destination.Detail(item.id)
-            },
-            onPlay = { episode ->
-                val detail = vm.state.value.detail
-                play(
-                    PlayerRequest(
-                        mediaId = mediaId,
-                        episodeId = episode?.id,
-                        // 单片视频的分集标题就是「正片」，拼到标题里只会变成「… · 正片」
-                        title = composeTitle(detail?.title, episode?.title),
-                        mediaTitle = detail?.title ?: composeTitle(detail?.title, episode?.title),
-                        episodeTitle = episode?.title?.trim()?.takeIf { !isGenericEpisodeTitle(it) },
-                        coverUrl = detail?.backdropUrl ?: detail?.posterUrl,
-                        positionMs = vm.state.value.resumeMs,
-                        episodes = detail?.episodes.orEmpty().map {
-                            PlayerEpisode(id = it.id, title = it.title)
-                        },
-                    ),
-                )
-            },
-        )
+        FullBleedPage {
+            DetailScreen(
+                vm = vm,
+                onBack = { back() },
+                onOpenComments = { title -> push(Destination.Comments(mediaId, title)) },
+                onOpenRelated = { item ->
+                    backStack[backStack.lastIndex] = Destination.Detail(item.id)
+                },
+                onPlay = { episode ->
+                    val detail = vm.state.value.detail
+                    play(
+                        PlayerRequest(
+                            mediaId = mediaId,
+                            episodeId = episode?.id,
+                            // 单片视频的分集标题就是「正片」，拼到标题里只会变成「… · 正片」
+                            title = composeTitle(detail?.title, episode?.title),
+                            mediaTitle = detail?.title ?: composeTitle(detail?.title, episode?.title),
+                            episodeTitle = episode?.title?.trim()?.takeIf { !isGenericEpisodeTitle(it) },
+                            coverUrl = detail?.backdropUrl ?: detail?.posterUrl,
+                            positionMs = vm.state.value.resumeMs,
+                            episodes = detail?.episodes.orEmpty().map {
+                                PlayerEpisode(id = it.id, title = it.title)
+                            },
+                        ),
+                    )
+                },
+            )
+        }
         return
     }
 
@@ -277,10 +304,10 @@ fun WeftRoot(
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter ->
                         !FocusMemory.hasFocus() && FocusMemory.invokeEntry()
 
-                    // 主操作页（我的/我的库/设置/搜索）在拿住焦点前，方向键先吃掉：
+                    // 主操作页（我的/我的库/设置/搜索）在拿住焦点前，上下键先吃掉：
                     // 否则几何推导会把人送进左边菜单，而且还是随机一格。
                     // 首页那种"入口=第一张卡"的页面不在此列，方向键照常浏览。
-                    Key.DirectionUp, Key.DirectionDown, Key.DirectionRight ->
+                    Key.DirectionUp, Key.DirectionDown ->
                         !FocusMemory.hasFocus() && FocusMemory.hasPrimaryEntry
 
                     Key.DirectionLeft -> {
@@ -298,14 +325,20 @@ fun WeftRoot(
                         false
                     }
 
-                    // 在菜单里按右键 = 回内容区：先把菜单退出焦点态，再让页面给个落点
+                    // 右键只有两种含义，写在一个分支里：
+                    // 焦点在菜单上 → 回内容区（先退出菜单焦点态，再让页面给个落点）；
+                    // 焦点不在菜单上 → 和上下键一样，主操作页在落点之前先吃掉，别让几何推导
+                    // 把人送进左边菜单。
                     Key.DirectionRight -> {
-                        if (navFocus.focusedIndex < 0) return@onPreviewKeyEvent false
-                        navFocus.deactivate()
-                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                            FocusMemory.requestEntry(force = true)
-                        }, 32L)
-                        true
+                        if (navFocus.focusedIndex >= 0) {
+                            navFocus.deactivate()
+                            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                                FocusMemory.requestEntry(force = true)
+                            }, 32L)
+                            true
+                        } else {
+                            !FocusMemory.hasFocus() && FocusMemory.hasPrimaryEntry
+                        }
                     }
 
                     else -> false
@@ -479,48 +512,33 @@ fun WeftRoot(
                     CommentsScreen(vm = vm, title = dest.title, onBack = { back() })
                 }
 
-                is Destination.Detail -> {
-                    val mediaId = dest.mediaId
-                    val vm: DetailViewModel = viewModel(
-                        key = "detail-$mediaId",
-                        factory = viewModelFactory {
-                            initializer {
-                                DetailViewModel(hub = koinGet(), store = koinGet(), mediaId = mediaId)
-                            }
-                        },
-                    )
-                    DetailScreen(
-                        vm = vm,
-                        onOpenComments = { title -> push(Destination.Comments(mediaId, title)) },
-                        // 相关推荐是「往下看看」：直接替换栈顶，返回键仍然回到来源页，不会越点越深
-                        onOpenRelated = { item ->
-                            backStack[backStack.lastIndex] = Destination.Detail(item.id)
-                        },
-                        onPlay = { episode ->
-                            val detail = vm.state.value.detail
-                            play(
-                                PlayerRequest(
-                                    mediaId = mediaId,
-                                    episodeId = episode?.id,
-                                    title = composeTitle(detail?.title, episode?.title),
-                                    mediaTitle = detail?.title ?: composeTitle(detail?.title, episode?.title),
-                                    episodeTitle = episode?.title?.trim()?.takeIf { !isGenericEpisodeTitle(it) },
-                                    coverUrl = detail?.backdropUrl ?: detail?.posterUrl,
-                                    positionMs = vm.state.value.resumeMs,
-                                    // 单集内容也带上（只 1 条即视为没有下一集），逻辑统一
-                                    episodes = detail?.episodes.orEmpty().map {
-                                        PlayerEpisode(id = it.id, title = it.title)
-                                    },
-                                ),
-                            )
-                        },
-                    )
-                }
-
-                is Destination.Player -> Unit
+                // 详情与播放是全屏页，在这之前就已经整块返回并交给 FullBleedPage，
+                // 永远不会走到这里——分支只为穷尽性存在，不在这里再写一份。
+                is Destination.Detail, is Destination.Player -> Unit
             }
             }
         }
+    }
+}
+
+/**
+ * 全屏页（详情、播放）的容器：没有侧栏，整块盖住内容区。
+ *
+ * 存在的理由只有一个：这两页以前各自 return、各自裸渲染，背景和尺寸全靠页面自己保证；
+ * 收成一处以后，"全屏页长什么样"只有一个答案。
+ *
+ * 注意这里不接任何按键：全屏页没有焦点时确认键归谁，统一由 `MainActivity.dispatchKeyEvent`
+ * 那一道补（Compose 在没有任何控件聚焦时走不到页面的 onPreviewKeyEvent）。两处各写一份兜底，
+ * 就会出现"同一个确认键被两层同时认领"的老问题。
+ */
+@Composable
+private fun FullBleedPage(content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(WeftColors.Void),
+    ) {
+        content()
     }
 }
 

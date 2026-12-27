@@ -103,5 +103,14 @@ class FocusRecovery(
 
         /** 页内入口动作（按钮为主的一级页）：首屏数据可能还没到，给 0.96s。 */
         val PageEntry = FocusRecovery(animationMs = 0, settleMs = 160, stepMs = 160, maxAsks = 5)
+
+        /**
+         * 返回还焦点：把焦点还给"离开时那张卡"。
+         *
+         * 比换页短：卡片本来就在原来的滚动位置上（网格滚动位置挂在 ViewModel 上），
+         * 通常第一两次就落到；1.08s 还没落上说明那张卡已经不在（被看过过滤隐藏/换源），
+         * 这时收手，让页面按自己的入口逻辑给落点。
+         */
+        val Restore = FocusRecovery(animationMs = 40, settleMs = 120, stepMs = 120, maxAsks = 8)
     }
 }

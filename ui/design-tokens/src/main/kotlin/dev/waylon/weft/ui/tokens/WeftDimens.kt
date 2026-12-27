@@ -16,11 +16,16 @@ object WeftDimen {
     /** 窄卡默认宽度（手机/小屏兜底）。电视上一行放几张由 SectionRow 按实际宽度算，不再写死。 */
     val PosterWidth = 190.dp
     val PosterHeight = 285.dp
-    val WideCardWidth = 330.dp
-    val WideCardHeight = 186.dp
+    val WideCardWidth = 292.dp
+    val WideCardHeight = 164.dp
 
-    /** 导航栏：220dp 在 960dp 宽的电视上吃掉近四分之一，收到 180dp，内容区多出两列视野。 */
-    val NavRailWidth = 180.dp
+    /**
+     * 导航栏宽度。
+     *
+     * 220dp → 180dp → 148dp：85 寸真机上 180dp 仍占了近五分之一屏宽，
+     * 而这一列只放五枚「图标 + 三个字」，148dp 就够，省下的宽度全给内容墙。
+     */
+    val NavRailWidth = 148.dp
     val NavRailCollapsed = 96.dp
     val TopBarHeight = 88.dp
 

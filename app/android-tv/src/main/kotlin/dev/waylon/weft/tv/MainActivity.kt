@@ -50,6 +50,15 @@ private fun Int.isFocusKey(): Boolean = when (this) {
     else -> false
 }
 
+/** 「确认」这一类键：遥控器确定、键盘回车。 */
+private fun Int.isConfirmKey(): Boolean = when (this) {
+    KeyEvent.KEYCODE_DPAD_CENTER,
+    KeyEvent.KEYCODE_ENTER,
+    KeyEvent.KEYCODE_NUMPAD_ENTER,
+    -> true
+    else -> false
+}
+
 class MainActivity : ComponentActivity() {
 
     /** 外部直达的原始串与触发序号（序号变化才会重新定位，重复同一条命令也能生效）。 */
@@ -86,26 +95,35 @@ class MainActivity : ComponentActivity() {
         // 只有"真按键"才算遥控器输入。软键盘打的字（Gboard 候选条、拼音上屏）也会走
         // dispatchKeyEvent，但那种情况下用户明明在用手指——之前正是在搜索框里打字时
         // 焦点视觉又冒出来，「清除」按钮突然反白成一块白药丸。
-        if (event.action == KeyEvent.ACTION_DOWN && !event.isSoftKeyboard()) {
-            if (event.keyCode.isFocusKey()) {
-                inputMode.value = InputMode.Key
-                // 手指刚滚完一屏、焦点其实还空着：这一下方向键必须让某个控件接住，
-                // 否则用户看到的是"列表会滚、但没有任何描边"，像遥控器半失灵。
-                // 只有「上一步是手指」才补——遥控器连按时焦点本来就在控件上，再补就是抢。
-                if (lastInputWasTouch) {
-                    lastInputWasTouch = false
-                    // 只在**真的没有人持有焦点**时才补：以前无条件补，方向键刚把焦点送进
-                    // 导航栏，这一下又会把它拽回内容区，于是"我的/设置进不去、菜单乱跳"。
-                    if (!FocusMemory.hasFocus()) FocusMemory.requestEntry()
-                }
-            }
-        }
+        val realKey = event.action == KeyEvent.ACTION_DOWN && !event.isSoftKeyboard()
+        if (realKey && event.keyCode.isFocusKey()) inputMode.value = InputMode.Key
         val consumed = TvKeyBus.handler?.invoke(event.keyCode, event.action) ?: false
         val handled = consumed || super.dispatchKeyEvent(event)
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            Diag.log("key", "code=${event.keyCode} bus=$consumed handled=$handled mode=${inputMode.value}")
+        // 手指刚点过、滚过一屏，焦点其实还空着：这一下方向键必须让某个控件接住，
+        // 否则用户看到的是"列表会滚、但没有任何描边"，像遥控器半失灵。
+        // 只有「上一步是手指」才补——遥控器连按时焦点本来就在控件上，再补就是抢。
+        //
+        // 这一补必须排在派发**之后**：先派发，Compose 的几何搜索通常已经把焦点落到了
+        // 该落的那一行；派发前就补，等于在人家落点之前抢一次，真机上表现为"点一下侧栏、
+        // 按↓、再按↑，焦点莫名跳回顶部页签"。所以判据和下面那道确认键兜底一样：
+        // 谁都没接住（handled=false）且确实没人持有焦点，才补。
+        if (realKey && event.keyCode.isFocusKey() && lastInputWasTouch) {
+            lastInputWasTouch = false
+            if (!handled && !FocusMemory.hasFocus()) FocusMemory.requestEntry()
         }
-        return handled
+        // 「一个控件都没聚焦」时，Compose 的按键链根本走不到页面自己的 onPreviewKeyEvent，
+        // 确认键会一路漏到系统——详情页的表现就是"高亮明明在「播放」上，按确定却不播"。
+        // 这里补最后一道：谁都没接住、页面上也确实没人持有焦点，就交给本页登记的入口动作。
+        // 页面自己接住（handled=true）时绝不重复触发，所以和页内那层是互斥的，不是两套机制。
+        val entered = !handled &&
+            event.action == KeyEvent.ACTION_DOWN &&
+            event.keyCode.isConfirmKey() &&
+            !FocusMemory.hasFocus() &&
+            FocusMemory.invokeEntry()
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            Diag.log("key", "code=${event.keyCode} bus=$consumed handled=$handled entry=$entered mode=${inputMode.value}")
+        }
+        return handled || entered
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

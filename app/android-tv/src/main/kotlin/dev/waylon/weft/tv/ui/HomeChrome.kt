@@ -1,12 +1,16 @@
 package dev.waylon.weft.tv.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -17,8 +21,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.unit.dp
 import dev.waylon.weft.core.model.FeedSection
+import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tv.edgeFadeRight
 
@@ -28,17 +35,79 @@ internal fun HomeTopBar(
     onTab: (Int) -> Unit,
     onSearch: () -> Unit,
     compact: Boolean,
+    /** 往下去哪：由首页决定（有源选择就去源选择，否则直接去分区行）。 */
+    onExitDown: (() -> Boolean)? = null,
+    /** 选中页签的焦点入口：下面几行往上回到它。 */
+    requester: FocusRequester? = null,
+    /**
+     * 源选择。
+     *
+     * 85 寸真机走查：页签一行、源一行、分区一行，三行 chip 把内容墙压掉了整整一排。
+     * 源和页签都是"看哪个"这一级（哪个站 / 哪个首页），并到同一行不违背分层；
+     * 分区仍然是单独一行——把源和分区塞进一行才是真的混语义（之前就被这么投诉过）。
+     */
+    sources: List<Pair<String, String>> = emptyList(),
+    activeSource: String = "",
+    onSelectSource: (String) -> Unit = {},
+    /** 当前源那枚胶囊的焦点入口：从页签往右/往下都落到它身上。 */
+    sourceRequester: FocusRequester? = null,
+    sourceOnExitUp: (() -> Boolean)? = null,
+    sourceOnExitDown: (() -> Boolean)? = null,
 ) {
     val pad = if (compact) 30.dp else WeftDimen.ScreenPadding
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                if (onExitDown == null) {
+                    Modifier
+                } else {
+                    Modifier.crossFocus(Key.DirectionDown) { onExitDown() }
+                },
+            )
             .padding(start = pad, end = pad, top = if (compact) 10.dp else 16.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Pill(text = "推荐", selected = topTab == 0, onClick = { onTab(0) })
-        Pill(text = "热门", selected = topTab == 1, onClick = { onTab(1) })
+        Pill(
+            text = "推荐",
+            selected = topTab == 0,
+            onClick = { onTab(0) },
+            focusRequester = if (topTab == 0) requester else null,
+        )
+        Pill(
+            text = "热门",
+            selected = topTab == 1,
+            onClick = { onTab(1) },
+            focusRequester = if (topTab == 1) requester else null,
+        )
+        // 源选择只在接了不止一个源时出现（是否出现由首页判断，条件只有一处）
+        if (sources.size >= 2) {
+            Box(
+                Modifier
+                    .padding(horizontal = 4.dp)
+                    .width(1.dp)
+                    .height(20.dp)
+                    .background(WeftColors.Outline),
+            )
+            Row(
+                modifier = Modifier
+                    .then(bridges(sourceOnExitUp, sourceOnExitDown))
+                    .edgeFadeRight(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                sources.forEach { (id, name) ->
+                    Pill(
+                        text = name,
+                        selected = id == activeSource,
+                        onClick = { onSelectSource(id) },
+                        small = true,
+                        focusRequester = if (id == activeSource) sourceRequester else null,
+                    )
+                }
+            }
+        }
         Spacer(Modifier.weight(1f))
         Pill(
             text = "搜索",
@@ -64,6 +133,10 @@ internal fun ChipRow(
     onSelect: (String) -> Unit,
     onMore: () -> Unit,
     compact: Boolean,
+    /** 选中那枚 chip 的焦点入口：从源行往下一按、从内容墙往上一按都落到它身上。 */
+    requester: FocusRequester? = null,
+    onExitUp: (() -> Boolean)? = null,
+    onExitDown: (() -> Boolean)? = null,
 ) {
     val pad = if (compact) 30.dp else WeftDimen.ScreenPadding
     val listState = rememberLazyListState()
@@ -82,6 +155,7 @@ internal fun ChipRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .then(bridges(onExitUp, onExitDown))
             .edgeFadeRight(),
     ) {
         items(shown, key = { it.key }) { section ->
@@ -90,6 +164,7 @@ internal fun ChipRow(
                 selected = section.key == selectedKey,
                 onClick = { onSelect(section.key) },
                 small = true,
+                focusRequester = if (section.key == selectedKey) requester else null,
             )
         }
         // 面板入口常驻：投影时"放得下几枚"由标签实际长度决定，不由枚数决定
@@ -106,39 +181,10 @@ internal fun ChipRow(
     }
 }
 
-/**
- * 「热门」的源选择：只在接了不止一个源时才出现一行。
- *
- * 不合并进分区行：源是"看哪个站"，分区是"看这个站的哪一类"，两级硬塞进同一行会变成
- * 二十多枚 chip 里混着两种语义（真机上正是这么混的，用户第一眼就问"为什么 A 站的频道在 B 站分区里"）。
- * 只开一个源时这一行整块不出现，界面和以前完全一样——多出来的东西只在真需要时才多。
- */
-@Composable
-internal fun SourceRow(
-    groups: List<Pair<String, List<FeedSection>>>,
-    names: Map<String, String>,
-    active: String,
-    onSelect: (String) -> Unit,
-    compact: Boolean,
-) {
-    if (groups.size < 2) return
-    val pad = if (compact) 30.dp else WeftDimen.ScreenPadding
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = pad),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        items(groups, key = { it.first }) { (id, _) ->
-            Pill(
-                // 没登记名字就用 id：宁可显示 `acfun`，也不要一个空白胶囊。
-                text = names[id] ?: id,
-                selected = id == active,
-                onClick = { onSelect(id) },
-                small = true,
-            )
-        }
-    }
-}
+/** 把「上下按了去哪」接成方向键桥：没接目标就是 null，不接就完全保持系统几何搜索。 */
+internal fun bridges(up: (() -> Boolean)?, down: (() -> Boolean)?): Modifier = Modifier
+    .then(if (up == null) Modifier else Modifier.crossFocus(Key.DirectionUp) { up() })
+    .then(if (down == null) Modifier else Modifier.crossFocus(Key.DirectionDown) { down() })
 
 /**
  * chip 行常显几枚。

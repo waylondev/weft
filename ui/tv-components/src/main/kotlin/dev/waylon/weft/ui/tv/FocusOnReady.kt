@@ -28,6 +28,9 @@ fun FocusOnReady(
     val latestRequester by rememberUpdatedState(requester)
     LaunchedEffect(key, requester) {
         if (key == null) return@LaunchedEffect
+        // 这一页是"返回"回来的：焦点该还给离开时那张卡，首卡不能先把它抢走
+        // （否则用户看到的是"退出来又跳回第一行"）。还焦点失败时根节点会补入口落点。
+        if (FocusMemory.restorePending) return@LaunchedEffect
         val target = latestRequester ?: return@LaunchedEffect
         repeat(attempts) {
             // requestFocus 在节点还没挂上时可能抛 IllegalStateException，也可能"成功但没焦点"，

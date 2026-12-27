@@ -2,6 +2,7 @@ package dev.waylon.weft.tv.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -154,29 +155,31 @@ fun DetailScreen(
                         .padding(horizontal = WeftDimen.ScreenPadding)
                         .padding(top = 104.dp, bottom = 56.dp),
                 ) {
-                  // 横版封面（宽高比 > 1.1）塞进竖版框会被 Crop 切掉两边，标题字常常正好在边上。
-                  // 拿到真实比例就按同一比例放大整块海报：图完整，也不再是一小块缩在左边。
-                  val wideCover = detail.coverAspect?.takeIf { it > 1.1f }
-                  val posterWidth = if (wideCover != null) POSTER_W * 1.5f else POSTER_W
-                  val posterHeight = wideCover?.let { posterWidth / it } ?: POSTER_H
+                  // 封面位固定 16:9，按权重分栏（不写死 dp、也不跟着封面比例伸缩）。
+                  //
+                  // 之前是"按真实比例放大整块海报"：竖版 172dp 宽、遇到超宽封面（B 站不少 2.2:1 的
+                  // 投稿图）就变成左上一张巴掌大的窄条，右边标题反而占满整行——85 寸上一眼看过去
+                  // 就是排版塌了。封面本来就是横版位（优先用 backdrop），固定比例 + Crop 才稳。
                   Row(
-                    horizontalArrangement = Arrangement.spacedBy(34.dp),
+                    horizontalArrangement = Arrangement.spacedBy(36.dp),
                     verticalAlignment = Alignment.Top,
                   ) {
-                    Column(Modifier.width(posterWidth)) {
+                    Column(Modifier.weight(0.36f)) {
                         // 海报同样只吃触摸：遥控器上"播放"就是海报的等价物，
                         // 多一个可聚焦节点只会让方向键多绕一步。
                         Box(
                             modifier = Modifier
-                                .width(posterWidth)
-                                .height(posterHeight)
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
                                 .clip(RoundedCornerShape(WeftDimen.RadiusCard))
                                 .pointerInput(Unit) { detectTapGestures { onPlay(detail.episodes.firstOrNull()) } },
                         ) {
                             Box(Modifier.fillMaxSize()) {
                                 PosterArt(
                                     title = detail.title,
-                                    imageUrl = detail.posterUrl,
+                                    // 详情页这一块是"横版主视觉"：有 backdrop 就用它，
+                                    // 只有竖版封面时 Crop 居中，至少不会在宽位里露出两条空边。
+                                    imageUrl = detail.backdropUrl ?: detail.posterUrl,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                                 // 海报下沿收一道暗边：背景是模糊大图，海报硬切会在画面上拉出一条
@@ -195,10 +198,10 @@ fun DetailScreen(
                         }
                     }
 
-                    Column(Modifier.fillMaxWidth()) {
+                    Column(Modifier.weight(0.64f)) {
                         Text(
                             text = detail.title,
-                            style = WeftType.Display.copy(fontSize = 40.sp, lineHeight = 46.sp),
+                            style = WeftType.Display.copy(fontSize = 34.sp, lineHeight = 40.sp),
                             color = WeftColors.TextPrimary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -483,5 +486,3 @@ private fun EpisodeChip(episode: Episode, onClick: () -> Unit) {
  * 比列表里的竖版封面略小：详情页的海报要落在模糊背景的 360dp 之内，
  * 按 190×285 会伸出背景底边，海报下沿就悬在实底上，出现一条直线。
  */
-private val POSTER_W = 172.dp
-private val POSTER_H = 252.dp

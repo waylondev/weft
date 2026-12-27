@@ -130,4 +130,18 @@ class DanmakuLayoutTest {
         )
         assertEquals(listOf("前", "后"), placed.map { it.comment.text }.sorted())
     }
+
+    @Test
+    fun bigListStillPlacesEveryCommentInsideTheWindow() {
+        // 3 千条弹幕、播到第 5 分钟：窗口内的每一条都必须上屏。
+        // 以前这里每帧从第 0 条开始线性扫（四千条的视频播到一半每帧空转四千次），
+        // 真机表现是掉帧、弹幕一跳一跳——改成二分之后这条用来保证"没有因为跳过而丢弹幕"。
+        val comments = (0 until 3_000).map { scroll(it * 300L, "c$it") }
+        val positionMs = 300_000L
+        val inWindow = comments.count { it.progressMs in (positionMs - DanmakuLayout.TRAVEL_MS + 1)..positionMs }
+        val placed = DanmakuLayout.place(comments, positionMs = positionMs, laneCount = 4_000)
+
+        assertEquals(inWindow, placed.size)
+        assertTrue(placed.all { positionMs - it.comment.progressMs in 0..DanmakuLayout.TRAVEL_MS })
+    }
 }

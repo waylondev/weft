@@ -4,7 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -92,6 +94,7 @@ class HomeScreenshotTest {
                         onOpen = {},
                         gridState = rememberLazyGridState(),
                         entryRequester = null,
+                        wallRequester = remember { FocusRequester() },
                         loadingMore = false,
                         onLoadMore = {},
                         error = null,
@@ -131,6 +134,7 @@ class HomeScreenshotTest {
                         onOpen = {},
                         gridState = rememberLazyGridState(),
                         entryRequester = null,
+                        wallRequester = remember { FocusRequester() },
                         loadingMore = false,
                         onLoadMore = {},
                         error = null,

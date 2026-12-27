@@ -28,20 +28,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,6 +50,7 @@ import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.ErrorPane
 import dev.waylon.weft.ui.tv.FocusableSurface
+import dev.waylon.weft.ui.tv.FocusMemory
 import dev.waylon.weft.ui.tv.HistoryCard
 import dev.waylon.weft.ui.tv.PosterCard
 import dev.waylon.weft.ui.tv.WeftButton
@@ -68,6 +66,10 @@ internal fun HomeContent(
     gridState: LazyGridState,
     /** 冷启动焦点落点：有「继续观看」就在它首卡，没有就在内容墙首卡。 */
     entryRequester: FocusRequester?,
+    /** 内容墙首卡的焦点入口：分区行往下、以及「继续观看」往下都落到它身上。 */
+    wallRequester: FocusRequester,
+    /** 首卡往上：有分区行就回分区行，没有就交给 Compose（推荐页顶部只有页签）。 */
+    headerExitUp: (() -> Boolean)? = null,
     loadingMore: Boolean,
     /** 这一屏的第一页还在路上。 */
     loadingSection: Boolean = false,
@@ -81,11 +83,29 @@ internal fun HomeContent(
 ) {
     val pad = if (compact) 30.dp else WeftDimen.ScreenPadding
     val items = section?.items.orEmpty()
-    val wallRequester = remember { FocusRequester() }
     val hasContinue = showContinue && continueItems.isNotEmpty()
 
     // 续页靠滑到底自动触发，和搜索结果、我的库同一处逻辑；这里不再摆「加载更多」按钮。
     gridState.loadMoreNearEnd(enabled = section != null && section.providerId.isNotBlank(), onLoadMore = onLoadMore)
+
+    // 返回还焦点时，如果离开时那张卡已经不在视口里（看过即隐藏让列表整体前移），
+    // 先把它滚回来再让卡片认领；已经在屏上就什么都不做，免得用户看到画面自己跳一下。
+    LaunchedEffect(FocusMemory.signal, items) {
+        if (!FocusMemory.restorePending) return@LaunchedEffect
+        val spot = FocusMemory.spot ?: return@LaunchedEffect
+        val index = items.indexOfFirst { it.id.toString() == spot.key }
+            .takeIf { it >= 0 }
+            ?: spot.index?.takeIf { it in items.indices }
+            ?: return@LaunchedEffect
+        // 网格里还有"继续观看/错误条"这些整行 item，序号要加上它们再比。
+        val headerCount = (if (error != null) 1 else 0) + (if (hasContinue) 1 else 0)
+        val gridIndex = index + headerCount
+        // 还没量完就先不动：一帧之后再判断，避免把本来就在屏上的位置硬顶到顶部。
+        val laidOut = gridState.layoutInfo.visibleItemsInfo
+        if (laidOut.isNotEmpty() && laidOut.none { it.index == gridIndex }) {
+            runCatching { gridState.scrollToItem(gridIndex) }
+        }
+    }
 
     BoxWithConstraints(modifier) {
         // 列数按"这一屏有多宽"算，而不是写死：同一个 APK 要落在 960dp 的盒子和 4K 电视上。
@@ -117,6 +137,8 @@ internal fun HomeContent(
                         entryRequester = entryRequester,
                         // 横向行里的卡片往下一按，焦点要落到内容墙首卡：几何焦点搜索跨不出 LazyRow。
                         onExitDown = { moveFocusTo(wallRequester) },
+                        // 往上同理：不接的话会越过顶部页签、落到「热门」上。
+                        onExitUp = headerExitUp,
                     )
                 }
             }
@@ -157,14 +179,22 @@ internal fun HomeContent(
                         item = item,
                         onClick = { onOpen(item) },
                         width = maxWidth,
-                        modifier = if (isFirst && hasContinue && entryRequester != null) {
-                            // 反向同理：内容墙首卡往上，回到「继续观看」首卡。
-                            Modifier.crossFocus(Key.DirectionUp) { moveFocusTo(entryRequester) }
-                        } else {
-                            Modifier
+                        modifier = when {
+                            // 反向同理：内容墙首卡往上，先回到「继续观看」首卡。
+                            isFirst && hasContinue && entryRequester != null ->
+                                Modifier.crossFocus(Key.DirectionUp) { moveFocusTo(entryRequester) }
+
+                            // 没有「继续观看」时（热门页）往上就是分区行：几何搜索会一路飞到顶部页签，
+                            // 把中间那一整行分区跳过去——真机上用户按 ↑ 会直接落在「推荐」上。
+                            isFirst && headerExitUp != null ->
+                                Modifier.crossFocus(Key.DirectionUp) { headerExitUp() }
+
+                            else -> Modifier
                         },
                         focusRequester = if (isFirst) wallRequester else null,
                         entryFocus = isFirst && !hasContinue,
+                        // 返回还焦点靠它落回"原来的位置"：看过即隐藏的墙里，原卡常常已经不在了。
+                        focusIndex = index,
                     )
                 }
             }
@@ -210,25 +240,6 @@ internal fun HomeContent(
 }
 
 /**
- * 方向键桥：把「按了这个方向」直接交给另一个焦点。
- *
- * Compose 的焦点搜索是按几何位置找最近的邻居，跨不过一个可滚动容器——横向的
- * 「继续观看」和它下面的内容墙就是两棵独立的懒列表，两向都得在这里接上，
- * 否则遥控器在两张卡之间按上下毫无反应（不是"慢"，是没有落点）。
- */
-private fun Modifier.crossFocus(key: Key, to: () -> Boolean): Modifier =
-    onKeyEvent { event -> event.type == KeyEventType.KeyDown && event.key == key && to() }
-
-/**
- * requestFocus 在目标还没绑上时会抛，这里如实变成"没接住"。
- *
- * 没接住必须返回 false 让事件继续往下走：空态时内容墙没有卡片，硬吞掉这个方向键
- * 就是遥控器按下去毫无反应——用户会以为应用卡死，而不是"这里没东西"。
- */
-private fun moveFocusTo(requester: FocusRequester): Boolean =
-    runCatching { requester.requestFocus() }.isSuccess
-
-/**
  * 胶囊：页签、分区 chip、搜索入口共用。
  *
  * 选中态用底色 + 描边双保险：只描边的话，电视上隔三米看不出哪个是当前分区。
@@ -240,6 +251,8 @@ internal fun Pill(
     onClick: () -> Unit,
     icon: ImageVector? = null,
     small: Boolean = false,
+    /** 这一枚的焦点入口：方向键桥要能把焦点直接放到它身上。 */
+    focusRequester: FocusRequester? = null,
 ) {
     val bg by animateColorAsState(
         targetValue = if (selected) WeftColors.Accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.04f),
@@ -251,6 +264,7 @@ internal fun Pill(
         shape = RoundedCornerShape(50),
         focusScale = 1.04f,
         glow = false,
+        focusRequester = focusRequester,
         modifier = Modifier.height(if (small) 30.dp else 36.dp),
     ) {
         Row(

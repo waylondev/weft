@@ -24,10 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,6 +43,8 @@ internal fun ContinueWatchingRow(
     entryRequester: FocusRequester? = null,
     /** 往下一按要走哪：这行是横向列表，焦点搜索自己下不去。返回 false 表示没接住。 */
     onExitDown: (() -> Boolean)? = null,
+    /** 往上一按要走哪：几何搜索会越过顶部页签直接落到「热门」，所以这里显式接住。 */
+    onExitUp: (() -> Boolean)? = null,
 ) {
     val listState = rememberLazyListState()
     Column {
@@ -74,17 +72,7 @@ internal fun ContinueWatchingRow(
                 .fillMaxWidth()
                 .widthIn(max = 1200.dp)
                 .edgeFadeRight()
-                .then(
-                    if (onExitDown == null) {
-                        Modifier
-                    } else {
-                        Modifier.onKeyEvent { event ->
-                            event.type == KeyEventType.KeyDown &&
-                                event.key == Key.DirectionDown &&
-                                onExitDown()
-                        }
-                    },
-                ),
+                .then(bridges(onExitUp, onExitDown)),
         ) {
             items(items.size, key = { items[it].id.toString() }) { index ->
                 val item = items[index]

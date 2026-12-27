@@ -43,6 +43,17 @@ object DanmakuLayout {
     const val FIXED_TOP_LANE = -1
     const val FIXED_BOTTOM_LANE = -2
 
+    /** 第一个"出现时间不早于 [windowStart]"的下标：窗口之前的弹幕这时已经出画。 */
+    private fun windowStartIndex(comments: List<DanmakuComment>, windowStart: Long): Int {
+        var low = 0
+        var high = comments.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (comments[mid].progressMs < windowStart) low = mid + 1 else high = mid
+        }
+        return low
+    }
+
     fun place(
         comments: List<DanmakuComment>,
         positionMs: Long,
@@ -68,9 +79,15 @@ object DanmakuLayout {
             return -1
         }
 
-        for (comment in comments) {
+        // 每帧只扫"这一屏还可能有的"那一小段。
+        //
+        // 以前是从第一条开始线性扫到当前时刻：一条 10 分钟、四千条弹幕的视频，播到一半时
+        // 每帧都要空转四千次再画十几条，真机上帧率被这层吃掉一半，观感就是弹幕一跳一跳。
+        // 注释里那句"线性扫比二分更省"在几十条的短片成立，在真实弹幕量下正好相反。
+        // 列表按 timeMs 升序（各源都保证），所以可以二分出窗口起点。
+        for (i in windowStartIndex(comments, windowStart) until comments.size) {
+            val comment = comments[i]
             if (comment.progressMs > positionMs) break // 已按时间排序，后面都还没到
-            if (comment.progressMs < windowStart) continue
 
             when (comment.mode) {
                 5, 4 -> {

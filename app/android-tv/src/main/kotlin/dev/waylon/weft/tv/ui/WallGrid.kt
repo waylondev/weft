@@ -17,8 +17,10 @@ internal object WallGrid {
 
     /** 一屏能摆几列。[compact] 指手机横屏那类矮视口（见 [AdaptedDensity]）。 */
     fun columns(width: Dp, compact: Boolean): Int = when {
-        width >= 1000.dp -> 6
-        width >= 620.dp -> if (compact) 6 else 5
+        // 85 寸真机反馈：六列时每张卡只有巴掌大，片名两行就截断，扫一眼全是小字。
+        // 五列（手机横屏这种矮视口仍给六列，卡片小一点但能多看一屏）是"看得清"和"看得多"的平衡点。
+        width >= 1000.dp -> 5
+        width >= 620.dp -> if (compact) 5 else 4
         else -> 4
     }
 
