@@ -13,6 +13,7 @@ import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.provider.VideoProvider
 import dev.waylon.weft.core.store.WeftStore
 import dev.waylon.weft.core.provider.AccountProvider
+import dev.waylon.weft.provider.acfun.AcFunProvider
 import dev.waylon.weft.provider.bilibili.BiliProvider
 import dev.waylon.weft.provider.playlist.PlaylistProvider
 import dev.waylon.weft.provider.playlist.PlaylistRef
@@ -67,6 +68,8 @@ val appModule = module {
 
     single { BiliProvider(http = get()) }
 
+    single { AcFunProvider(http = get()) }
+
     /**
      * 登录能力的注入点：宿主只认 [AccountProvider]，不认具体源。
      * 以后再加一个有账号的源，宿主这四个文件一行都不用改。
@@ -91,11 +94,13 @@ val appModule = module {
         val store: WeftStore = get()
         ProviderHub(
             providers = listOf<VideoProvider>(
-                // 源列表只留两个：B 站（内容全、画质/弹幕/评论可用）与用户自建播单。
+                // 真源只有三个：B 站（内容全、画质/弹幕/评论可用）、A 站（第二内容源，
+                // 排行+搜索实测可用，弹幕接口未通所以不声明 DANMAKU）、用户自建播单。
                 // 演示源、PeerTube 实例、Internet Archive 实测都不合格：
                 // 前两者不稳定，archive 单次检索常要十几秒并把首屏一起拖慢，画质多为 480p。
                 // 模块都还在，需要时一行装配即可加回。
                 get<BiliProvider>(),
+                get<AcFunProvider>(),
                 get<PlaylistProvider>(),
             ),
             enabledIds = { store.settings.value.enabledProviderIds },

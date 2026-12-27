@@ -125,12 +125,15 @@ data class AppSettings(
         const val RECENT_SEARCH_LIMIT = 8
 
         /**
-         * 首装只开 B 站这一个真源。
+         * 首装默认开的真源：B 站 + A 站。
          *
          * 0.49 及以前这里带着 demo，结果新用户第一屏就是 Big Buck Bunny 那只兔子——
          * 演示源本来是给「离线验证播放链路」用的，不该出现在片单里。现在它仍然内置、
          * 仍然可手动打开（断网排查时有用），但默认关。
+         *
+         * A 站默认开：它是第二个真内容源，不默认开就等于用户装了也看不见——
+         * 而它的排行/搜索都是实测可用的，没有理由藏着。
          */
-        val DEFAULT_ENABLED_PROVIDERS: Set<String> = setOf("bili")
+        val DEFAULT_ENABLED_PROVIDERS: Set<String> = setOf("bili", "acfun")
     }
 }

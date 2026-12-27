@@ -30,6 +30,7 @@ include(
     ":core:ai-api",
     ":provider:demo",
     ":provider:archive",
+    ":provider:acfun",
     ":provider:playlist",
     ":provider:bilibili",
     ":provider:peertube",

@@ -1,12 +1,12 @@
 package dev.waylon.weft.tv.ui
 
+import android.view.KeyEvent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,23 +14,36 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.waylon.weft.core.model.FeedSection
+import dev.waylon.weft.tv.player.TvKeyBus
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftType
-import dev.waylon.weft.ui.tv.FocusOnReady
 import dev.waylon.weft.ui.tv.GlassPanel
 import dev.waylon.weft.ui.tv.KeywordChip
+
+/**
+ * 网格列数：与 [LazyVerticalGrid] 的排布必须是同一个数，上下移动按它换算行。
+ *
+ * 六列是"一屏列全"的上限：二十二个分区正好四行。再少一列就要多滚一屏，
+ * 再多一行就出屏，都偏离了这个面板"一眼看全"的用途。
+ */
+private const val COLUMNS = 6
 
 /**
  * 全部分区：chip 行放不下的那些，一屏列全。
@@ -38,23 +51,82 @@ import dev.waylon.weft.ui.tv.KeywordChip
  * 存在的理由不是"再多一个二级页"，而是 chip 行必须短：分区表按接口能力全接上了，
  * 二十来枚挤在一行里，用户每次找"纪录片"都要横着扫一遍。这里铺成网格，一眼看全。
  * 选完即收起——这是"换个片看"的入口，不是另一个目的地。
+ *
+ * 遥控器不走 Compose 焦点：面板用调用方持有的游标（[cursor] / [onCursor]），按键统一从
+ * [TvKeyBus] 进（与播放页同一套）。理由是真机上"给面板要焦点"这条路反复失效——
+ * `requestFocus()` 会正常返回却不真的给焦点，于是方向键作用在背后的首页网格上、
+ * 确认键改的是背后的卡；换窗口（Dialog）又会绕开 `Activity.dispatchKeyEvent`，
+ * 描边因为输入态没更新而整片消失。游标 + forceFocused 两头都不依赖：
+ * 高亮由应用自己的索引画，按键由应用自己在最外层接。
+ *
+ * 游标状态由 [HomeScreen] 持有而不是面板内部 remember：面板跟着 `categoriesOpen` 反复进出组合，
+ * 状态挂在面板里就可能在一次重组中被重建（真机复现：手指点开后按下的第一个方向键，游标高亮
+ * 停回起点不动）。归属跟着"面板是否打开"走，才是最稳的锚点。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CategoryPanel(
     sections: List<FeedSection>,
     selectedKey: String,
+    cursor: Int,
+    onCursor: (Int) -> Unit,
     onPick: (String) -> Unit,
     onClose: () -> Unit,
 ) {
-    // 返回键先收面板，而不是退出首页
-    androidx.activity.compose.BackHandler(enabled = true) { onClose() }
-    val pickRequester = remember { FocusRequester() }
-    // 焦点落在当前选中的那一枚上：打开面板就能看到"我原来在哪"，一次按键就能换到隔壁。
-    // 没有选中项（理论上不该发生）就落在第一枚——**不能一个都不落**，否则焦点留在面板背后的
-    // 首页网格上，用户按确认键是在改背后的东西。
-    val focusKey = if (sections.any { it.key == selectedKey }) selectedKey else sections.firstOrNull()?.key
-    FocusOnReady(requester = pickRequester, key = focusKey, attempts = 8, intervalMs = 60)
+    val gridState = rememberLazyGridState()
+    // 按键入口只挂一次，所以体内读到的必须是"最新一帧"的值，不能是首帧捕获的那一份。
+    val latestCursor by rememberUpdatedState(cursor)
+    val latestSections by rememberUpdatedState(sections)
+    val latestOnCursor by rememberUpdatedState(onCursor)
+    val latestOnPick by rememberUpdatedState(onPick)
+    val latestOnClose by rememberUpdatedState(onClose)
+
+    // 同一行内左右移动不跨行：跨行在网格里像"跳了一格"，用户按右键不该换行。
+    fun moveWithinRow(step: Int) {
+        val target = latestCursor + step
+        if (target in latestSections.indices && target / COLUMNS == latestCursor / COLUMNS) {
+            latestOnCursor(target)
+        }
+    }
+
+    fun moveBetweenRows(step: Int) {
+        val target = latestCursor + step * COLUMNS
+        if (target in latestSections.indices) latestOnCursor(target)
+    }
+
+    // 只挂一次：面板开着就一直是同一个入口，跟着每次组合重挂只会制造空窗期。
+    DisposableEffect(Unit) {
+        val handler: (Int, Int) -> Boolean = handler@{ keyCode, action ->
+            if (action != KeyEvent.ACTION_DOWN) return@handler false
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> { moveWithinRow(-1); true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { moveWithinRow(1); true }
+                KeyEvent.KEYCODE_DPAD_UP -> { moveBetweenRows(-1); true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { moveBetweenRows(1); true }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    latestSections.getOrNull(latestCursor)?.let { latestOnPick(it.key) }
+                    true
+                }
+                // 返回键先收面板，而不是退出首页
+                KeyEvent.KEYCODE_BACK -> { latestOnClose(); true }
+                else -> false
+            }
+        }
+        TvKeyBus.handler = handler
+        onDispose { if (TvKeyBus.handler === handler) TvKeyBus.handler = null }
+    }
+
+    // 游标被切掉一半时才滚，而且只补露不出来的那几像素：分区不止四行（接了别的源就更多），
+    // 一屏放不下；而"半截可见"在网格看来也算可见——不按像素对齐，高亮就会卡在面板下沿被切一半。
+    LaunchedEffect(cursor) {
+        val info = gridState.layoutInfo
+        val item = info.visibleItemsInfo.firstOrNull { it.index == cursor } ?: return@LaunchedEffect
+        val below = item.offset.y + item.size.height - info.viewportEndOffset
+        when {
+            below > 0 -> gridState.animateScrollBy(below.toFloat())
+            item.offset.y < 0 -> gridState.animateScrollBy(item.offset.y.toFloat())
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -65,11 +137,10 @@ internal fun CategoryPanel(
         contentAlignment = Alignment.Center,
     ) {
         // 高度写死不靠内容自适应：真机上量出的高度会塌成 0，内容向下溢出被屏幕裁掉。
-        GlassPanel(modifier = Modifier.fillMaxWidth(0.92f).height(300.dp)) {
+        GlassPanel(modifier = Modifier.fillMaxWidth(0.92f).height(320.dp)) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 26.dp, vertical = 14.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -80,17 +151,21 @@ internal fun CategoryPanel(
                     KeywordChip(text = "收起", onClick = onClose)
                 }
                 Spacer(Modifier.height(8.dp))
-                FlowRow(
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Fixed(COLUMNS),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
                 ) {
-                    sections.forEach { section ->
-                        val selected = section.key == selectedKey
+                    itemsIndexed(sections, key = { _, section -> section.key }) { index, section ->
                         KeywordChip(
                             text = HomeTabs.labelOf(section),
                             onClick = { onPick(section.key) },
-                            focusRequester = if (section.key == focusKey) pickRequester else null,
-                            forceFocused = selected,
+                            // 高亮跟着游标走，不跟系统焦点走：电视上"焦点"和"选中"本来就该是同一个游标。
+                            forceFocused = index == cursor,
                         )
                     }
                 }

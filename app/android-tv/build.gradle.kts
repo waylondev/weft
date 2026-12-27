@@ -38,8 +38,8 @@ android {
         applicationId = "dev.waylon.weft.tv"
         minSdk = 26
         targetSdk = 37
-        versionCode = 237
-        versionName = "0.63.25"
+        versionCode = 246
+        versionName = "0.63.34"
     }
 
     // 签名口令可用 -PweftStorePassword=... 覆盖；keystore 不入库（会泄漏更新签名），
@@ -109,6 +109,7 @@ dependencies {
     implementation(project(":ai:openai"))
     implementation(project(":provider:demo"))
     implementation(project(":provider:archive"))
+    implementation(project(":provider:acfun"))
     implementation(project(":provider:playlist"))
     implementation(project(":provider:bilibili"))
     implementation(project(":provider:peertube"))

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -29,6 +30,8 @@ fun HomeScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     /** 「更多 N」展开的类别面板：纯界面状态，不进 VM，退出首页自然收起。 */
     var categoriesOpen by remember { mutableStateOf(false) }
+    /** 面板里的遥控器游标。放在这里而不是面板内部：状态跟着"面板是否打开"走才不会被重组重建。 */
+    var categoryCursor by remember { mutableIntStateOf(0) }
 
     if (state.loading && state.sections.isEmpty()) {
         AmbientBackdrop(Modifier.fillMaxSize()) { HomeSkeleton() }
@@ -95,7 +98,11 @@ fun HomeScreen(
                     sections = hot,
                     selectedKey = chosenKey,
                     onSelect = vm::selectHotKey,
-                    onMore = { categoriesOpen = true },
+                    // 打开面板时把游标落在当前分区上：一眼看到"我原来在哪"，一次按键换到隔壁。
+                    onMore = {
+                        categoryCursor = hot.indexOfFirst { it.key == chosenKey }.coerceAtLeast(0)
+                        categoriesOpen = true
+                    },
                     compact = shortViewport,
                 )
             }
@@ -131,6 +138,8 @@ fun HomeScreen(
             CategoryPanel(
                 sections = hot,
                 selectedKey = chosenKey,
+                cursor = categoryCursor,
+                onCursor = { categoryCursor = it },
                 onPick = {
                     vm.selectHotKey(it)
                     categoriesOpen = false

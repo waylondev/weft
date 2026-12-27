@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.waylon.weft.ui.tokens.WeftColors
@@ -144,6 +145,8 @@ fun WeftButton(
                 color = contentColor,
                 maxLines = 1,
                 softWrap = false,
+                // 万一将来有更长的分区名，宁可收成省略号也不要被硬切掉半个字。
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -249,6 +252,8 @@ fun KeywordChip(
                 color = WeftColors.TextPrimary,
                 maxLines = 1,
                 softWrap = false,
+                // 万一将来有更长的分区名，宁可收成省略号也不要被硬切掉半个字。
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
