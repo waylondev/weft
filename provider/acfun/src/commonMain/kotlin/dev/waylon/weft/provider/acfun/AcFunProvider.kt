@@ -135,11 +135,15 @@ class AcFunProvider(
     }
 
     override suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec {
-        val video = load(id)
+        val html = http.getText(videoUrl(id.value), headers = WEB_HEADERS, timeoutMs = 12_000)
+        val video = AcFunParser.parseVideoInfo(html)
+            ?: throw ProviderError.UpstreamChanged("A站视频页结构已变更")
         val plays = video.plays
             .filter { it.url.startsWith("http") }
             .distinctBy { it.url }
-        if (plays.isEmpty()) throw ProviderError.NotFound("这条内容暂时没有可播放地址")
+        // 少数内容上游只发「有标题没有地址」的页面（同站其他视频正常，说明是这条内容自己的问题），
+        // 换地址重试也一样——直接说清楚，别让用户以为是内容被删了。
+        if (plays.isEmpty()) throw ProviderError.Unsupported("A站没有给出这条内容的播放地址，换一条试试")
         // SEO 版页面只给第 1 个 P 的地址（playInfo.streams 与 URL 后缀无关），
         // 拿它播 P2 就是「标题是 P2、画面是 P1」。宁可报错也不静默错片。
         if (video.playsWholeItem && partIndex(id.value) > 0) {
@@ -268,9 +272,17 @@ class AcFunProvider(
         /** 首页默认出这四行：一个总榜 + 三个内容最杂的分区。 */
         private val HOME_CHANNELS: List<Channel> = CHANNELS.take(4)
 
+        /**
+         * 要明文 HTML，不要压缩体：视频页里的 `ksPlayJson` 要靠正则和括号配平从原文里抠出来，
+         * 走一次透明解压对结果没影响，但少一层黑盒。
+         *
+         * 另：少数内容上游只发「有标题、没有播放地址」的页面（同站其他视频正常），
+         * 关不关压缩都一样，那是内容自己的问题，[AcFunProvider.resolve] 会明确告知。
+         */
         private val WEB_HEADERS = mapOf(
             "User-Agent" to USER_AGENT,
             "Referer" to "https://www.acfun.cn/",
+            "Accept-Encoding" to "identity",
         )
 
         /** 播放地址虽然是 CDN 直连，带上 Referer 只是防上游以后收紧防盗链，不额外发请求。 */
