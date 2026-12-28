@@ -180,6 +180,12 @@ fun DetailScreen(
                     val compactPage = maxHeight < 560.dp
                     // 动作条按 ↓ 到底栏首卡；没有相关推荐时就地吞掉，别让焦点横向漂。
                     val hasEpisodes = detail.episodes.size > 1 && !detail.isLive
+                    // 有没有相关推荐决定「上段吃不吃剩余高度」。
+                    // 这里必须一路传到子节点的 Modifier 里：之前只把 Row 的 weight 去掉了，
+                    // 但右列仍然 fillMaxHeight，Row 就被这个子节点撑到整屏高，
+                    // 动作条（播放/收藏/评论/缓存）整条被顶到屏幕外——A 站这类没有相关推荐
+                    // 的内容详情页上「一个按钮都没有」，按确认键却能起播，就是这个原因。
+                    val hasRail = state.related.isNotEmpty()
                     val toRail: () -> Boolean = {
                         when {
                             // 有选集时先落到选集首枚：它是介于动作条和底栏之间那一行
@@ -204,7 +210,7 @@ fun DetailScreen(
                     // 有相关推荐时这一块吃满剩余高度，把动作条和底栏压到屏幕下方；
                     // 上游没给相关推荐（有些投稿没有）时不能再吃高度，否则中间留出一大片空白，
                     // 标题、简介孤零零悬在顶上，动作条却贴在最底——看起来像页面塌了一半。
-                    modifier = if (state.related.isEmpty()) Modifier else Modifier.weight(1f),
+                    modifier = if (hasRail) Modifier.weight(1f) else Modifier,
                     horizontalArrangement = Arrangement.spacedBy(36.dp),
                     verticalAlignment = Alignment.Top,
                   ) {
@@ -242,7 +248,14 @@ fun DetailScreen(
                         }
                     }
 
-                    Column(Modifier.weight(0.66f).fillMaxHeight().verticalScroll(rememberScrollState())) {
+                    Column(
+                        Modifier
+                            .weight(0.66f)
+                            // 只有真的有底栏（相关推荐）时才让右列吃满剩余高度并在内部滚动；
+                            // 没有底栏时它必须按内容高度收敛，否则会把动作条顶出屏幕。
+                            .then(if (hasRail) Modifier.fillMaxHeight() else Modifier)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
                         Text(
                             text = detail.title,
                             style = WeftType.Display.copy(
