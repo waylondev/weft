@@ -54,17 +54,59 @@ object DanmakuLayout {
         return low
     }
 
-    fun place(
+    /**
+     * 全片一次算好的弹幕落位。
+     *
+     * 为什么要把"排版"和"取帧"拆开：车道是贪心分配的，从窗口起点开始扫——窗口起点每
+     * 前进一步，下游所有弹幕的车道都可能整体挪一格，用户看到的就是弹幕"一跳一跳"。
+     * 改成对整条视频只排一次，每条弹幕的车道就固定下来，之后每帧只是按时间窗取出来画。
+     */
+    class Schedule internal constructor(
+        private val comments: List<DanmakuComment>,
+        private val lane: IntArray,
+        private val row: IntArray,
+    ) {
+        /** 当前时刻该画哪些、画在哪。 */
+        fun at(positionMs: Long): List<PlacedDanmaku> {
+            if (comments.isEmpty()) return emptyList()
+            val placed = ArrayList<PlacedDanmaku>(16)
+            for (i in windowStartIndex(comments, positionMs - TRAVEL_MS) until comments.size) {
+                val comment = comments[i]
+                if (comment.progressMs > positionMs) break
+                val slot = lane[i]
+                if (slot == SKIP) continue
+                val fixed = slot == FIXED_TOP_LANE || slot == FIXED_BOTTOM_LANE
+                val age = positionMs - comment.progressMs
+                if (fixed) {
+                    if (age >= FIXED_HOLD_MS) continue
+                    placed += PlacedDanmaku(comment, slot, 0f, row[i])
+                } else {
+                    if (age >= TRAVEL_MS) continue
+                    placed += PlacedDanmaku(comment, slot, (age.toFloat() / TRAVEL_MS).coerceIn(0f, 1f))
+                }
+            }
+            return placed
+        }
+    }
+
+    /** 排不上（车道满/固定行满）就是这条不上屏，用哨兵记住，之后每帧直接跳过。 */
+    const val SKIP = Int.MIN_VALUE
+
+    /**
+     * 给整条弹幕列表排一次车道。返回的 [Schedule] 每帧都能直接取用。
+     */
+    fun schedule(
         comments: List<DanmakuComment>,
-        positionMs: Long,
         laneCount: Int,
         viewportWidth: Float = 0f,
         widthOf: ((DanmakuComment) -> Float)? = null,
         fixedRows: Int = FIXED_ROWS,
-    ): List<PlacedDanmaku> {
-        if (comments.isEmpty() || laneCount <= 0) return emptyList()
-        val windowStart = positionMs - TRAVEL_MS
-        val placed = ArrayList<PlacedDanmaku>(16)
+    ): Schedule {
+        if (comments.isEmpty() || laneCount <= 0) {
+            return Schedule(comments, IntArray(comments.size) { SKIP }, IntArray(comments.size))
+        }
+        val lane = IntArray(comments.size) { SKIP }
+        val row = IntArray(comments.size)
         val laneStartMs = LongArray(laneCount) { Long.MIN_VALUE }
         val laneWidth = FloatArray(laneCount)
         val topFreeAt = LongArray(fixedRows) { Long.MIN_VALUE }
@@ -79,46 +121,30 @@ object DanmakuLayout {
             return -1
         }
 
-        // 每帧只扫"这一屏还可能有的"那一小段。
-        //
-        // 以前是从第一条开始线性扫到当前时刻：一条 10 分钟、四千条弹幕的视频，播到一半时
-        // 每帧都要空转四千次再画十几条，真机上帧率被这层吃掉一半，观感就是弹幕一跳一跳。
-        // 注释里那句"线性扫比二分更省"在几十条的短片成立，在真实弹幕量下正好相反。
-        // 列表按 timeMs 升序（各源都保证），所以可以二分出窗口起点。
-        for (i in windowStartIndex(comments, windowStart) until comments.size) {
+        for (i in comments.indices) {
             val comment = comments[i]
-            if (comment.progressMs > positionMs) break // 已按时间排序，后面都还没到
-
             when (comment.mode) {
                 5, 4 -> {
                     val top = comment.mode == 5
                     val freeAt = if (top) topFreeAt else bottomFreeAt
-                    // 已经到点下屏的不画，也不必占行
-                    if (positionMs - comment.progressMs >= FIXED_HOLD_MS) continue
-                    val row = freeRow(freeAt, comment.progressMs)
-                    if (row < 0) continue
-                    freeAt[row] = comment.progressMs + FIXED_HOLD_MS
-                    placed += PlacedDanmaku(
-                        comment = comment,
-                        lane = if (top) FIXED_TOP_LANE else FIXED_BOTTOM_LANE,
-                        progress = 0f,
-                        fixedRow = row,
-                    )
+                    val slot = freeRow(freeAt, comment.progressMs)
+                    if (slot < 0) continue
+                    freeAt[slot] = comment.progressMs + FIXED_HOLD_MS
+                    lane[i] = if (top) FIXED_TOP_LANE else FIXED_BOTTOM_LANE
+                    row[i] = slot
                 }
                 else -> {
-                    // 已经走到左边缘外的不画：它此刻不可见，占着车道反而挡住别的弹幕
-                    if (positionMs - comment.progressMs >= TRAVEL_MS) continue
                     val newWidth = if (geometric) widthOf(comment) else 0f
-                    var lane = -1
-                    for (slot in 0 until laneCount) {
-                        val start = laneStartMs[slot]
+                    var slot = -1
+                    for (candidate in 0 until laneCount) {
+                        val start = laneStartMs[candidate]
                         if (start == Long.MIN_VALUE) {
-                            lane = slot
+                            slot = candidate
                             break
                         }
                         if (!geometric) {
                             if (start + TRAVEL_MS <= comment.progressMs) {
-                                lane = slot
+                                slot = candidate
                                 break
                             }
                             continue
@@ -127,10 +153,10 @@ object DanmakuLayout {
                         if (elapsed <= 0) continue
                         val prevProgress = elapsed.toFloat() / TRAVEL_MS
                         if (prevProgress >= 1f) {
-                            lane = slot
+                            slot = candidate
                             break
                         }
-                        val prevWidth = laneWidth[slot]
+                        val prevWidth = laneWidth[candidate]
                         // 上一条此刻左边缘的位置（与新弹幕同时刻）
                         val prevX = viewportWidth - prevProgress * (viewportWidth + prevWidth)
                         // 两条不重叠的两个条件：
@@ -138,19 +164,29 @@ object DanmakuLayout {
                         // 2) 上一条不比新弹幕窄——同样 9 秒跑完全程，越宽越快，
                         //    上一条更快就会越跑越远；比新弹幕慢则一定会追尾
                         if (prevX + prevWidth <= viewportWidth - LANE_GAP && prevWidth >= newWidth) {
-                            lane = slot
+                            slot = candidate
                             break
                         }
                     }
-                    if (lane < 0) continue
-                    laneStartMs[lane] = comment.progressMs
-                    laneWidth[lane] = newWidth
-                    val progress = ((positionMs - comment.progressMs).toFloat() / TRAVEL_MS)
-                        .coerceIn(0f, 1f)
-                    placed += PlacedDanmaku(comment, lane, progress)
+                    if (slot < 0) continue
+                    laneStartMs[slot] = comment.progressMs
+                    laneWidth[slot] = newWidth
+                    lane[i] = slot
                 }
             }
         }
-        return placed
+        return Schedule(comments, lane, row)
     }
+
+    /**
+     * 一次性排版并取当前时刻（测试与无状态调用方用；渲染层应缓存 [schedule]）。
+     */
+    fun place(
+        comments: List<DanmakuComment>,
+        positionMs: Long,
+        laneCount: Int,
+        viewportWidth: Float = 0f,
+        widthOf: ((DanmakuComment) -> Float)? = null,
+        fixedRows: Int = FIXED_ROWS,
+    ): List<PlacedDanmaku> = schedule(comments, laneCount, viewportWidth, widthOf, fixedRows).at(positionMs)
 }

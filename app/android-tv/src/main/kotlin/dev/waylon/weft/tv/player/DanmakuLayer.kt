@@ -61,6 +61,8 @@ fun DanmakuLayer(
     }
     val positionMs = clock
     val measurer = rememberTextMeasurer(cacheSize = 32)
+    // 车道排一次就够了：每帧重排会让下游弹幕整体挪车道，看着就是一跳一跳（见 DanmakuLayout.schedule）。
+    val plans = remember { DanmakuPlanCache() }
     // 文字量测很贵，按 (正文, 字号) 缓存；命中率在实际数据上接近 100%
     val cache = remember { HashMap<String, androidx.compose.ui.text.TextLayoutResult>(256) }
 
@@ -113,13 +115,20 @@ fun DanmakuLayer(
         val scrollBottom = areaBottom - fixedRows * fixedLine
         val laneCount = (((scrollBottom - scrollTop) / laneHeight).toInt()).coerceIn(1, 10)
 
-        val placed = DanmakuLayout.place(
+        val placed = plans.of(
             comments = comments,
-            positionMs = positionMs,
             laneCount = laneCount,
             viewportWidth = width,
-            widthOf = { layoutOf(it).size.width.toFloat() },
-        )
+            fontPx = baseFontPx,
+            fontScale = fontScale,
+        ) {
+            DanmakuLayout.schedule(
+                comments = comments,
+                laneCount = laneCount,
+                viewportWidth = width,
+                widthOf = { layoutOf(it).size.width.toFloat() },
+            )
+        }.at(positionMs)
 
         clipRect(left = leftBound, top = topBound, right = rightBound, bottom = areaBottom) {
             for (item in placed) {
@@ -144,6 +153,44 @@ fun DanmakuLayer(
 
 /** 弹幕区里排几条车道（字号反推的基准）。 */
 private const val DANMAKU_LANES = 10f
+
+/**
+ * 排版缓存：只有"换了弹幕列表 / 车道数 / 画面宽度 / 字号"才重排一次，其余时间每帧直接取。
+ *
+ * 键里带 fontPx 是因为字号是从车道高度反推的，旋转屏幕或换分辨率后车道数不变但字号变了，
+ * 宽度一变车道占用判定也跟着变——这些都必须重排，否则弹幕会重叠。
+ */
+private class DanmakuPlanCache {
+    private var comments: List<DanmakuComment>? = null
+    private var laneCount = 0
+    private var viewportWidth = 0f
+    private var fontPx = 0f
+    private var fontScale = 0f
+    private var plan: DanmakuLayout.Schedule? = null
+
+    fun of(
+        comments: List<DanmakuComment>,
+        laneCount: Int,
+        viewportWidth: Float,
+        fontPx: Float,
+        fontScale: Float,
+        build: () -> DanmakuLayout.Schedule,
+    ): DanmakuLayout.Schedule {
+        // 列表按引用比：四千条弹幕逐条 equals 每帧做一次，比重排还贵
+        val stale = plan == null || this.comments !== comments ||
+            this.laneCount != laneCount || this.viewportWidth != viewportWidth ||
+            this.fontPx != fontPx || this.fontScale != fontScale
+        if (stale) {
+            plan = build()
+            this.comments = comments
+            this.laneCount = laneCount
+            this.viewportWidth = viewportWidth
+            this.fontPx = fontPx
+            this.fontScale = fontScale
+        }
+        return plan!!
+    }
+}
 
 /** B 站颜色是不带 alpha 的 24 位 RGB，这里取回它自己的 alpha（通常是 FF）。 */
 private fun Int.alphaByte(): Float = ((this ushr 24) and 0xFF) / 255f

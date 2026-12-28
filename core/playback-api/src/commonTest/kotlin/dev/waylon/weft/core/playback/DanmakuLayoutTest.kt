@@ -144,4 +144,31 @@ class DanmakuLayoutTest {
         assertEquals(inWindow, placed.size)
         assertTrue(placed.all { positionMs - it.comment.progressMs in 0..DanmakuLayout.TRAVEL_MS })
     }
+
+    @Test
+    fun laneStaysPutWhileTheWindowSlides() {
+        // 车道是贪心排的：如果每帧从窗口起点重排，窗口一前移，后面所有弹幕就会整体换道，
+        // 用户看到的就是弹幕"一跳一跳"。排一次之后，同一条弹幕在任何时刻都该在同一条车道上。
+        val comments = (0 until 200).map { scroll(it * 400L, "第${it}条弹幕") }
+        val schedule = DanmakuLayout.schedule(
+            comments = comments,
+            laneCount = 6,
+            viewportWidth = 1_000f,
+            widthOf = { 120f + (it.text.length % 5) * 20f },
+        )
+        val laneAt = { ms: Long ->
+            schedule.at(ms).associate { it.comment.text to it.lane }
+        }
+        var previous = laneAt(40_000)
+        var jumps = 0
+        for (t in 40_000L..60_000L step 250) {
+            val current = laneAt(t)
+            current.forEach { (text, lane) ->
+                val before = previous[text]
+                if (before != null && before != lane) jumps++
+            }
+            previous = current
+        }
+        assertEquals(0, jumps)
+    }
 }

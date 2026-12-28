@@ -141,9 +141,10 @@ internal fun ChipRow(
     val pad = if (compact) 30.dp else WeftDimen.ScreenPadding
     val listState = rememberLazyListState()
     val rest = sections.drop(CHIP_VISIBLE)
-    // 选到折叠区里的分区时，把它临时顶到前面替换最后一枚：否则用户看不到自己选的是哪个。
+    // 选到折叠区里的分区时，追加在常显那几枚后面：不能顶掉最后一枚，
+    // 否则「音乐」会被「动物圈」替换，用户以为那个分区消失了。
     val extra = rest.firstOrNull { it.key == selectedKey }
-    val shown = if (extra != null) sections.take(CHIP_VISIBLE - 1) + extra else sections.take(CHIP_VISIBLE)
+    val shown = sections.take(CHIP_VISIBLE) + listOfNotNull(extra)
     // 选中项要始终在可视区里，不然用户选完看不到自己选的是哪个。
     LaunchedEffect(selectedKey, sections.size) {
         val index = shown.indexOfFirst { it.key == selectedKey }

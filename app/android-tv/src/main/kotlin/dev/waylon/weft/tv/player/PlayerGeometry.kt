@@ -27,6 +27,42 @@ internal fun remoteKeyOf(keyCode: Int): RemoteKey = when (keyCode) {
 }
 
 /**
+ * 画面比例三档落到纹理变换上的结果：缩放倍数 + 居中偏移（像素）。
+ *
+ * 纹理默认被铺满整个 View，所以：
+ * - 适应：缩到完整画面可见（等比缩小，四周留黑）
+ * - 拉伸：不动（片源被拉满整个屏幕，形变就是用户要的）
+ * - 裁切：放大到铺满（等比放大，超出的部分被 View 边界裁掉）
+ */
+internal data class VideoFit(val scaleX: Float, val scaleY: Float, val dx: Float, val dy: Float)
+
+internal fun videoFit(viewW: Int, viewH: Int, videoAspect: Float, aspectIndex: Int): VideoFit {
+    if (viewW <= 0 || viewH <= 0 || videoAspect <= 0f) return VideoFit(1f, 1f, 0f, 0f)
+    val fitW: Float
+    val fitH: Float
+    when (aspectIndex) {
+        // 拉伸：铺满、不保比例
+        1 -> return VideoFit(1f, 1f, 0f, 0f)
+        // 裁切：等比放大到铺满（取两条边里更「大」的那一档）
+        2 -> {
+            fitW = maxOf(viewW.toFloat(), viewH * videoAspect)
+            fitH = fitW / videoAspect
+        }
+        // 适应：等比缩到完整可见
+        else -> {
+            fitW = minOf(viewW.toFloat(), viewH * videoAspect)
+            fitH = fitW / videoAspect
+        }
+    }
+    return VideoFit(
+        scaleX = fitW / viewW,
+        scaleY = fitH / viewH,
+        dx = (viewW - fitW) / 2f,
+        dy = (viewH - fitH) / 2f,
+    )
+}
+
+/**
  * 「适应」模式下视频画面相对容器的内边距（像素）。
  *
  * 用来把弹幕限制在真实画面里：片源 16:9、机器 19.5:9 时左右各有一条黑边，

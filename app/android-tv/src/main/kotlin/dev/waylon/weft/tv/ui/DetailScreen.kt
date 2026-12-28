@@ -220,19 +220,32 @@ fun DetailScreen(
                         }
 
                         // 数字事实单独一行：它们是"这条内容有多大"的量化，不该和分类标签混在一排。
+                        // 手机横屏右列只有 460dp，播放/弹幕/点赞/时长/年份五项拼成一行放不下，
+                        // 原来 maxLines=1 会把最后的年份截成「2019-…」。改成换行排：窄屏两行、宽屏一行。
                         if (detail.metrics.isNotEmpty()) {
                             Spacer(Modifier.height(12.dp))
-                            Text(
-                                text = detail.metrics.joinToString("   ·   "),
-                                style = WeftType.Mono.copy(fontSize = 14.sp),
-                                color = WeftColors.TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                detail.metrics.forEach { metric ->
+                                    Text(
+                                        text = metric,
+                                        style = WeftType.Mono.copy(fontSize = 14.sp),
+                                        color = WeftColors.TextSecondary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
                         }
 
                         Spacer(Modifier.height(18.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        // 动作行用 FlowRow：手机横屏右列只有 460dp 上下，五枚按钮一排放不下，
+                        // 用 Row 会把最后一枚「缓存」裁成半个空胶囊。窄屏自动换行、宽屏（85 寸）仍是一行。
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
                             val resume = state.resumeMs
                             WeftButton(
                                 text = when {

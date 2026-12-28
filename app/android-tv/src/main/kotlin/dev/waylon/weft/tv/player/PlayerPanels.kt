@@ -40,7 +40,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.media3.ui.AspectRatioFrameLayout
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.FocusableSurface
@@ -48,11 +47,6 @@ import dev.waylon.weft.ui.tv.GlassPanel
 
 internal val SPEED_OPTIONS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
 internal val ASPECT_LABELS = listOf("适应", "拉伸", "裁切")
-internal val ASPECT_MODES = listOf(
-    AspectRatioFrameLayout.RESIZE_MODE_FIT,
-    AspectRatioFrameLayout.RESIZE_MODE_FILL,
-    AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
-)
 
 internal enum class Panel { Quality, Speed, Subtitle, Aspect, Danmaku, More }
 

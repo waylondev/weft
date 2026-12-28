@@ -204,11 +204,16 @@ fun PlayerScreen(
         PlayerSurface(
             player = page.player,
             aspectIndex = page.aspectIndex,
+            videoAspect = if (page.renderedHeight > 0) {
+                page.renderedWidth.toFloat() / page.renderedHeight
+            } else {
+                0f
+            },
             modifier = Modifier.fillMaxSize(),
         )
 
         // 手势层：单击唤控制条、双击快进/暂停、横划拖进度、竖划调亮度音量、长按 2 倍速。
-        // 必须单独铺一层空 Box（而不是给视频表面加手势），触摸才能压过 SurfaceView 的窗口层级。
+        // 必须单独铺一层空 Box（而不是给视频表面加手势）：画面是真实 View，事件先到它那一层。
         Box(
             modifier = Modifier
                 .fillMaxSize()
