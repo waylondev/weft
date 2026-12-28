@@ -60,7 +60,7 @@ fun ExpandableText(
                 overflow = TextOverflow.Ellipsis,
                 onTextLayout = { if (it.hasVisualOverflow) truncated = true },
             )
-            if (truncated) {
+            if (truncated && onToggle != null) {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = if (expanded) hintExpanded else hintCollapsed,

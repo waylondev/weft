@@ -308,7 +308,15 @@ fun WeftRoot(
                     // 否则几何推导会把人送进左边菜单，而且还是随机一格。
                     // 首页那种"入口=第一张卡"的页面不在此列，方向键照常浏览。
                     Key.DirectionUp, Key.DirectionDown ->
-                        !FocusMemory.hasFocus() && FocusMemory.hasPrimaryEntry
+                        if (!FocusMemory.hasFocus() && FocusMemory.hasPrimaryEntry) {
+                            // 这一下方向键被吃掉是为了不让几何推导把人送进左侧菜单，
+                            // 但吃掉之后必须先立刻把真正焦点补上：否则用户看到的是
+                            // "第一下没反应、第二下才开始动"。补落点与吞键同帧发起。
+                            FocusMemory.requestEntry(force = true)
+                            true
+                        } else {
+                            false
+                        }
 
                     Key.DirectionLeft -> {
                         if (navFocus.focusedIndex >= 0) return@onPreviewKeyEvent false
@@ -336,8 +344,11 @@ fun WeftRoot(
                                 FocusMemory.requestEntry(force = true)
                             }, 32L)
                             true
+                        } else if (!FocusMemory.hasFocus() && FocusMemory.hasPrimaryEntry) {
+                            FocusMemory.requestEntry(force = true)
+                            true
                         } else {
-                            !FocusMemory.hasFocus() && FocusMemory.hasPrimaryEntry
+                            false
                         }
                     }
 

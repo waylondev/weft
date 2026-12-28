@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -47,6 +48,8 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,15 +67,16 @@ import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.EntryFocusWhenReady
 import dev.waylon.weft.ui.tv.ErrorPane
 import dev.waylon.weft.ui.tv.ExpandableText
+import dev.waylon.weft.ui.tv.FocusMemory
 import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.LoadingPane
 import dev.waylon.weft.ui.tv.MetaChip
 import dev.waylon.weft.ui.tv.PosterArt
-import dev.waylon.weft.ui.tv.PosterCard
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyRow
 import dev.waylon.weft.tv.download.DownloadEntry
 import dev.waylon.weft.ui.tv.WeftButton
+import dev.waylon.weft.ui.tv.WideCard
 
 /** 动作回话显示多久。跟播放页 HUD 用同一档节奏（1.4s 太短，读不完一行话）。 */
 private const val NOTICE_MS = 2600L
@@ -94,12 +98,30 @@ fun DetailScreen(
     // clearFocus(force) + 请求入口，而详情页没有登记入口，于是白跑满 11 轮、
     // 还顺手把 FocusOnReady 刚抢到的焦点清掉。
 
+    // 动作条 ↔ 相关推荐条是上下两段，中间隔着一个不参与焦点的标题行：
+    // Compose 的几何最近搜索在这种位置会挑错邻居（真机上从「播放」按 ↓ 落到「已收藏」，
+    // 在相关推荐里按 ↓ 会横向挪到隔壁卡），所以这里显式接上向下 / 向上的落点。
+    val playRequester = remember { FocusRequester() }
+    val railRequester = remember { FocusRequester() }
+    val episodeRequester = remember { FocusRequester() }
+
     AmbientBackdrop(Modifier.fillMaxSize()) {
         val detail = state.detail
         // 详情接口要几百毫秒到几秒，进来时页面上还没有「播放」这个入口。
         // 内容一到位就补发一次落点信号，播放按钮按统一的入口机制接住焦点——
         // 否则进页面只有自绘的假高亮，第一次按确认键没人认领。
         EntryFocusWhenReady(detail != null)
+        // 入口落点要"追到真的拿住"为止：刚进来时节点可能还没被摆放，
+        // 一次 requestFocus 会返回成功却不给焦点，用户看到假高亮、第一下方向键被吞掉。
+        // 这里在内容到位后逐帧追问，直到真的有控件持有焦点（或额度用完）。
+        LaunchedEffect(detail?.id?.value) {
+            if (detail == null) return@LaunchedEffect
+            repeat(20) {
+                if (FocusMemory.hasContentFocus()) return@LaunchedEffect
+                runCatching { playRequester.requestFocus() }
+                delay(120)
+            }
+        }
         when {
             state.loading -> LoadingPane()
 
@@ -148,12 +170,30 @@ fun DetailScreen(
                 )
 
 
+                // 整页曾经是一条纵向滚动长列：封面+信息 / 简介 / 选集 / 相关推荐 依次排下去。
+                // 手机横屏只有 500 dp 上下，85 寸也只有 540 dp 高，相关推荐永远落在第二屏，
+                // 用户的原话是"一屏应该能看完详情和相关推荐"。
+                // 现在改成固定一屏三段：上段封面（左）+ 信息（右，只在真的溢出时才内部滚动），
+                // 下段相关推荐横向条常驻——相关推荐的卡片封面高度从屏高里算出来，
+                // 屏越高条越厚，但永远给正文留够位置。
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val compactPage = maxHeight < 560.dp
+                    // 动作条按 ↓ 到底栏首卡；没有相关推荐时就地吞掉，别让焦点横向漂。
+                    val hasEpisodes = detail.episodes.size > 1 && !detail.isLive
+                    val toRail: () -> Boolean = {
+                        when {
+                            // 有选集时先落到选集首枚：它是介于动作条和底栏之间那一行
+                            hasEpisodes -> moveFocusTo(episodeRequester)
+                            state.related.isEmpty() -> true
+                            else -> moveFocusTo(railRequester)
+                        }
+                    }
+                    val railCover = (maxHeight * 0.14f).coerceIn(56.dp, 96.dp)
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = WeftDimen.ScreenPadding)
-                        .padding(top = 104.dp, bottom = 56.dp),
+                        .padding(top = if (compactPage) 56.dp else 70.dp, bottom = if (compactPage) 16.dp else 26.dp),
                 ) {
                   // 封面位固定 16:9，按权重分栏（不写死 dp、也不跟着封面比例伸缩）。
                   //
@@ -161,6 +201,10 @@ fun DetailScreen(
                   // 投稿图）就变成左上一张巴掌大的窄条，右边标题反而占满整行——85 寸上一眼看过去
                   // 就是排版塌了。封面本来就是横版位（优先用 backdrop），固定比例 + Crop 才稳。
                   Row(
+                    // 有相关推荐时这一块吃满剩余高度，把动作条和底栏压到屏幕下方；
+                    // 上游没给相关推荐（有些投稿没有）时不能再吃高度，否则中间留出一大片空白，
+                    // 标题、简介孤零零悬在顶上，动作条却贴在最底——看起来像页面塌了一半。
+                    modifier = if (state.related.isEmpty()) Modifier else Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(36.dp),
                     verticalAlignment = Alignment.Top,
                   ) {
@@ -198,15 +242,18 @@ fun DetailScreen(
                         }
                     }
 
-                    Column(Modifier.weight(0.64f)) {
+                    Column(Modifier.weight(0.66f).fillMaxHeight().verticalScroll(rememberScrollState())) {
                         Text(
                             text = detail.title,
-                            style = WeftType.Display.copy(fontSize = 34.sp, lineHeight = 40.sp),
+                            style = WeftType.Display.copy(
+                                fontSize = if (compactPage) 28.sp else 34.sp,
+                                lineHeight = if (compactPage) 33.sp else 40.sp,
+                            ),
                             color = WeftColors.TextPrimary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(10.dp))
 
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             detail.providerLabel?.takeIf { it.isNotBlank() }?.let { MetaChip(it.trim()) }
@@ -223,7 +270,7 @@ fun DetailScreen(
                         // 手机横屏右列只有 460dp，播放/弹幕/点赞/时长/年份五项拼成一行放不下，
                         // 原来 maxLines=1 会把最后的年份截成「2019-…」。改成换行排：窄屏两行、宽屏一行。
                         if (detail.metrics.isNotEmpty()) {
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(8.dp))
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(18.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -239,172 +286,200 @@ fun DetailScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(18.dp))
-                        // 动作行用 FlowRow：手机横屏右列只有 460dp 上下，五枚按钮一排放不下，
-                        // 用 Row 会把最后一枚「缓存」裁成半个空胶囊。窄屏自动换行、宽屏（85 寸）仍是一行。
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            val resume = state.resumeMs
-                            WeftButton(
-                                text = when {
-                                    detail.isLive -> "进入直播"
-                                    resume > 5_000 -> "继续播放"
-                                    else -> "播放"
-                                },
-                                icon = Icons.Rounded.PlayArrow,
-                                onClick = { onPlay(detail.episodes.firstOrNull()) },
-                                entryFocus = true,
-                                entryPrimary = true,
-                            )
-                            WeftButton(
-                                text = if (state.favorite) "已收藏" else "收藏",
-                                icon = if (state.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                tone = ButtonTone.Ghost,
-                                active = state.favorite,
-                                onClick = vm::toggleFavorite,
-                            )
-                            // 点赞：只给真正的登录态源出现。动作顺序照"播放 → 点赞 → 收藏 → 评论"，
-                            // 点赞是比收藏更轻、更常按的动作，放在最靠近主按钮的位置。
-                            if (state.likedSupported) {
-                                WeftButton(
-                                    text = if (state.liked) "已点赞" else "点赞",
-                                    // 实心 += 已点赞，空心 = 未点赞：两枚图标形状本身不同，
-                                    // 再叠薄荷色，远看也能分出「按过没按过」。之前两枚都是实心
-                                    // 拇指，只靠文字区分，肉眼几乎看不出差别。
-                                    icon = if (state.liked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
-                                    tone = ButtonTone.Ghost,
-                                    active = state.liked,
-                                    onClick = vm::toggleLike,
-                                )
-                            }
-                            if (state.commentsSupported) {
-                                WeftButton(
-                                    text = "评论",
-                                    icon = Icons.Rounded.Comment,
-                                    tone = ButtonTone.Ghost,
-                                    onClick = { onOpenComments(detail.title) },
-                                )
-                            }
-                            // 缓存：直播没有"缓存"这回事，直接不出现
-                            if (!detail.isLive) {
-                                val entry = downloads.firstOrNull {
-                                    it.mediaId == MediaId(
-                                        detail.id.providerId,
-                                        detail.playableId,
-                                    ).toString()
-                                }
-                                WeftButton(
-                                    text = when (entry?.state) {
-                                        null -> "缓存"
-                                        DownloadEntry.DONE -> "已缓存"
-                                        DownloadEntry.FAILED -> "重试缓存"
-                                        else -> "缓存 ${(entry.progress * 100).toInt()}%"
-                                    },
-                                    icon = when (entry?.state) {
-                                        DownloadEntry.DONE -> Icons.Rounded.DownloadDone
-                                        null -> Icons.Rounded.Download
-                                        DownloadEntry.FAILED -> Icons.Rounded.Refresh
-                                        else -> Icons.Rounded.Close
-                                    },
-                                    tone = ButtonTone.Ghost,
-                                    onClick = {
-                                        vm.toggleDownload(
-                                            playableId = detail.playableId,
-                                            title = detail.title,
-                                            coverUrl = detail.posterUrl,
-                                            durationMs = detail.episodes.firstOrNull()?.durationMs ?: 0,
-                                        )
-                                    },
-                                )
-                            }
-                        }
-
-                        // 动作的结果就地回话（点赞未登录、写失败）。放在按钮行正下方：
-                        // 用户刚按下的那颗按钮旁边，视线不用离开。
-                        state.notice?.let { notice ->
-                            LaunchedEffect(notice) {
-                                delay(NOTICE_MS)
-                                vm.clearNotice()
-                            }
-                            Spacer(Modifier.height(14.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Info,
-                                    contentDescription = null,
-                                    tint = WeftColors.Accent,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = notice,
-                                    style = WeftType.Body,
-                                    color = WeftColors.TextSecondary,
-                                )
-                            }
-                        }
-
-                        detail.summary?.takeIf { it.isNotBlank() }?.let { summary ->
-                            Spacer(Modifier.height(26.dp))
+                        detail.summary?.trim()?.takeIf { it.length > 1 }?.let { summary ->
+                            Spacer(Modifier.height(12.dp))
                             Text(
                                 text = "简介",
-                                style = WeftType.Title.copy(fontSize = 16.sp),
+                                style = WeftType.Title.copy(fontSize = 15.sp),
                                 color = WeftColors.TextPrimary,
                             )
-                            Spacer(Modifier.height(8.dp))
-                            // 折叠 3 行 + 确认键展开：简介常有整段长文，全铺开会把选集和相关推荐
-                            // 挤出屏幕；只压不给展开，长简介的结尾就永远读不到。展开态跟着条目重置。
-                            var summaryExpanded by remember(detail.id.value) { mutableStateOf(false) }
+                            Spacer(Modifier.height(4.dp))
+                            // 简介只做静态信息，不进焦点顺序：一屏版式里它夹在指标和动作条之间，
+                            // 一旦可聚焦，从「播放」按 ↓ 会先落在这个大块上（外框几乎铺满半屏），
+                            // 既难看又抢了通往相关推荐的唯一一跳。截断交给省略号，仍有疑问的信息
+                            // 在评论和相关推荐里能拿到，不必靠这颗按钮换一整行高度。
                             ExpandableText(
                                 text = summary.trim(),
-                                expanded = summaryExpanded,
-                                onToggle = { summaryExpanded = !summaryExpanded },
+                                expanded = false,
                                 style = WeftType.Body,
                                 color = WeftColors.TextSecondary.copy(alpha = 0.92f),
-                                collapsedLines = 3,
+                                collapsedLines = if (compactPage) 2 else 3,
                                 modifier = Modifier.fillMaxWidth(0.78f),
                             )
                         }
 
-                        // 只有一个条目时不存在"选"的问题：上面那颗播放按钮点下去就是它。
-                        // 再挂一排「正片」小胶囊，等于把内部结构漏给用户。
-                        if (detail.episodes.size > 1 && !detail.isLive) {
-                            Spacer(Modifier.height(28.dp))
-                            Text(
-                                text = "选集 · ${detail.episodes.size}",
-                                style = WeftType.Title,
-                                color = WeftColors.TextPrimary,
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                detail.episodes.forEach { episode ->
-                                    EpisodeChip(episode = episode, onClick = { onPlay(episode) })
-                                }
-                            }
-                        }
                     }
                     }
 
-                    // 相关推荐以前是 lay 在 Box 里的独立子节点，和上面的滚动内容重叠；
-                    // 现在跟在正文同一列里，顺着往下滚就能看到。
+                    Spacer(Modifier.height(18.dp))
+                    // 动作条横向占满整屏宽，而不是缩在右列里。
+                    // 缩在右列（约 620dp）时五枚按钮必然换行，第二行的「缓存」被挤出可视区，
+                    // 用户看不到也按不到；整宽之后一行放得下，也和下面相关推荐条对齐。
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        val resume = state.resumeMs
+                        WeftButton(
+                            text = when {
+                                detail.isLive -> "进入直播"
+                                resume > 5_000 -> "继续播放"
+                                else -> "播放"
+                            },
+                            icon = Icons.Rounded.PlayArrow,
+                            onClick = { onPlay(detail.episodes.firstOrNull()) },
+                            focusRequester = playRequester,
+                            modifier = Modifier.crossFocus(Key.DirectionDown) { toRail() },
+                            entryFocus = true,
+                            entryPrimary = true,
+                        )
+                        WeftButton(
+                            text = if (state.favorite) "已收藏" else "收藏",
+                            icon = if (state.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            tone = ButtonTone.Ghost,
+                            active = state.favorite,
+                            modifier = Modifier.crossFocus(Key.DirectionDown) { toRail() },
+                            onClick = vm::toggleFavorite,
+                        )
+                        // 点赞：只给真正的登录态源出现。动作顺序照"播放 → 点赞 → 收藏 → 评论"，
+                        // 点赞是比收藏更轻、更常按的动作，放在最靠近主按钮的位置。
+                        if (state.likedSupported) {
+                            WeftButton(
+                                text = if (state.liked) "已点赞" else "点赞",
+                                // 实心 += 已点赞，空心 = 未点赞：两枚图标形状本身不同，
+                                // 再叠薄荷色，远看也能分出「按过没按过」。之前两枚都是实心
+                                // 拇指，只靠文字区分，肉眼几乎看不出差别。
+                                icon = if (state.liked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
+                                tone = ButtonTone.Ghost,
+                                active = state.liked,
+                                modifier = Modifier.crossFocus(Key.DirectionDown) { toRail() },
+                                onClick = vm::toggleLike,
+                            )
+                        }
+                        if (state.commentsSupported) {
+                            WeftButton(
+                                text = "评论",
+                                icon = Icons.Rounded.Comment,
+                                tone = ButtonTone.Ghost,
+                                modifier = Modifier.crossFocus(Key.DirectionDown) { toRail() },
+                                onClick = { onOpenComments(detail.title) },
+                            )
+                        }
+                        // 缓存：直播没有"缓存"这回事，直接不出现
+                        if (!detail.isLive) {
+                            val entry = downloads.firstOrNull {
+                                it.mediaId == MediaId(
+                                    detail.id.providerId,
+                                    detail.playableId,
+                                ).toString()
+                            }
+                            WeftButton(
+                                text = when (entry?.state) {
+                                    null -> "缓存"
+                                    DownloadEntry.DONE -> "已缓存"
+                                    DownloadEntry.FAILED -> "重试缓存"
+                                    else -> "缓存 ${(entry.progress * 100).toInt()}%"
+                                },
+                                icon = when (entry?.state) {
+                                    DownloadEntry.DONE -> Icons.Rounded.DownloadDone
+                                    null -> Icons.Rounded.Download
+                                    DownloadEntry.FAILED -> Icons.Rounded.Refresh
+                                    else -> Icons.Rounded.Close
+                                },
+                                tone = ButtonTone.Ghost,
+                                modifier = Modifier.crossFocus(Key.DirectionDown) { toRail() },
+                                onClick = {
+                                    vm.toggleDownload(
+                                        playableId = detail.playableId,
+                                        title = detail.title,
+                                        coverUrl = detail.posterUrl,
+                                        durationMs = detail.episodes.firstOrNull()?.durationMs ?: 0,
+                                    )
+                                },
+                            )
+                        }
+                    }
+
+                    // 动作的结果就地回话（点赞未登录、写失败）。放在按钮行正下方：
+                    // 用户刚按下的那颗按钮旁边，视线不用离开。
+                    state.notice?.let { notice ->
+                        LaunchedEffect(notice) {
+                            delay(NOTICE_MS)
+                            vm.clearNotice()
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Info,
+                                contentDescription = null,
+                                tint = WeftColors.Accent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = notice,
+                                style = WeftType.Body,
+                                color = WeftColors.TextSecondary,
+                            )
+                        }
+                    }
+
+                    // 选集从右列挪到动作条下方一行：分 P 胶囊在可视区内、也能按到，
+                    // 不再和简介抢那点纵向空间。条目多时只列前 6 集，其余用文字交代总数。
+                    if (detail.episodes.size > 1 && !detail.isLive) {
+                        Spacer(Modifier.height(if (compactPage) 10.dp else 14.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "选集 · ${detail.episodes.size}",
+                                style = WeftType.Title.copy(fontSize = 15.sp),
+                                color = WeftColors.TextSecondary,
+                            )
+                            detail.episodes.take(6).forEachIndexed { index, episode ->
+                                EpisodeChip(
+                                    episode = episode,
+                                    onClick = { onPlay(episode) },
+                                    focusRequester = if (index == 0) episodeRequester else null,
+                                    modifier = Modifier
+                                        .then(
+                                            if (index == 0) {
+                                                Modifier.crossFocus(Key.DirectionUp) { moveFocusTo(playRequester) }
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .crossFocus(Key.DirectionDown) { toRail() },
+                                )
+                            }
+                            if (detail.episodes.size > 6) {
+                                Text(
+                                    text = "共 ${detail.episodes.size} 集",
+                                    style = WeftType.Label,
+                                    color = WeftColors.TextDisabled,
+                                )
+                            }
+                        }
+                    }
+
+                    // 相关推荐：从"跟着正文往下滚"改成常驻底栏。
+                    // 卡片换成 16:9 宽卡（用 backdrop），同一个封面高度能多放一张，
+                    // 也跟首页大图行、继续观看行的卡片语言一致。
                     if (state.related.isNotEmpty()) {
-                        Spacer(Modifier.height(44.dp))
+                        Spacer(Modifier.height(if (compactPage) 12.dp else 18.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 Modifier
                                     .width(3.dp)
-                                    .height(20.dp)
+                                    .height(18.dp)
                                     .clip(RoundedCornerShape(2.dp))
                                     .background(WeftColors.Accent),
                             )
-                            Spacer(Modifier.width(12.dp))
+                            Spacer(Modifier.width(10.dp))
                             Text(
                                 text = "相关推荐",
-                                style = WeftType.Title,
+                                style = WeftType.Title.copy(fontSize = 17.sp),
                                 color = WeftColors.TextPrimary,
                             )
                             Spacer(Modifier.width(12.dp))
@@ -412,20 +487,32 @@ fun DetailScreen(
                                 text = "看这条的人也常看这些",
                                 style = WeftType.Label,
                                 color = WeftColors.TextDisabled,
+                                maxLines = 1,
                             )
                         }
-                        Spacer(Modifier.height(16.dp))
-                        val showRelatedBadges = dev.waylon.weft.ui.tv.shouldShowBadges(state.related)
+                        Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap)) {
-                            items(state.related, key = { it.id.toString() }) { item ->
-                                PosterCard(
+                            itemsIndexed(state.related, key = { _, it -> it.id.toString() }) { index, item ->
+                                WideCard(
                                     item = item,
                                     onClick = { onOpenRelated(item) },
-                                    showBadge = showRelatedBadges,
+                                    height = railCover,
+                                    compactText = true,
+                                    focusRequester = if (index == 0) railRequester else null,
+                                    modifier = Modifier
+                                        // ↑ 一律回到动作条首枚按钮：几何搜索会按 x 坐标把第 2、3 张卡
+                                        // 送到「收藏」「点赞」，同一方向落点还变，用户会觉得遥控器不听使唤。
+                                        .crossFocus(Key.DirectionUp) {
+                                            moveFocusTo(if (hasEpisodes) episodeRequester else playRequester)
+                                        }
+                                        // 这一条是页面最后一段：↓ 到底就是到底，
+                                        // 不能让几何最近搜索把焦点横着挪到隔壁卡。
+                                        .crossFocus(Key.DirectionDown) { true },
                                 )
                             }
                         }
                     }
+                }
                 }
 
                 // 返回圆钮必须排在滚动内容**之后**：Compose 的命中测试按绘制顺序取最上面那个节点，
@@ -453,10 +540,16 @@ fun DetailScreen(
 }
 
 @Composable
-private fun EpisodeChip(episode: Episode, onClick: () -> Unit) {
+private fun EpisodeChip(
+    episode: Episode,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
+) {
     FocusableSurface(
         onClick = onClick,
-        modifier = Modifier.height(58.dp),
+        modifier = modifier.height(58.dp),
+        focusRequester = focusRequester,
         shape = RoundedCornerShape(10.dp),
         focusScale = 1.03f,
         glow = false,

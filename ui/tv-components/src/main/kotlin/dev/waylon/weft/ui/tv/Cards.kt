@@ -166,6 +166,9 @@ private val TextBlockCompact = 62.dp
 /** 宽卡的标题 + 元信息两行：比窄卡矮一档，16:9 封面才不会被文字吃掉比例。 */
 private val WideTextBlockHeight = 50.dp
 
+/** 次要窄条（详情页底栏）的文字区：只一行标题。 */
+private val CompactTextBlockHeight = 26.dp
+
 @Composable
 fun WideCard(
     item: MediaItem,
@@ -180,8 +183,14 @@ fun WideCard(
     focusIndex: Int? = null,
     // 观看记录卡自己在同一位置写「剩余」，两枚角标叠在一起会糊成一团数字。
     durationBadge: Boolean = true,
+    /**
+     * 次要用途的窄条（详情页底栏的相关推荐）只要一行标题。
+     * 两行标题 + 年份/UP 主的 50dp 文字区，会把这条常驻底栏撑到正文吃不消的厚度。
+     */
+    compactText: Boolean = false,
 ) {
     val cardWidth = WeftDimen.WideCardWidth * (height.value / WeftDimen.WideCardHeight.value)
+    val textBlock = if (compactText) CompactTextBlockHeight else WideTextBlockHeight
     FocusableSurface(
         onClick = onClick,
         focusRequester = focusRequester,
@@ -190,7 +199,7 @@ fun WideCard(
         entryFocus = entryFocus,
         modifier = modifier
             .width(cardWidth)
-            .height(height + WideTextBlockHeight),
+            .height(height + textBlock),
         onFocused = onFocused,
     ) {
         Column(Modifier.fillMaxSize()) {
@@ -265,7 +274,7 @@ fun WideCard(
                 item.year?.toString(),
                 item.subtitle?.takeIf { it.isNotBlank() && !it.equals(item.title, ignoreCase = true) },
             ).joinToString(" · ")
-            if (subtitle.isNotEmpty()) {
+            if (subtitle.isNotEmpty() && !compactText) {
                 Spacer(Modifier.height(3.dp))
                 Text(
                     text = subtitle,
