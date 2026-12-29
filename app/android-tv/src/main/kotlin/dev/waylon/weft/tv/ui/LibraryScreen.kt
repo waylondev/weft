@@ -131,7 +131,7 @@ fun LibraryScreen(
                 focusRequester = tabEntry,
             )
             KeywordChip(
-                text = if (state.folders.isEmpty()) "收藏夹" else "收藏夹 ${state.folders.size}",
+                text = if (state.folders.isEmpty()) "B站收藏夹" else "B站收藏夹 ${state.folders.size}",
                 onClick = { vm.selectTab(LibraryViewModel.Tab.FOLDERS) },
                 forceFocused = state.tab == LibraryViewModel.Tab.FOLDERS,
             )

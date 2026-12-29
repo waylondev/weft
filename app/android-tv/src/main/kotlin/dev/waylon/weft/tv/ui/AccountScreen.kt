@@ -82,8 +82,8 @@ fun AccountScreen(vm: AccountViewModel) {
 
         Spacer(Modifier.height(28.dp))
         Text(
-            text = "为什么需要登录：免登录只能拿到 720P 的 progressive 流；" +
-                "登录后可请求 1080P。需要大会员的内容仍受平台限制，本应用不会绕过。",
+            text = "登录能做什么：在电视上同步 B站收藏夹、稍后再看与观看历史，并支持点赞。" +
+                "当前版本播放最高 720P，大会员画质暂不支持，本应用不会绕过平台限制。",
             style = WeftType.Mono.copy(fontSize = 14.sp),
             color = WeftColors.TextDisabled,
         )
@@ -317,9 +317,9 @@ private fun LoggedInPanel(state: AccountViewModel.UiState, onLogout: () -> Unit)
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = if (user != null && user.id.isNotBlank()) {
-                        "UID ${user.id} · 已解锁登录态清晰度（最高 1080P）"
+                        "UID ${user.id} · 云端收藏夹、稍后再看与观看历史可用"
                     } else {
-                        "已解锁登录态清晰度（最高 1080P）"
+                        "云端收藏夹、稍后再看与观看历史可用"
                     },
                     style = WeftType.Mono.copy(fontSize = 14.sp),
                     color = WeftColors.TextSecondary,

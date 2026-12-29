@@ -208,6 +208,7 @@ private enum class Tier(val label: String) {
 
 private val PROVIDER_TIER = mapOf(
     "bili" to Tier.Main,
+    "acfun" to Tier.Supplement,
     "archive" to Tier.Supplement,
     "peertube" to Tier.Supplement,
     "playlist" to Tier.Own,
@@ -222,7 +223,8 @@ private val TIER_COLOR = mapOf(
 )
 
 private val PROVIDER_BLURB = mapOf(
-    "bili" to "哔哩哔哩 · 分区、跨源搜索、多 P、扫码登录解锁 1080P",
+    "bili" to "哔哩哔哩 · 分区排行、多 P、弹幕评论，扫码可同步云端收藏",
+    "acfun" to "A站 · 分区排行与弹幕，内容量较少，按需开启",
     "archive" to "Internet Archive · 公共领域老片，画质参差，按需开",
     "peertube" to "PeerTube · 联邦式开源平台，需要填实例地址",
     "playlist" to "M3U 播单 · 你自己导入的 IPTV / 直播列表",

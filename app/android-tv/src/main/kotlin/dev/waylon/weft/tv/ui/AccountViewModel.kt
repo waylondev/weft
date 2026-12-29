@@ -132,7 +132,7 @@ class AccountViewModel(
                         _state.value = UiState(
                             generating = false,
                             status = me?.let { "已登录为 ${it.name}，可回到「我的库」看稍后再看" }
-                                ?: "登录成功，已解锁登录态清晰度",
+                                ?: "登录成功，可在「我的库」查看云端收藏与历史",
                             tone = Tone.Ok,
                             user = me,
                             loggedIn = true,

@@ -57,7 +57,10 @@ internal class PlayerController(
     var panel by mutableStateOf<Panel?>(null)
     var controlIndex by mutableIntStateOf(0)
     var panelIndex by mutableIntStateOf(0)
-    var speed by mutableStateOf(1f)
+    // 倍速记忆：只接受面板里真实存在的档位，旧数据/损坏值回退 1x。
+    var speed by mutableStateOf(
+        SPEED_OPTIONS.firstOrNull { it == vm.rememberedSpeed } ?: 1f,
+    )
     var aspectIndex by mutableIntStateOf(0)
     /** 进度条上方那行「高能」：遥控器上键爬上去之后，左右选、确认跳。 */
     var hotIndex by mutableIntStateOf(0)
@@ -164,6 +167,8 @@ internal class PlayerController(
      */
     fun attachPlayer(exo: ExoPlayer?) {
         player = exo
+        // 新播放器实例（换候选/重试/换集）都要重新套用记忆倍速，否则会被重置回 1x。
+        exo?.setPlaybackSpeed(speed)
         val want = pendingSeekMs
         if (exo != null && want >= 0) {
             exo.seekTo(want)
@@ -284,6 +289,7 @@ internal class PlayerController(
         onSpeed = { value ->
             speed = value
             player?.setPlaybackSpeed(value)
+            vm.setPlaybackSpeed(value)
         },
         onSubtitleOff = {
             toggleSubtitle(false)

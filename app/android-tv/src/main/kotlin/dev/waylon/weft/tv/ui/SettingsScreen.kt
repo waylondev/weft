@@ -108,7 +108,7 @@ fun SettingsScreen(
         Spacer(Modifier.height(12.dp))
         SettingRow(
             title = "哔哩哔哩 · 扫码登录",
-            description = "电视上没法打字：手机扫一扫把登录态带过来，解锁 1080P 请求",
+            description = "电视上没法打字：手机扫一扫把登录态带过来，同步收藏夹、稍后再看与观看历史",
             value = if (settings.providerSessions.containsKey("bili")) "已登录" else "未登录",
             onClick = onOpenAccount,
         )

@@ -345,7 +345,7 @@ fun DetailScreen(
                             entryPrimary = true,
                         )
                         WeftButton(
-                            text = if (state.favorite) "已收藏" else "收藏",
+                            text = if (state.favorite) "已收藏" else "本地收藏",
                             icon = if (state.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             tone = ButtonTone.Ghost,
                             active = state.favorite,

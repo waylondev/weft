@@ -103,6 +103,8 @@ data class AppSettings(
     val danmakuOpacity: Float = 1f,
     /** 弹幕占据的画面高度比例（0.32 靠上 / 0.45 标准 / 0.62 大 / 1.0 全屏）。 */
     val danmakuAreaRatio: Float = 0.45f,
+    /** 上次在播放面板选定的倍速（SPEED_OPTIONS 之一），下次进播放页自动恢复。 */
+    val playbackSpeed: Float = 1f,
     /** 最近搜索词，最新在前，最多 [RECENT_SEARCH_LIMIT] 个。电视端打字贵，这个列表是主入口。 */
     val recentSearches: List<String> = emptyList(),
     /** AI 入口。关闭时所有相关 UI 都不出现，搜索照旧按关键词工作。 */

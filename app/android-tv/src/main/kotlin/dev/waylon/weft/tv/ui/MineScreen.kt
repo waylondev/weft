@@ -100,7 +100,7 @@ fun MineScreen(
             )
             Spacer(Modifier.width(14.dp))
             Text(
-                "来自 B 站账号，登录后同步",
+                "B站云端内容 · 登录后同步，与本机收藏分开存放",
                 style = WeftType.Body,
                 color = WeftColors.TextDisabled,
             )
@@ -108,13 +108,13 @@ fun MineScreen(
 
         Spacer(Modifier.height(26.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("收藏 · ${state.favorites.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
+            Text("本机收藏 · ${state.favorites.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
             Spacer(Modifier.width(20.dp))
         }
         Spacer(Modifier.height(14.dp))
         if (state.favorites.isEmpty()) {
             InlineHint(
-                text = "还没有收藏 · 在详情页按「收藏」，这里会按最近收藏排序",
+                text = "还没有本机收藏 · 在详情页按「本地收藏」，这里会按最近收藏排序",
                 icon = Icons.Rounded.FavoriteBorder,
             )
         } else {

@@ -141,6 +141,8 @@ class WeftStore(
 
     suspend fun setDanmakuAreaRatio(ratio: Float) = updateSettings { it.copy(danmakuAreaRatio = ratio) }
 
+    suspend fun setPlaybackSpeed(speed: Float) = updateSettings { it.copy(playbackSpeed = speed) }
+
     suspend fun clearHistory() = mutate {
         _history.value = emptyList()
         write(FILE_HISTORY, emptyList<HistoryEntry>())

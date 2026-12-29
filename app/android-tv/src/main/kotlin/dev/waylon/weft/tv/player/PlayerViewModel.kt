@@ -361,6 +361,13 @@ class PlayerViewModel(
         viewModelScope.launch { store.setDanmakuAreaRatio(ratio) }
     }
 
+    /** 上次选定的倍速；是否合法由播放层对照 SPEED_OPTIONS 判定。 */
+    val rememberedSpeed: Float get() = store.settings.value.playbackSpeed
+
+    fun setPlaybackSpeed(speed: Float) {
+        viewModelScope.launch { store.setPlaybackSpeed(speed) }
+    }
+
     fun updatePosition(positionMs: Long) {
         if (positionMs > 0) livePositionMs = positionMs
     }
