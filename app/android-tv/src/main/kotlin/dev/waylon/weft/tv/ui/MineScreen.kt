@@ -455,7 +455,7 @@ private fun CloudLibraryBanner(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = sourceName?.let {
-                        "稍后再看、收藏夹、点赞与观看历史，登录后和 $it 账号同步；收藏与缓存始终留在这台设备"
+                        "登录后可查看 $it 账号里的稍后再看、收藏夹、点赞与观看历史；在本应用点的「收藏」保存在这台设备，不会上传"
                     } ?: "各站点支持的云端能力以「我的库」为准；不登录也能看全部视频，收藏与缓存不受影响",
                     style = WeftType.Body.copy(fontSize = 14.sp),
                     color = WeftColors.TextSecondary,
