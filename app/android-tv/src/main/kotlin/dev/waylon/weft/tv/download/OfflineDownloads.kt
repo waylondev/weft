@@ -106,6 +106,9 @@ object OfflineDownloads {
     fun enqueue(mediaId: MediaId, title: String, coverUrl: String?, durationMs: Long) {
         val key = keyOf(mediaId)
         if (_items.value.any { it.key == key }) return
+        // 上一轮被取消/删除时可能残留取消标记（isCancelled 只在下载循环里消费），
+        // 重新缓存必须清掉，否则新任务会在第一个分片前被立刻中止。
+        synchronized(cancelled) { cancelled.remove(key) }
         val entry = DownloadEntry(
             key = key,
             providerId = mediaId.providerId,
@@ -138,6 +141,33 @@ object OfflineDownloads {
             persist()
         }
         Diag.log(TAG, "删除缓存 $key")
+    }
+
+    /**
+     * 离线目录实际占用字节（含分片、未完成的 part 与临时文件）。
+     * 只 stat 元数据、不读内容；目录可能有几个 GB，调用方必须放在 IO 线程。
+     */
+    fun usedBytes(): Long = runCatching {
+        val dir = root ?: return@runCatching 0L
+        if (!dir.exists()) return@runCatching 0L
+        dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }.getOrDefault(0L)
+
+    /**
+     * 清空全部离线缓存：取消排队/下载中的任务、删掉整个离线目录内容并重置清单。
+     * 缓存可再生，这里不做确认；防误触的两步确认放在「我的」页按钮上。
+     * 正在写的分片靠取消标记在下一个分片前停止，已打开的文件句柄由系统在关闭后回收。
+     */
+    fun clearAll() {
+        val keys = _items.value.map { it.key }
+        synchronized(cancelled) { keys.forEach { cancelled += it } }
+        synchronized(queue) { queue.clear() }
+        root?.let { dir -> runCatching { dir.listFiles()?.forEach { it.deleteRecursively() } } }
+        synchronized(itemLock) {
+            _items.value = emptyList()
+            persist()
+        }
+        Diag.log(TAG, "清空全部缓存 ${keys.size} 条")
     }
 
     private fun enqueueExisting(key: String) {

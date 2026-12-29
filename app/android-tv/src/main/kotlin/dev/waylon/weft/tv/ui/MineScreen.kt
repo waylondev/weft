@@ -52,6 +52,7 @@ import dev.waylon.weft.ui.tv.WeftButton
 import dev.waylon.weft.ui.tv.HistoryCard
 import dev.waylon.weft.ui.tv.KeywordChip
 import dev.waylon.weft.tv.download.DownloadEntry
+import dev.waylon.weft.tv.download.formatBytes
 
 @Composable
 fun MineScreen(
@@ -66,6 +67,7 @@ fun MineScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
+    val downloadBytes by vm.downloadBytes.collectAsStateWithLifecycle()
 
     // 收藏管理：管理模式下按确认键即删除；来源筛选只作用于本机收藏这一屏。
     var managing by remember { mutableStateOf(false) }
@@ -234,6 +236,18 @@ fun MineScreen(
         Spacer(Modifier.height(32.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("离线缓存 · ${downloads.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
+            if (downloads.isNotEmpty() && downloadBytes > 0L) {
+                Spacer(Modifier.width(12.dp))
+                Text(formatBytes(downloadBytes), style = WeftType.Body, color = WeftColors.TextDisabled)
+            }
+            if (downloads.isNotEmpty()) {
+                Spacer(Modifier.width(20.dp))
+                ArmableButton(
+                    text = "清空缓存",
+                    armedText = "再按一次确认清空",
+                    onConfirm = vm::clearAllDownloads,
+                )
+            }
         }
         Spacer(Modifier.height(14.dp))
         if (downloads.isEmpty()) {

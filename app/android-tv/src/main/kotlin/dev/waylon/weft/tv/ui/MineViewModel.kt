@@ -7,11 +7,14 @@ import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.store.WeftStore
 import dev.waylon.weft.tv.download.DownloadEntry
 import dev.waylon.weft.tv.download.OfflineDownloads
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MineViewModel(
     private val store: WeftStore,
@@ -44,10 +47,34 @@ class MineViewModel(
     /** 离线缓存清单：独立于数据库，直接订阅仓库。 */
     val downloads: StateFlow<List<DownloadEntry>> get() = OfflineDownloads.items
 
+    /** 离线目录实际占用；仅在清单条目/状态变化时重新统计，不跟随下载进度高频刷盘。 */
+    private val _downloadBytes = MutableStateFlow(0L)
+    val downloadBytes: StateFlow<Long> = _downloadBytes
+
+    private var lastDownloadSig: String? = null
+
     fun removeDownload(entry: DownloadEntry) = OfflineDownloads.remove(entry.key)
+
+    fun clearAllDownloads() {
+        OfflineDownloads.clearAll()
+        viewModelScope.launch {
+            _downloadBytes.value = withContext(Dispatchers.IO) { OfflineDownloads.usedBytes() }
+        }
+    }
 
     init {
         viewModelScope.launch { store.load() }
+        viewModelScope.launch {
+            OfflineDownloads.items.collect { list ->
+                // 进度字节在下载中每 400ms 变一次，但状态始终是 DOWNLOADING；
+                // 用 key:state 做签名，只在入队/开始/完成/失败/删除这类结构变化时 walk 目录。
+                val sig = list.joinToString("|") { "${it.key}:${it.state}" }
+                if (sig != lastDownloadSig) {
+                    lastDownloadSig = sig
+                    _downloadBytes.value = withContext(Dispatchers.IO) { OfflineDownloads.usedBytes() }
+                }
+            }
+        }
     }
 
     fun clearHistory() = viewModelScope.launch { store.clearHistory() }
