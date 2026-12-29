@@ -15,8 +15,11 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.playback.PlaybackFailure
 import dev.waylon.weft.core.playback.PlayerMath
+import dev.waylon.weft.core.playback.StallWatchdog
 import dev.waylon.weft.tv.di.PlayerRequest
+import dev.waylon.weft.tv.diag.Diag
 
 /**
  * 播放页的**状态与命令**。
@@ -102,6 +105,9 @@ internal class PlayerController(
 
     private var tickCount = 0
 
+    /** 缓冲卡死看门狗：纯判定在 core.playback，这里只负责喂快照并复用失败恢复。 */
+    private val stallWatchdog = StallWatchdog()
+
     // ————————————————— 命令 —————————————————
 
     /** 统一的 HUD 出口：改文案 + 自增 key（key 变了才重新计时消失）。 */
@@ -169,6 +175,8 @@ internal class PlayerController(
         player = exo
         // 新播放器实例（换候选/重试/换集）都要重新套用记忆倍速，否则会被重置回 1x。
         exo?.setPlaybackSpeed(speed)
+        // 每次起播/换候选都给看门狗一条全新的判定基线。
+        if (exo != null) stallWatchdog.reset()
         val want = pendingSeekMs
         if (exo != null && want >= 0) {
             exo.seekTo(want)
@@ -345,6 +353,7 @@ internal class PlayerController(
         }
         buffering = exo.playbackState == Player.STATE_BUFFERING
         vm.updatePosition(positionMs)
+        watchStall(exo)
         tickCount++
         // 每 10 秒（20 个节拍）落一次盘，避免频繁写文件
         if (tickCount % 20 == 0) vm.saveProgress(positionMs, durationMs)
@@ -352,6 +361,27 @@ internal class PlayerController(
 
     fun onPlaybackState(playbackState: Int) {
         buffering = playbackState == Player.STATE_BUFFERING
+    }
+
+    /**
+     * 卡顿看门狗：缓冲且位置 12s 无进展时，复用 [PlayerViewModel.onFailure] 的恢复链
+     * （同候选自愈一次 → 切下一候选 → 全部失败走错误页），不另起重试逻辑。
+     * 已结束/已在错误态时不再驱动，避免对已释放的播放器空转。
+     */
+    private fun watchStall(exo: ExoPlayer) {
+        if (ended || vm.state.value.error != null) return
+        val event = stallWatchdog.update(
+            buffering = exo.playbackState == Player.STATE_BUFFERING,
+            positionMs = positionMs,
+            nowMs = System.currentTimeMillis(),
+            userPaused = !playWhenReady,
+            seeking = pendingSeekMs >= 0,
+            hasFrame = hasFrame,
+        )
+        if (event is StallWatchdog.Event.StallDetected) {
+            Diag.log("player", "卡顿看门狗：缓冲且位置 12s 无进展，触发失败恢复（重试/切候选）")
+            vm.onFailure(PlaybackFailure.NETWORK)
+        }
     }
 
     /** 播完：有下一集就切；单集则接上相关推荐，做到"看完这条继续看下一条"。 */
