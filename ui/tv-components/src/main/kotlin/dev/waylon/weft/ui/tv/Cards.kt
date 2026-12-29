@@ -51,6 +51,8 @@ fun PosterCard(
     /** 这一层是否持有光标：false 时连系统焦点残留的高亮也一起关掉（避免两个框同时亮）。 */
     active: Boolean = true,
     showBadge: Boolean = true,
+    /** 角标用危险色（收藏管理模式的「删除」），默认普通黑底。 */
+    badgeDanger: Boolean = false,
     /** 遥控器上要「一键跳到结果墙」，只能靠首卡自己的 requester：LazyGrid 本身 requestFocus 不生效。 */
     focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     /** 本屏焦点入口：触摸滚过之后第一次按方向键，焦点落到这张卡上。 */
@@ -117,7 +119,11 @@ fun PosterCard(
                     LiveBadge(modifier = Modifier.align(Alignment.TopEnd).padding(badgePadding))
                 } else {
                     if (showBadge && badge != null && badge.isNotBlank()) {
-                        Badge(text = badge, modifier = Modifier.align(Alignment.TopStart).padding(badgePadding))
+                        Badge(
+                            text = badge,
+                            danger = badgeDanger,
+                            modifier = Modifier.align(Alignment.TopStart).padding(badgePadding),
+                        )
                     }
                     // 时长角标：卡片上最该被一眼看到的其实是「这条有多长」，
                     // 没有它，一屏海报墙就只是一堆图，看不出哪个是正片哪个是切片。
@@ -317,14 +323,21 @@ fun WideCard(
 }
 
 @Composable
-fun Badge(text: String, modifier: Modifier = Modifier) {
+fun Badge(text: String, modifier: Modifier = Modifier, danger: Boolean = false) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
-            .background(Color.Black.copy(alpha = 0.55f))
+            .background(
+                if (danger) WeftColors.Danger.copy(alpha = 0.92f)
+                else Color.Black.copy(alpha = 0.55f),
+            )
             .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
-        Text(text = text, style = WeftType.Mono, color = WeftColors.TextSecondary)
+        Text(
+            text = text,
+            style = WeftType.Mono,
+            color = if (danger) WeftColors.Void else WeftColors.TextSecondary,
+        )
     }
 }
 

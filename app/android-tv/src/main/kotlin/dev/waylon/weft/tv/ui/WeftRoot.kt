@@ -374,7 +374,9 @@ fun WeftRoot(
     
                     Destination.Mine -> {
                         val vm: MineViewModel = viewModel(
-                            factory = viewModelFactory { initializer { MineViewModel(store = koinGet()) } },
+                            factory = viewModelFactory {
+                                initializer { MineViewModel(store = koinGet(), hub = koinGet()) }
+                            },
                         )
                         MineScreen(
                             vm = vm,

@@ -17,12 +17,14 @@ import kotlinx.coroutines.launch
  * 焦点一进来就把这个自动弹的键盘收掉。触摸屏不套：手指点输入框本来就是要打字。
  */
 @Composable
-fun Modifier.tvKeyboardGuard(): Modifier {
+fun Modifier.tvKeyboardGuard(keepKeyboard: Boolean = false): Modifier {
     if (LocalInputMode.current != InputMode.Key) return this
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     return onFocusChanged { state ->
         if (!state.isFocused) return@onFocusChanged
+        // 用户自己按确认要打字（keepKeyboard）：这时候收键盘就是把路堵死
+        if (keepKeyboard) return@onFocusChanged
         // 得等一小会儿再收：系统的 show 排在后面，同步 hide 先跑，键盘照样弹出来。
         scope.launch {
             delay(160)

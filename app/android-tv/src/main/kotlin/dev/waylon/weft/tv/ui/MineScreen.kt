@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -28,9 +29,12 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -46,6 +50,7 @@ import dev.waylon.weft.ui.tv.InlineHint
 import dev.waylon.weft.ui.tv.PosterCard
 import dev.waylon.weft.ui.tv.WeftButton
 import dev.waylon.weft.ui.tv.HistoryCard
+import dev.waylon.weft.ui.tv.KeywordChip
 import dev.waylon.weft.tv.download.DownloadEntry
 
 @Composable
@@ -61,6 +66,34 @@ fun MineScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
+
+    // 收藏管理：管理模式下按确认键即删除；来源筛选只作用于本机收藏这一屏。
+    var managing by remember { mutableStateOf(false) }
+    var sourceFilter by remember { mutableStateOf<String?>(null) }
+    val visibleFavorites = remember(state.favorites, sourceFilter) {
+        if (sourceFilter == null) state.favorites
+        else state.favorites.filter { it.id.providerId == sourceFilter }
+    }
+    // 删除后焦点落到同位置的下一张：原卡从树里移除时，Compose 不会自动做空间导航。
+    val cardRequesters = remember(visibleFavorites) {
+        visibleFavorites.associate { it.id.toString() to FocusRequester() }
+    }
+    var pendingRestoreIndex by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(visibleFavorites.size) {
+        val index = pendingRestoreIndex ?: return@LaunchedEffect
+        pendingRestoreIndex = null
+        if (visibleFavorites.isEmpty()) return@LaunchedEffect
+        val target = visibleFavorites[index.coerceAtMost(visibleFavorites.lastIndex)]
+        delay(120)
+        runCatching { cardRequesters[target.id.toString()]?.requestFocus() }
+    }
+    // 收藏删空时退出管理模式并复位筛选，避免下次进来还停在删除态。
+    LaunchedEffect(state.favorites.isEmpty()) {
+        if (state.favorites.isEmpty()) {
+            managing = false
+            sourceFilter = null
+        }
+    }
 
     LaunchedEffect(reselectTick) {
         if (reselectTick > 0) scrollState.animateScrollTo(0)
@@ -110,24 +143,87 @@ fun MineScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("本机收藏 · ${state.favorites.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
             Spacer(Modifier.width(20.dp))
+            if (state.favorites.isNotEmpty()) {
+                ArmableButton(
+                    text = "清空收藏",
+                    armedText = "再按一次确认清空",
+                    onConfirm = vm::clearFavorites,
+                )
+                Spacer(Modifier.width(10.dp))
+                WeftButton(
+                    text = if (managing) "完成" else "管理",
+                    icon = if (managing) Icons.Rounded.Check else Icons.Rounded.Delete,
+                    tone = if (managing) ButtonTone.Primary else ButtonTone.Ghost,
+                    onClick = { managing = !managing },
+                )
+            }
         }
+
+        if (managing && state.favorites.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "管理模式：按确认键删除这一项，再按「完成」退出",
+                style = WeftType.Body,
+                color = WeftColors.TextSecondary,
+            )
+        }
+
+        // 多源收藏才需要来源筛选；只有一个源时这行只是噪音。
+        if (state.sourceOptions.size > 1) {
+            Spacer(Modifier.height(14.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                item {
+                    KeywordChip(
+                        text = "全部 ${state.favorites.size}",
+                        forceFocused = sourceFilter == null,
+                        onClick = { sourceFilter = null },
+                    )
+                }
+                items(state.sourceOptions, key = { it.id }) { option ->
+                    KeywordChip(
+                        text = "${option.label} ${option.count}",
+                        forceFocused = sourceFilter == option.id,
+                        onClick = { sourceFilter = option.id },
+                    )
+                }
+            }
+        }
+
         Spacer(Modifier.height(14.dp))
-        if (state.favorites.isEmpty()) {
-            InlineHint(
+        when {
+            state.favorites.isEmpty() -> InlineHint(
                 text = "还没有本机收藏 · 在详情页按「本地收藏」，这里会按最近收藏排序",
                 icon = Icons.Rounded.FavoriteBorder,
             )
-        } else {
-            // 一行一张卡时右侧大片留白，看着像没加载完；按可用宽度铺满成网格。
-            BoxWithConstraints {
-                val gap = WeftDimen.CardGap
-                val perRow = ((maxWidth + gap) / (WeftDimen.PosterWidth + gap))
-                    .toInt().coerceAtLeast(1)
-                Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-                    state.favorites.chunked(perRow).forEach { rowItems ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                            rowItems.forEach { item ->
-                                PosterCard(item = item, onClick = { onOpen(item) })
+            visibleFavorites.isEmpty() -> InlineHint(
+                text = "这个来源还没有收藏 · 换个来源看看",
+                icon = Icons.Rounded.FavoriteBorder,
+            )
+            else -> {
+                // 一行一张卡时右侧大片留白，看着像没加载完；按可用宽度铺满成网格。
+                BoxWithConstraints {
+                    val gap = WeftDimen.CardGap
+                    val perRow = ((maxWidth + gap) / (WeftDimen.PosterWidth + gap))
+                        .toInt().coerceAtLeast(1)
+                    Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                        visibleFavorites.chunked(perRow).forEach { rowItems ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                                rowItems.forEach { item ->
+                                    PosterCard(
+                                        item = if (managing) item.copy(badge = "删除") else item,
+                                        badgeDanger = managing,
+                                        focusRequester = cardRequesters[item.id.toString()],
+                                        onClick = {
+                                            if (managing) {
+                                                pendingRestoreIndex =
+                                                    visibleFavorites.indexOfFirst { it.id == item.id }
+                                                vm.removeFavorite(item)
+                                            } else {
+                                                onOpen(item)
+                                            }
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -170,11 +266,10 @@ fun MineScreen(
             Text("观看记录 · ${state.history.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
             Spacer(Modifier.width(20.dp))
             if (state.history.isNotEmpty()) {
-                WeftButton(
+                ArmableButton(
                     text = "清空记录",
-                    icon = Icons.Rounded.Delete,
-                    tone = ButtonTone.Ghost,
-                    onClick = vm::clearHistory,
+                    armedText = "再按一次确认清空",
+                    onConfirm = vm::clearHistory,
                 )
             }
         }
@@ -227,3 +322,39 @@ private fun DownloadEntry.toCardItem(): MediaItem = MediaItem(
         else -> "缓存中"
     },
 )
+
+/**
+ * 破坏性操作的两步确认：第一次按只进入「再按一次确认」状态，3 秒内再按才执行。
+ *
+ * 电视上没有鼠标右键/弹窗焦点陷阱，原生 AlertDialog 还要额外处理遥控器焦点链；
+ * 同一个按钮原地变文案，焦点不移动，确认成本最低，也不会误清。
+ */
+@Composable
+private fun ArmableButton(
+    text: String,
+    armedText: String,
+    onConfirm: () -> Unit,
+) {
+    var armed by remember { mutableStateOf(false) }
+    LaunchedEffect(armed) {
+        if (armed) {
+            delay(ARM_AUTO_RESET_MS)
+            armed = false
+        }
+    }
+    WeftButton(
+        text = if (armed) armedText else text,
+        icon = Icons.Rounded.Delete,
+        tone = if (armed) ButtonTone.Primary else ButtonTone.Ghost,
+        onClick = {
+            if (armed) {
+                armed = false
+                onConfirm()
+            } else {
+                armed = true
+            }
+        },
+    )
+}
+
+private const val ARM_AUTO_RESET_MS = 3_000L

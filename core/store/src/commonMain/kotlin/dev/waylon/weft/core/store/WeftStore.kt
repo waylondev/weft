@@ -160,6 +160,12 @@ class WeftStore(
         !exists
     }
 
+    /** 清空本机收藏。收藏只是几百字节的标记，不做定时清理，只由用户手动清空。 */
+    suspend fun clearFavorites() = mutate {
+        _favorites.value = emptyList()
+        write(FILE_FAVORITES, emptyList<FavoriteEntry>())
+    }
+
     /** AI 配置变更。单独一个入口，避免每个字段的 setter 长成一排。 */
     suspend fun setAi(transform: (AiSettings) -> AiSettings) = updateSettings { settings ->
         settings.copy(ai = transform(settings.ai))

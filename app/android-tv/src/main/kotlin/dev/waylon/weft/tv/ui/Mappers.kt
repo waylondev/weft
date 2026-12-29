@@ -28,7 +28,7 @@ fun FavoriteEntry.toMediaItem(): MediaItem = MediaItem(
     posterUrl = posterUrl,
     backdropUrl = posterUrl,
     year = year,
-    badge = "收藏",
+    // 角标由 MineViewModel 按来源填短名；这里不再写死「收藏」，分区标题已经说明这是本机收藏。
 )
 
 fun MediaItem.toHistoryEntry(positionMs: Long = 0, durationMs: Long = 0, episodeId: String? = null, episodeTitle: String? = null): HistoryEntry =

@@ -1,6 +1,7 @@
 package dev.waylon.weft.tv.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
@@ -54,8 +56,10 @@ import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.EmptyPane
 import dev.waylon.weft.ui.tv.ErrorPane
 import dev.waylon.weft.ui.tv.FocusOnReady
+import dev.waylon.weft.ui.tv.InputMode
 import dev.waylon.weft.ui.tv.KeywordChip
 import dev.waylon.weft.ui.tv.LoadingPane
+import dev.waylon.weft.ui.tv.LocalInputMode
 import dev.waylon.weft.ui.tv.MetaChip
 import dev.waylon.weft.ui.tv.WeftButton
 import dev.waylon.weft.ui.tv.tvKeyboardGuard
@@ -91,7 +95,9 @@ fun SearchScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val keyboard = LocalSoftwareKeyboardController.current
-    var inputFocused by remember { mutableStateOf(false) }
+    var boxFocused by remember { mutableStateOf(false) }
+    var fieldFocused by remember { mutableStateOf(false) }
+    val inputFocused = boxFocused || fieldFocused
     // 结果墙的滚动位置由 VM 持有：从详情返回时停在原处，而不是回到第一个结果
     val gridState = vm.gridState
     LaunchedEffect(reselectTick) {
@@ -104,6 +110,14 @@ fun SearchScreen(
 
     // 遥控器上的焦点链必须自己写死，不能靠系统按几何位置猜：
     // 实测从输入框按"下"会直接跳到左侧导航（几何上它比筛选条更近），结果区和筛选条永远按不到。
+    //
+    // 输入框在遥控器上最容易变成死路：文本域自己拿焦点时系统会弹键盘、又立刻被
+    // tvKeyboardGuard 收掉，方向键的几何遍历还会跳过它（真机实测"返回"按↓直接落到
+    // 「一句话片单」）。所以键模式下把"搜索框"整体做成一个可聚焦的壳：
+    // 焦点停在壳上、由壳自己画高亮；按确认才真的把焦点交给文本域并唤键盘。
+    val keyInput = LocalInputMode.current == InputMode.Key
+    var typing by remember { mutableStateOf(false) }
+    val inputBoxRequester = remember { FocusRequester() }
     val inputRequester = remember { FocusRequester() }
     val catRequester = remember { FocusRequester() }
     val sortRequester = remember { FocusRequester() }
@@ -131,9 +145,21 @@ fun SearchScreen(
     // 进页面不抢输入框：BasicTextField 一拿到焦点就弹软键盘，手机横屏直接吃掉半屏，
     // 电视上则是"还没想好搜什么，键盘先糊上来"。
     // 入口给「最近搜索」的第一个词，没有就给大家都在搜第一个：遥控器一进来按确认就能搜到东西。
-    // 输入框不当入口——Android TV 上遥控器唤不起软键盘（模拟器 1920×1080 实测 show 全部无效），
-    // 焦点落在打不了字的框里等于死路。想打字用手指或外接键盘，那条路是通的。
-    FocusOnReady(requester = if (state.recent.isNotEmpty()) recentRequester else hotRequester, key = Unit)
+    /*
+     * 上面这套是触摸端的入口（词区第一个，0 次按键就能搜）。
+     * 键模式改到搜索框本身：以前落在词上，方向键要把焦点送到输入框还得靠几何遍历，
+     * 而那条路真机上是断的（"返回"按↓跳过输入框）。落在壳上，确认键就能直接开始打字。
+     */
+    FocusOnReady(
+        requester = if (keyInput) inputBoxRequester else if (state.recent.isNotEmpty()) recentRequester else hotRequester,
+        key = Unit,
+    )
+    // 词区是异步回来的：首落点常常赶在 chips 挂上之前，一次不成就等数据到位再补一次。
+    FocusOnReady(
+        requester = if (keyInput) inputBoxRequester else null,
+        key = if (keyInput) state.recent.size * 31 + state.hot.size else null,
+        intervalMs = 120,
+    )
     // 筛选面板一打开，焦点直接进入第一组条件：遥控器用户不用再找一次入口。
     FocusOnReady(requester = catRequester, key = if (state.filterPanelOpen) true else null, intervalMs = 60)
     // 提交过搜索后，焦点交给结果墙的第一张卡；没提交过就别抢。
@@ -174,7 +200,44 @@ fun SearchScreen(
                     shape = RoundedCornerShape(12.dp),
                 )
                 .background(WeftColors.Surface, RoundedCornerShape(12.dp))
-                .padding(horizontal = 18.dp),
+                .padding(horizontal = 18.dp)
+                .then(
+                    if (!keyInput) {
+                        Modifier
+                    } else {
+                        Modifier
+                            .focusRequester(inputBoxRequester)
+                            .onFocusChanged { boxFocused = it.isFocused }
+                            .onPreviewKeyEvent { event ->
+                                // 打字态整段让给文本域：它要收字符和左右移动光标。
+                                if (typing) return@onPreviewKeyEvent false
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.key) {
+                                    Key.DirectionCenter, Key.Enter -> {
+                                        // 确认 = 开始打字：这时才把焦点交给文本域并唤键盘
+                                        typing = true
+                                        val ok = runCatching { inputRequester.requestFocus() }.isSuccess
+                                        keyboard?.show()
+                                        ok
+                                    }
+                                    Key.DirectionDown -> {
+                                        keyboard?.hide()
+                                        runCatching {
+                                            if (state.results.isNotEmpty()) {
+                                                gridRequester.requestFocus()
+                                            } else if (state.recent.isNotEmpty()) {
+                                                recentRequester.requestFocus()
+                                            } else {
+                                                hotRequester.requestFocus()
+                                            }
+                                        }.isSuccess
+                                    }
+                                    else -> false
+                                }
+                            }
+                            .focusable()
+                    },
+                ),
             contentAlignment = Alignment.CenterStart,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -205,8 +268,11 @@ fun SearchScreen(
                         }),
                         modifier = Modifier
                             .fillMaxWidth()
+                            // 键模式下文本域平时不参与焦点：焦点摆在上面那个壳上，
+                            // 只有按过确认（typing）才把它放进来收字符。
+                            .focusProperties { canFocus = !keyInput || typing }
                             // 遥控器上别让键盘跟着焦点糊上来，按确认才弹（见 tvKeyboardGuard）
-                            .tvKeyboardGuard()
+                            .tvKeyboardGuard(keepKeyboard = typing)
                             .focusRequester(inputRequester)
                             .onPreviewKeyEvent { event ->
                                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -214,6 +280,7 @@ fun SearchScreen(
                                     // 输入框 → 筛选条 / 发现区，由我们自己握手，不让焦点跑回导航
                                     Key.DirectionDown -> {
                                         keyboard?.hide()
+                                        typing = false
                                         runCatching {
                                             // 有结果就直接进结果墙（选片是下一步），没结果才落到热搜/最近搜索
                                             if (state.results.isNotEmpty()) {
@@ -225,12 +292,21 @@ fun SearchScreen(
                                             }
                                         }.isSuccess
                                     }
+                                    // 外接键盘/遥控器确认：文本域的 IME 动作在硬件键上不一定触发，
+                                    // 这里直接提交一次，保证"打完字按确认"永远能搜。
+                                    Key.DirectionCenter, Key.Enter -> {
+                                        keyboard?.hide()
+                                        typing = false
+                                        focusResultsAfterSubmit = true
+                                        vm.submitQuery()
+                                        true
+                                    }
                                     // 焦点在右侧「清除」上时按左要能回输入框
                                     Key.DirectionRight, Key.DirectionLeft -> false
                                     else -> false
                                 }
                             }
-                            .onFocusChanged { inputFocused = it.isFocused },
+                            .onFocusChanged { fieldFocused = it.isFocused },
                     )
                 }
                 if (state.query.isNotEmpty()) {

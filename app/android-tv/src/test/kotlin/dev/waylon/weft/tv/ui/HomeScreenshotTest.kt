@@ -69,28 +69,19 @@ class HomeScreenshotTest {
         badge = if (i % 3 == 0) "23 分钟" else null,
     )
 
-    private fun continueItem(i: Int) = item(i).copy(
-        progress = 0.42f + i * 0.1f,
-        durationMs = 48 * 60_000L,
-        subtitle = null,
-    )
-
     private fun section(key: String, title: String, count: Int) =
         FeedSection(key = key, title = title, items = List(count) { item(it) })
 
-    /** 推荐页：两个页签 + 继续观看 + 六列海报墙。 */
+    /** 推荐页：顶部源/动作栏 + 推荐内容墙（继续观看已移到「我的」页）。 */
     @Test
     fun recommendTab() {
         assumeTrue(System.getenv("WEFT_SCREENSHOT") == "1")
         rule.setContent {
             WeftTheme {
                 Column(Modifier.fillMaxSize().background(WeftColors.Void)) {
-                    HomeTopBar(topTab = 0, onTab = {}, onSearch = {}, compact = false)
+                    HomeTopBar(onSearch = {}, onMine = {}, onSettings = {}, compact = false)
                     HomeContent(
                         section = section("recommend", "推荐", 12),
-                        continueItems = List(4) { continueItem(it) },
-                        showContinue = true,
-                        onResume = {},
                         onOpen = {},
                         gridState = rememberLazyGridState(),
                         entryRequester = null,
@@ -109,7 +100,7 @@ class HomeScreenshotTest {
         shot("home-recommend")
     }
 
-    /** 热门页：多一排分区 chip，且不显示继续观看。 */
+    /** 热门页：源行之下多一排分区 chip + 内容墙。 */
     @Test
     fun hotTab() {
         assumeTrue(System.getenv("WEFT_SCREENSHOT") == "1")
@@ -118,7 +109,7 @@ class HomeScreenshotTest {
         rule.setContent {
             WeftTheme {
                 Column(Modifier.fillMaxSize().background(WeftColors.Void)) {
-                    HomeTopBar(topTab = 1, onTab = {}, onSearch = {}, compact = false)
+                    HomeTopBar(onSearch = {}, onMine = {}, onSettings = {}, compact = false)
                     ChipRow(
                         sections = chips.map { FeedSection(key = it.first, title = it.second, items = emptyList()) },
                         selectedKey = "影视",
@@ -128,9 +119,6 @@ class HomeScreenshotTest {
                     )
                     HomeContent(
                         section = section("rank_film", "影视", 12),
-                        continueItems = emptyList(),
-                        showContinue = false,
-                        onResume = {},
                         onOpen = {},
                         gridState = rememberLazyGridState(),
                         entryRequester = null,

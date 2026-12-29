@@ -106,6 +106,9 @@ class HomeAndMineViewModelTest {
         nowMs = { 7_000L },
     )
 
+    /** 我的页只需要 Hub 提供源描述名；启用集合为空不影响 descriptors()。 */
+    private fun testHub() = ProviderHub(listOf(FakeProvider()), enabledIds = { emptySet() })
+
     private fun section(key: String, count: Int) = FeedSection(
         key = key,
         title = "分区 $key",
@@ -174,13 +177,14 @@ class HomeAndMineViewModelTest {
     }
 
     @Test
-    fun `history alone keeps the home page out of the error state`() = runTest(dispatcher) {
+    fun `history does not rescue a failed home page - continue watching lives in Mine`() = runTest(dispatcher) {
         val store = store()
         store.load()
         store.recordProgress(
             HistoryEntry(providerId = "fake", mediaId = "BV1", title = "看过的片子", positionMs = 60_000, durationMs = 600_000),
         )
-        // 源一个分区都给不出
+        // 源一个分区都给不出。首页是内容发现流，观看记录/继续观看只在「我的」页，
+        // 不能再用历史把首页的错误态盖掉（2026-12-29 信息架构定稿）。
         val hub = ProviderHub(listOf(FakeProvider(fail = true)), enabledIds = { setOf("fake") })
         val viewModel = HomeViewModel(hub, store)
 
@@ -189,8 +193,7 @@ class HomeAndMineViewModelTest {
 
         val state = viewModel.state.value
         assertTrue(state.sections.isEmpty())
-        assertEquals(listOf("看过的片子"), state.continueWatching.map { it.title })
-        assertNull(state.error, "有续播内容就不算空页面，不该报错")
+        assertTrue(state.error != null, "源全挂时首页应如实报错；续播入口在「我的」，不在首页")
     }
 
     @Test
@@ -222,7 +225,7 @@ class HomeAndMineViewModelTest {
     @Test
     fun `mine reflects favorites and history and can clear them`() = runTest(dispatcher) {
         val store = store()
-        val viewModel = MineViewModel(store)
+        val viewModel = MineViewModel(store, testHub())
         val collector = launch { viewModel.state.collect {} }
         advanceUntilIdle()
 
@@ -238,6 +241,13 @@ class HomeAndMineViewModelTest {
         assertEquals(listOf("看过的"), viewModel.state.value.history.map { it.title })
         assertEquals(listOf("收藏的"), viewModel.state.value.favorites.map { it.title })
 
+        // 收藏角标带来源名，来源筛选聚合出一枚选项（顺序/数量供 chips 使用）。
+        val option = viewModel.state.value.sourceOptions.single()
+        assertEquals("fake", option.id)
+        assertEquals("假源", option.label)
+        assertEquals(1, option.count)
+        assertEquals("假源", viewModel.state.value.favorites.single().badge)
+
         viewModel.clearHistory()
         advanceUntilIdle()
         assertTrue(viewModel.state.value.history.isEmpty())
@@ -246,14 +256,39 @@ class HomeAndMineViewModelTest {
         viewModel.removeFavorite(viewModel.state.value.favorites.single())
         advanceUntilIdle()
         assertTrue(viewModel.state.value.favorites.isEmpty())
+        assertTrue(viewModel.state.value.sourceOptions.isEmpty())
 
+        collector.cancel()
+    }
+
+    @Test
+    fun `clearFavorites empties favorites but keeps history`() = runTest(dispatcher) {
+        val store = store()
+        val viewModel = MineViewModel(store, testHub())
+        val collector = launch { viewModel.state.collect {} }
+        advanceUntilIdle()
+
+        store.load()
+        store.recordProgress(
+            HistoryEntry(providerId = "fake", mediaId = "BV1", title = "看过的", positionMs = 1_000, durationMs = 9_000),
+        )
+        store.toggleFavorite(
+            dev.waylon.weft.core.store.FavoriteEntry(providerId = "fake", mediaId = "BV2", title = "收藏的"),
+        )
+        advanceUntilIdle()
+
+        viewModel.clearFavorites()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.favorites.isEmpty())
+        assertEquals(1, viewModel.state.value.history.size, "清收藏不该动观看记录")
         collector.cancel()
     }
 
     @Test
     fun `removing one history entry keeps the rest in order`() = runTest(dispatcher) {
         val store = store()
-        val viewModel = MineViewModel(store)
+        val viewModel = MineViewModel(store, testHub())
         val collector = launch { viewModel.state.collect {} }
         advanceUntilIdle()
 
