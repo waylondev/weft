@@ -167,7 +167,7 @@ class AcFunProvider(
         // SEO 版页面只给第 1 个 P 的地址（playInfo.streams 与 URL 后缀无关），
         // 拿它播 P2 就是「标题是 P2、画面是 P1」。宁可报错也不静默错片。
         if (video.playsWholeItem && partIndex(id.value) > 0) {
-            throw ProviderError.NotFound("该分 P 的播放地址上游只给了第 1 个 P，暂无法单独播放")
+            throw ProviderError.NotFound("这个分 P 暂时没有可用的播放地址，请选择其他分 P")
         }
 
         // A 站给的是竖屏时 width/height 会反过来（1080x1920），清晰度得按短边算，

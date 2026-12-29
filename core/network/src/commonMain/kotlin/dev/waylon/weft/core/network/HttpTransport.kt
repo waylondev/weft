@@ -59,7 +59,13 @@ class KtorTransport(
         val response = client.request(request.url) {
             method = HttpMethod.parse(request.method)
             timeout { requestTimeoutMillis = request.timeoutMs }
-            header("User-Agent", WeftHttp.USER_AGENT)
+            // 默认 UA 只在请求没自带时兜底。provider 显式给的 UA 必须真正生效：
+            // Ktor 的 header() 是追加，若这里无条件先设、再 append 请求里的同名 UA，
+            // 会发出两个 User-Agent；上游（实测 A 站）取第一个 TV UA，把桌面版页面降级成
+            // 只含第 1 个分 P 地址的 SEO 版，多 P 视频的 P2/P3 全部无法播放。
+            val hasUserAgent = request.headers.keys
+                .any { it.equals("User-Agent", ignoreCase = true) }
+            if (!hasUserAgent) header("User-Agent", WeftHttp.USER_AGENT)
             // Content-Type 必须由 body 自己带，不能靠这里写死：
             // 写死的后果是表单请求也被当成 JSON 发出去，B 站那边读不到 csrf 字段，
             // 于是点赞/收藏一律返回「-111 CSRF 校验失败」——用户看到的却是"我明明登录着"。

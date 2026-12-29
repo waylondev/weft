@@ -158,6 +158,23 @@ internal fun HomeContent(
         val latestLoadMore by rememberUpdatedState(onLoadMore)
         val latestOpen by rememberUpdatedState(onOpen)
         val latestWallExit by rememberUpdatedState(onWallExit)
+        val latestSectionKey by rememberUpdatedState(section?.key)
+
+        // 游标任何变化都同步给 HomeSpot：首页被详情/其他一级页盖住再回来时，局部 remember
+        // 已销毁，靠它恢复到最后位置（也覆盖触摸滑动后、应用游标尚未移动的情况）。
+        LaunchedEffect(cursor, section?.key) {
+            HomeSpot.key = section?.key
+            HomeSpot.cursor = cursor
+        }
+
+        // 进详情/播放前记下"哪一区、第几张"。遥控器确定键与触摸/鼠标点击必须走同一处：
+        // 只在确定键里记录时，触摸进入后 HomeSpot 仍是旧值，返回游标归零，
+        // "整排可见"跟随效应会把本来停在中部的网格强行拉回顶部（真机复现）。
+        val markAndOpen: (MediaItem, Int) -> Unit = { item, index ->
+            HomeSpot.key = latestSectionKey
+            HomeSpot.cursor = index
+            latestOpen(item)
+        }
         // 换分区：游标必须回第一张，连滚动位置一起回顶。
         // 之前这里只做 clamp（游标 >= 条数才夹回），于是从「更多」挑一个新区之后，
         // 游标还停在上一区的那一排上，新内容直接从中间开始显示——用户原话
@@ -224,11 +241,8 @@ internal fun HomeContent(
                     android.view.KeyEvent.KEYCODE_DPAD_CENTER,
                     android.view.KeyEvent.KEYCODE_ENTER,
                     android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                        // 进详情/播放前先把"哪一区、第几张"记下来：回来时桌面就在这里等着，
-                        // 不依赖系统焦点（真机上它随时会空）。
-                        HomeSpot.key = section?.key
-                        HomeSpot.cursor = cur
-                        latestItems.getOrNull(cur)?.let { latestOpen(it) }
+                        // 进详情/播放前记下"哪一区、第几张"，返回时落回原卡；与触摸点击同一入口。
+                        latestItems.getOrNull(cur)?.let { markAndOpen(it, cur) }
                         true
                     }
                     else -> false
@@ -331,7 +345,7 @@ internal fun HomeContent(
                 // 卡宽就吃这一格的实际宽度（上面算好的 cellWidth），封面固定 16:9。
                 PosterCard(
                         item = item,
-                        onClick = { onOpen(item) },
+                        onClick = { markAndOpen(item, index) },
                         width = cellWidth,
                         coverHeight = coverHeight,
                         modifier = when {
