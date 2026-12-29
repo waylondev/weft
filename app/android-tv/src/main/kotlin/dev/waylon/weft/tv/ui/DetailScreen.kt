@@ -62,6 +62,7 @@ import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
+import dev.waylon.weft.ui.tv.decodeHtmlEntities
 import dev.waylon.weft.ui.tv.AmbientBackdrop
 import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.EntryFocusWhenReady
@@ -252,7 +253,7 @@ fun DetailScreen(
                     // 会让遥控器的"往下"在两种滚动容器之间打架。
                     Column(Modifier.weight(0.62f)) {
                         Text(
-                            text = detail.title,
+                            text = detail.title.decodeHtmlEntities(),
                             style = WeftType.Display.copy(
                                 // 34sp 在 1080p 横屏上会把两行标题顶到封面高度之外，
                                 // 标题和封面就不在同一水平线上了；32sp 两行正好和封面齐高。
@@ -580,7 +581,7 @@ private fun EpisodeChip(
                 )
             }
             Text(
-                text = episode.title,
+                text = episode.title.decodeHtmlEntities(),
                 style = WeftType.Label.copy(fontSize = 15.sp),
                 color = WeftColors.TextPrimary,
                 maxLines = 1,
