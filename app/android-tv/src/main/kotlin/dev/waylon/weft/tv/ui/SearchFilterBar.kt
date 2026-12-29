@@ -1,151 +1,174 @@
 package dev.waylon.weft.tv.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.waylon.weft.core.provider.SearchSort
 import dev.waylon.weft.ui.tokens.WeftColors
+import dev.waylon.weft.ui.tokens.WeftMotion
 import dev.waylon.weft.ui.tokens.WeftType
-import dev.waylon.weft.ui.tv.KeywordChip
+import dev.waylon.weft.ui.tv.FocusableSurface
 
 /**
- * 单源搜索的常驻筛选条（目前只有哔哩哔哩这类实现了 [dev.waylon.weft.core.provider.FilterableSearch]
- * 的源才会出现）。
+ * 排序分段：和搜索框放在同一行右侧，只在当前源支持服务端排序（如哔哩哔哩）且已搜过后出现。
  *
- * 设计上刻意只保留一行、且只放搜索场景真正高频的两项：
- * - 排序：综合 / 最多播放 / 最新发布 / 弹幕最多；
- * - 时长：不限 / 10 分内 / 30 分内 / 60 分内。
+ * 排序是低频次级操作，不单独占一行、也不做 48dp 大胶囊：30dp 高、13sp 的轻文字，
+ * 常态透明，选中浮薄荷浅底，遥控器聚焦时薄荷描边 + 轻微放大。
  *
- * 不放「分区」：分区是逛分类时的心智（热门页已有），关键词搜索里极少先选分区，
- * 还会白占一整行高度。多源聚合（全部源）时整个筛选条不显示——这些是单源服务端能力，
- * 混在聚合结果里会造成「只有一个源被筛」的不一致。
- *
- * 方向键在行间闭环：↑ 回源分段，↓ 进结果墙；行内左右在同一条横滑行里移动。
+ * 焦点：整组的 ↑ 回搜索框，↓ 进结果墙 / 空错态主动作；首项按 ← 也回搜索框，
+ * 其余左右在排序项之间移动。
  */
 @Composable
-internal fun SearchFilterBar(
+internal fun SortSegmented(
     state: SearchViewModel.UiState,
     vm: SearchViewModel,
-    /** 筛选行第一枚 chip（排序「综合」）：源分段 ↓、结果墙 ↑ 都落到这里。 */
+    /** 第一枚（综合）：搜索框 → 右键落到这里。 */
     firstRequester: FocusRequester,
-    /** 筛选行再按上：回源分段。 */
-    onUpToScope: () -> Unit,
-    /** 筛选行按下：有结果进结果墙，空/错态落到重试等主动作。 */
+    onUp: () -> Unit,
     onDown: () -> Unit,
+    onLeftBoundary: () -> Unit,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (event.key) {
-                    Key.DirectionUp -> {
-                        onUpToScope()
-                        true
-                    }
-                    Key.DirectionDown -> {
-                        onDown()
-                        true
-                    }
-                    else -> false
+        modifier = Modifier.onPreviewKeyEvent { event ->
+            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            when (event.key) {
+                Key.DirectionUp -> {
+                    onUp()
+                    true
                 }
-            },
+                Key.DirectionDown -> {
+                    onDown()
+                    true
+                }
+                else -> false
+            }
+        },
     ) {
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(end = 8.dp),
-            modifier = Modifier.weight(1f),
-        ) {
-            item { GroupLabel("排序") }
-            itemsIndexed(SearchSort.entries) { index, sort ->
-                KeywordChip(
-                    text = sort.label,
-                    forceFocused = state.filter.sort == sort,
-                    focusRequester = if (index == 0) firstRequester else null,
-                    onClick = { vm.setSort(sort) },
-                )
-            }
-            item { GroupDivider() }
-            item { GroupLabel("时长") }
-            item {
-                KeywordChip(
-                    text = "不限",
-                    forceFocused = state.filter.maxDurationSec == null,
-                    onClick = { vm.setDuration(null) },
-                )
-            }
-            itemsIndexed(DURATION_CHOICES) { _, (sec, label) ->
-                KeywordChip(
-                    text = label,
-                    forceFocused = state.filter.maxDurationSec == sec,
-                    onClick = { vm.setDuration(sec) },
-                )
-            }
-        }
-        FilterStatus(state = state, onRetry = vm::retryFilter)
-    }
-}
-
-@Composable
-private fun GroupLabel(text: String) {
-    Text(
-        text = text,
-        style = WeftType.Mono,
-        color = WeftColors.TextDisabled,
-        modifier = Modifier.padding(end = 2.dp),
-    )
-}
-
-@Composable
-private fun GroupDivider() {
-    Spacer(Modifier.width(6.dp))
-    Box(
-        modifier = Modifier
-            .padding(horizontal = 6.dp)
-            .width(1.dp)
-            .height(20.dp)
-            .background(WeftColors.Outline),
-    )
-    Spacer(Modifier.width(6.dp))
-}
-
-/** 筛选行右侧的轻状态：后台刷新中 / 有旧结果时刷新失败（可重试）。 */
-@Composable
-private fun FilterStatus(state: SearchViewModel.UiState, onRetry: () -> Unit) {
-    when {
-        state.refreshing ->
-            Text("正在刷新…", style = WeftType.Body, color = WeftColors.Accent)
-
-        state.error != null && state.results.isNotEmpty() -> Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "刷新失败：${state.error}",
-                style = WeftType.Body,
-                color = WeftColors.Danger,
-                maxLines = 1,
+        SearchSort.entries.forEachIndexed { index, sort ->
+            if (index > 0) Spacer(Modifier.width(6.dp))
+            CompactSortChip(
+                text = sort.label,
+                selected = state.filter.sort == sort,
+                onClick = { vm.setSort(sort) },
+                focusRequester = if (index == 0) firstRequester else null,
+                onLeftBoundary = if (index == 0) onLeftBoundary else null,
             )
-            Spacer(Modifier.width(8.dp))
-            KeywordChip(text = "重试", onClick = onRetry)
         }
     }
 }
+
+/**
+ * 紧凑排序项：30dp 高、13sp，常态是无边纯文字（不制造一排"按钮"噪音），
+ * 选中态用薄荷浅底，遥控器聚焦时薄荷描边 + 轻微放大，焦点信号仍然明确。
+ */
+@Composable
+private fun CompactSortChip(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    focusRequester: FocusRequester? = null,
+    onLeftBoundary: (() -> Unit)? = null,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val active = focused || selected
+    val shape = RoundedCornerShape(8.dp)
+    val background by animateColorAsState(
+        targetValue = when {
+            focused -> WeftColors.Accent.copy(alpha = 0.22f)
+            selected -> WeftColors.Accent.copy(alpha = 0.14f)
+            else -> Color.Transparent
+        },
+        animationSpec = WeftMotion.enter(),
+        label = "sortChipBg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (active) WeftColors.Accent else WeftColors.TextSecondary,
+        animationSpec = WeftMotion.enter(),
+        label = "sortChipFg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            focused -> WeftColors.Accent
+            selected -> WeftColors.Accent.copy(alpha = 0.55f)
+            else -> Color.Transparent
+        },
+        animationSpec = WeftMotion.enter(),
+        label = "sortChipBorder",
+    )
+    FocusableSurface(
+        onClick = onClick,
+        modifier = Modifier
+            .height(30.dp)
+            .then(
+                if (onLeftBoundary != null) {
+                    Modifier.onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionLeft) {
+                            onLeftBoundary()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                } else {
+                    Modifier
+                },
+            ),
+        shape = shape,
+        focusScale = 1.05f,
+        glow = false,
+        chrome = false,
+        focusRequester = focusRequester,
+        forceFocused = selected,
+        focusBorderColor = WeftColors.Accent,
+        onFocused = { focused = it },
+    ) {
+        Row(
+            modifier = Modifier
+                .background(background, shape)
+                .border(1.dp, borderColor, shape)
+                .padding(horizontal = 12.dp)
+                .height(30.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = text,
+                style = WeftType.Label.copy(
+                    fontSize = 13.sp,
+                    fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                ),
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+

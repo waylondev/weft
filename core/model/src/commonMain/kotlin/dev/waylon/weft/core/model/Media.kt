@@ -28,6 +28,12 @@ data class MediaItem(
     val posterUrl: String? = null,
     val backdropUrl: String? = null,
     val year: Int? = null,
+    /** 作者 / UP 主 / 频道名（结构化，卡片优先用它，不再和播放量拼在一个字符串里）。 */
+    val author: String? = null,
+    /** 播放量（原始计数，展示时用 [Counts.short] 折叠）；上游不给就是 null，不编数字。 */
+    val views: Long? = null,
+    /** 完整发布日期，统一 `yyyy-MM-dd`；只有年份的源留空，由 [year] 兜底。 */
+    val publishedAt: String? = null,
     val badge: String? = null,
     val live: Boolean = false,
     val durationMs: Long? = null,

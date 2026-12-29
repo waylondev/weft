@@ -79,13 +79,13 @@ class PlanViewModel(
                 ScenePlanner.planStreaming(
                     intents = intents,
                     search = { intent ->
-                        // 模型给的时长约束要真的送去筛：服务端按档位粗筛，
-                        // 回来再用同一个约束精修一遍，否则"十分钟以内"会排出三小时的片。
+                        // 时长约束在本地精确过滤：B 站服务端只有离散区间档，秒级上限无法映射，
+                        // 硬映射成单个区间会漏掉更短的视频；IntentFilter 按秒精修即可。
                         try {
                             val page = hub.searchPaged(
                                 query = intent.keywords,
                                 page = 1,
-                                filter = SearchFilter(maxDurationSec = intent.maxDurationSec),
+                                filter = SearchFilter.Default,
                             )
                             val items = IntentFilter.apply(page.items, intent)
                             Diag.log("plan", "row '${intent.keywords}' page=${page.items.size} afterFilter=${items.size}")

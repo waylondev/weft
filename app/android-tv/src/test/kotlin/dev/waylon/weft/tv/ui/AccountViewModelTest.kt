@@ -81,7 +81,7 @@ class AccountViewModelTest {
     )
 
     private fun vm(account: FakeAccount, store: WeftStore = store()): Pair<AccountViewModel, WeftStore> =
-        AccountViewModel(store, account) to store
+        AccountViewModel(store, account, providerName = "哔哩哔哩") to store
 
     private val confirmed = AccountProvider.QrState.Confirmed("SESSDATA=ss; bili_jct=jj; DedeUserID=9527")
 
@@ -200,7 +200,7 @@ class AccountViewModelTest {
 
     @Test
     fun `no account provider degrades to a status line instead of crashing`() = runTest(dispatcher) {
-        val viewModel = AccountViewModel(store(), null)
+        val viewModel = AccountViewModel(store(), null, providerName = "哔哩哔哩")
         advanceTimeBy(200)
 
         val state = viewModel.state.value

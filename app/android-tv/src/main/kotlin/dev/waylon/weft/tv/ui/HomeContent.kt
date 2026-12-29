@@ -367,28 +367,6 @@ internal fun HomeContent(
                     SourceHealthBar(names = failedSources, onRetry = onRetry)
                 }
             }
-
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = WeftDimen.SectionGap),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier
-                            .width(24.dp)
-                            .height(1.dp)
-                            .background(WeftColors.OutlineSoft),
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        text = "Weft · 多源聚合",
-                        style = WeftType.Mono,
-                        color = WeftColors.TextDisabled,
-                    )
-                }
-            }
         }
 
         // 「到底了」贴在墙的下沿，而不是做成列表最后一项：

@@ -1,6 +1,7 @@
 package dev.waylon.weft.tv.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
@@ -13,19 +14,25 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,9 +41,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -46,6 +57,7 @@ import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.ButtonTone
+import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.InlineHint
 import dev.waylon.weft.ui.tv.PosterCard
 import dev.waylon.weft.ui.tv.WeftButton
@@ -64,6 +76,8 @@ fun MineScreen(
     scrollState: ScrollState = rememberScrollState(),
     /** 再点一次「我的」= 回顶。 */
     reselectTick: Int = 0,
+    /** 第一个支持登录的源名（当前为哔哩哔哩）；没有任何可登录源时为 null，说明文案换成通用版。 */
+    cloudSourceName: String? = null,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
@@ -108,39 +122,36 @@ fun MineScreen(
             .verticalScroll(scrollState)
             .padding(horizontal = WeftDimen.ScreenPadding),
     ) {
-        Spacer(Modifier.height(30.dp))
-        Text("我的", style = WeftType.Display.copy(fontSize = 42.sp), color = WeftColors.TextPrimary)
+        Spacer(Modifier.height(28.dp))
+        Text("我的", style = WeftType.Display.copy(fontSize = 40.sp), color = WeftColors.TextPrimary)
         Spacer(Modifier.height(6.dp))
         Text(
-            "收藏、缓存、观看记录都在本机 · 账号同步的内容在「我的库」",
+            "本机收藏、离线缓存与观看记录都保存在这台设备",
             style = WeftType.Body,
             color = WeftColors.TextSecondary,
         )
 
-        // 云端库放在最上面：本机收藏是空的，用户进来第一眼只看到空卡片会以为坏了
-        Spacer(Modifier.height(26.dp))
+        // 云端库入口做成全宽横幅：本机内容为空时，它是这一屏最主要的下一步；
+        // 以前一个小按钮加一行灰字会被当成普通说明忽略（真机反馈"我的页空、不知道能点哪"）。
+        Spacer(Modifier.height(24.dp))
         // 这一页唯一的"下一次动作"就是「打开我的库」。焦点必须主动要回来：
         // 手指点导航栏进来时，Compose 不会把焦点放到内容区，
         // 空焦点下第一个确认键要么没反应，要么把手势交给导航栏（于是跳回首页）。
         val libraryEntry = remember { FocusRequester() }
         dev.waylon.weft.ui.tv.EntryFocusEffect(libraryEntry)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            WeftButton(
-                text = "打开我的库",
-                icon = Icons.Rounded.BookmarkBorder,
-                onClick = onOpenLibrary,
-                focusRequester = libraryEntry,
-                entryFocus = true,
-                entryPrimary = true,
-            )
-            Spacer(Modifier.width(14.dp))
-            Text(
-                "B站云端内容 · 登录后同步，与本机收藏分开存放",
-                style = WeftType.Body,
-                color = WeftColors.TextDisabled,
-            )
-        }
+        CloudLibraryBanner(
+            sourceName = cloudSourceName,
+            focusRequester = libraryEntry,
+            onClick = onOpenLibrary,
+        )
 
+        // 三个本地板块全空时，用一行三列说明卡填满首屏，避免标题加三行灰字纵向堆出大片空白；
+        // 任一板块有内容，就回到原来的「标题 + 网格」布局。
+        val allEmpty = state.favorites.isEmpty() && downloads.isEmpty() && state.history.isEmpty()
+        if (allEmpty) {
+            Spacer(Modifier.height(22.dp))
+            EmptyOverviewCards()
+        } else {
         Spacer(Modifier.height(26.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("本机收藏 · ${state.favorites.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
@@ -311,6 +322,7 @@ fun MineScreen(
                 }
             }
         }
+        } // 非全空：本机收藏 / 离线缓存 / 观看记录三个板块
         Spacer(Modifier.height(60.dp))
     }
 }
@@ -372,3 +384,140 @@ private fun ArmableButton(
 }
 
 private const val ARM_AUTO_RESET_MS = 3_000L
+
+/**
+ * 顶部全宽云端入口横幅。
+ *
+ * 整卡可聚焦、按确认即进「我的库」，右侧「打开我的库」只是视觉引导（不再嵌套一个
+ * 可聚焦按钮，避免一张卡里两个焦点）。[sourceName] 为 null 表示当前没有任何源支持登录，
+ * 文案退化为通用说明，不给无能力的源造入口。
+ */
+@Composable
+private fun CloudLibraryBanner(
+    sourceName: String?,
+    focusRequester: FocusRequester,
+    onClick: () -> Unit,
+) {
+    FocusableSurface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(WeftDimen.RadiusPanel),
+        focusScale = 1.02f,
+        glow = false,
+        focusRequester = focusRequester,
+        entryFocus = true,
+        entryPrimary = true,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(listOf(WeftColors.SurfaceHigh, WeftColors.Surface)),
+                    RoundedCornerShape(WeftDimen.RadiusPanel),
+                )
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .background(WeftColors.Accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.BookmarkBorder,
+                    contentDescription = null,
+                    tint = WeftColors.Accent,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+            Spacer(Modifier.width(18.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = sourceName?.let { "$it 云端内容 · 我的库" } ?: "我的库 · 云端内容",
+                    style = WeftType.Title.copy(fontSize = 20.sp),
+                    color = WeftColors.TextPrimary,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = sourceName?.let {
+                        "稍后再看、收藏夹、点赞与观看历史，登录后和 $it 账号同步；本机收藏与缓存始终留在这台设备"
+                    } ?: "各站点支持的云端能力以「我的库」为准；不登录也能看全部视频，本机收藏与缓存不受影响",
+                    style = WeftType.Body.copy(fontSize = 14.sp),
+                    color = WeftColors.TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(16.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "打开我的库",
+                    style = WeftType.Label.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium),
+                    color = WeftColors.Accent,
+                )
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = WeftColors.Accent,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 三个本地板块全空时的三列说明卡：把「收藏 / 缓存 / 记录」分别能做什么一次讲清，
+ * 填满首屏宽度。纯说明、不可点——没有对应页面就不放假入口。
+ */
+@Composable
+private fun EmptyOverviewCards() {
+    data class Overview(val icon: ImageVector, val title: String, val desc: String)
+    val cards = listOf(
+        Overview(Icons.Rounded.FavoriteBorder, "本机收藏", "详情页点「本地收藏」，在这里集中查看"),
+        Overview(Icons.Rounded.Download, "离线缓存", "详情页点「缓存」，断网也能继续看"),
+        Overview(Icons.Rounded.History, "观看记录", "播放后自动记录进度，从这里接着看"),
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        cards.forEach { card ->
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(172.dp)
+                    .clip(RoundedCornerShape(WeftDimen.RadiusPanel))
+                    .background(WeftColors.Surface)
+                    .border(
+                        1.dp,
+                        WeftColors.Outline.copy(alpha = 0.5f),
+                        RoundedCornerShape(WeftDimen.RadiusPanel),
+                    )
+                    .padding(horizontal = 22.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = card.icon,
+                    contentDescription = null,
+                    tint = WeftColors.Accent,
+                    modifier = Modifier.size(30.dp),
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = card.title,
+                    style = WeftType.Title.copy(fontSize = 19.sp),
+                    color = WeftColors.TextPrimary,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = card.desc,
+                    style = WeftType.Body.copy(fontSize = 13.5.sp),
+                    color = WeftColors.TextSecondary,
+                    maxLines = 3,
+                )
+            }
+        }
+    }
+}

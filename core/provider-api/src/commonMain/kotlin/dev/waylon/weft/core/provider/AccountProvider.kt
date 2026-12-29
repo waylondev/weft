@@ -15,6 +15,12 @@ interface AccountProvider {
     /** 源 id，与 [VideoProvider.id] 同值：宿主用它决定凭证存在哪一格。 */
     val id: String
 
+    /**
+     * 登录页底部的能力 / 限制说明（能同步哪些云端内容、画质与会员边界等）。
+     * 只有源自己最清楚能力边界；不提供时宿主用中立通用文案，不替它承诺功能。
+     */
+    val loginHint: String? get() = null
+
     data class User(val id: String, val name: String, val avatarUrl: String?)
 
     /** 一张待扫的二维码：内容直接交给界面渲染，key 只回传给 [qrPoll]。 */

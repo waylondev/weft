@@ -1,6 +1,7 @@
 package dev.waylon.weft.tv.ui
 
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,7 +31,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.ui.tokens.LocalCompactUi
 import dev.waylon.weft.ui.tokens.WeftColors
@@ -42,11 +45,10 @@ import dev.waylon.weft.ui.tv.loadMoreNearEnd
 /**
  * 搜索结果墙。
  *
- * 排序 / 分区 / 时长 / 源全部常驻在结果墙上方的 [SearchFilterBar] 与源分段里，
- * 这里只负责卡片网格、自持游标焦点和滚到底自动续页。
+ * 排序常驻在结果墙上方、与搜索框同一行，这里只负责卡片网格、自持游标焦点和滚到底自动续页。
  *
  * 焦点走应用自持游标（和首页同一套）：卡片不参与系统焦点，高亮只跟 [cur] 走，
- * 避免系统焦点在筛选行和卡片之间自己乱跳、按确认打开错视频。
+ * 避免系统焦点在排序行和卡片之间自己乱跳、按确认打开错视频。
  */
 @Composable
 internal fun ResultsBlock(
@@ -55,7 +57,7 @@ internal fun ResultsBlock(
     onOpen: (MediaItem) -> Unit,
     gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
     gridRequester: FocusRequester,
-    /** 第一行按「上」：回到筛选行（不支持筛选的单源则回源分段），由 SearchScreen 决定落点。 */
+    /** 第一行按「上」：回到排序行（不支持排序的单源则回搜索框），由 SearchScreen 决定落点。 */
     onGridUp: () -> Unit,
 ) {
     var wallActive by remember { mutableStateOf(false) }
@@ -88,7 +90,7 @@ internal fun ResultsBlock(
                 .onFocusChanged { wallActive = it.isFocused }
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    // 上键回筛选行是跨行桥：必须放在 wallActive 短路之前。刚 requestFocus 的同一帧
+                    // 上键回排序行是跨行桥：必须放在 wallActive 短路之前。刚 requestFocus 的同一帧
                     // 游标可能还没激活，若在这里放行，系统几何导航会把焦点甩到左上角「返回」。
                     if (event.key == Key.DirectionUp) {
                         if (wallActive && cur >= wallColumns) {
@@ -145,13 +147,66 @@ internal fun ResultsBlock(
                     )
                 }
             }
-            if (state.loadingMore) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
-                        Text("正在加载更多…", style = WeftType.Body, color = WeftColors.TextSecondary)
-                    }
-                }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                SearchListFooter(
+                    loadingMore = state.loadingMore,
+                    loadMoreError = state.loadMoreError,
+                    refreshError = state.error != null,
+                    hasMore = state.hasMore,
+                    page = state.page,
+                    onRetryLoadMore = vm::loadMore,
+                    onRetryFilter = vm::retryFilter,
+                )
             }
+        }
+    }
+}
+
+/**
+ * 结果墙底部唯一的状态行：加载更多 / 分页失败重试 / 排序刷新失败重试 / 到底提示。
+ *
+ * 只在对应状态出现，常态不占位；不弹对话框，也不挤占顶部排序行。
+ * 重试只接触摸手势、不进遥控器焦点链：TV 上滚到底会由 loadMoreNearEnd 自动重试，
+ * 焦点始终留在卡片游标上，不会被一个底部按钮抢走。
+ */
+@Composable
+private fun SearchListFooter(
+    loadingMore: Boolean,
+    loadMoreError: Boolean,
+    refreshError: Boolean,
+    hasMore: Boolean,
+    page: Int,
+    onRetryLoadMore: () -> Unit,
+    onRetryFilter: () -> Unit,
+) {
+    val footer: Triple<String, Boolean, (() -> Unit)?>? = when {
+        loadingMore -> Triple("正在加载更多…", false, null)
+        loadMoreError -> Triple("加载失败，点此重试", true, onRetryLoadMore)
+        refreshError -> Triple("刷新失败，点此重试", true, onRetryFilter)
+        // 第一页就到底（如 A站单页）不提示，避免多余噪音；翻到第 2 页后到底才明确告知。
+        !hasMore && page >= 2 -> Triple("没有更多了", false, null)
+        else -> null
+    }
+
+    footer?.let { (text, isAction, onClick) ->
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 14.dp, bottom = 8.dp)
+                .then(
+                    if (onClick != null) {
+                        Modifier.pointerInput(Unit) { detectTapGestures { onClick.invoke() } }
+                    } else {
+                        Modifier
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = text,
+                style = WeftType.Body.copy(fontSize = 13.sp),
+                color = if (isAction) WeftColors.Accent else WeftColors.TextDisabled,
+            )
         }
     }
 }

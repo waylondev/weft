@@ -67,13 +67,14 @@ class BiliCatalogTest {
 
     @Test
     fun `search result strips keyword highlight and parses mm ss duration`() = runTest {
+        // 搜索 result 的真实字段是顶层 author / play，不是热门接口的 owner.name / stat.view。
         val payload = """
             {"code":0,"data":{"result":[
               {"bvid":"BV1xx411c7mD","title":"<em class=\"keyword\">三体</em> 解说","pic":"http://i0.hdslb.com/a.jpg",
-               "duration":"12:34","pubdate":1700000000,"tname":"影视","owner":{"name":"某人"},"stat":{"view":12345},
-               "cid":111},
+               "duration":"12:34","pubdate":1700000000,"tname":"影视","author":"三体UP","play":12345,
+               "video_review":67,"cid":111},
               {"bvid":"","title":"没有 bvid 的脏数据"},
-              {"bvid":"BV1yy411c7mE","title":"长片","duration":"1:02:03","owner":{"name":"某人"}}
+              {"bvid":"BV1yy411c7mE","title":"长片","duration":"1:02:03","owner":{"name":"某人"},"stat":{"view":9}}
             ]}}
         """.trimIndent()
         val videos = api("wbi/search/type" to payload).search("三体", 1)
@@ -82,6 +83,10 @@ class BiliCatalogTest {
         assertEquals("三体 解说", videos.first().title, "高亮标签要剥掉，不能直接显示给用户")
         assertEquals(754, videos.first().durationSec, "12:34 = 754 秒")
         assertEquals(3_723, videos[1].durationSec, "1:02:03 必须按三段解析成 3723 秒")
+        assertEquals("三体UP", videos.first().owner, "搜索 UP 主在顶层 author")
+        assertEquals(12_345L, videos.first().views, "搜索播放量在顶层 play")
+        assertEquals("某人", videos[1].owner, "热门结构 owner.name 仍要兼容")
+        assertEquals(9L, videos[1].views, "热门结构 stat.view 仍要兼容")
     }
 
     @Test
@@ -90,10 +95,9 @@ class BiliCatalogTest {
             listOf(finger, nav, "wbi/search/type" to """{"code":0,"data":{"result":[]}}"""),
         )
         val api = BiliApi(WeftHttp(transport))
-        api.search("动画", 1, SearchFilter(maxDurationSec = 600, sort = SearchSort.Views))
+        api.search("动画", 1, SearchFilter(sort = SearchSort.Views))
 
         val url = transport.calls.last { it.url.contains("search/type") }.url
-        assertTrue(url.contains("duration=1"), "十分钟档必须进请求，实际 $url")
         assertTrue(url.contains("order=click"), "按播放排序必须进请求，实际 $url")
         assertTrue(url.contains("w_rid="), "缺签名会被风控当爬虫，实际 $url")
     }
@@ -143,7 +147,10 @@ class BiliCatalogTest {
         assertFailsWith<ProviderError.RegionBlocked> { failing(-403, "抱歉").stream("BV1", 1) }
         assertFailsWith<ProviderError.RegionBlocked> { failing(-10403, "地区限制").stream("BV1", 1) }
         assertFailsWith<ProviderError.NotFound> { failing(-404, "啥都木有").stream("BV1", 1) }
-        assertFailsWith<ProviderError.UpstreamChanged> { failing(87008, "未知").stream("BV1", 1) }
+        // 87008 是付费 / 大会员权限码：不是上游坏了，要单独归类成「没权限」。
+        assertFailsWith<ProviderError.AuthRequired> { failing(87008, "大会员").stream("BV1", 1) }
+        // 真正没见过的错误码才归为上游变化，避免把未知问题误报成权限或网络。
+        assertFailsWith<ProviderError.UpstreamChanged> { failing(99999, "未知").stream("BV1", 1) }
     }
 
     @Test

@@ -54,11 +54,13 @@ fun HomeScreen(
     val groups = remember(sections) { HomeTabs.groupBySource(sections) }
     // 选中的 key 决定"现在该看哪一区"：没选过就取第一区（默认打开就有内容）。
     val chosenKey = state.hotKey.ifBlank { sections.firstOrNull()?.key.orEmpty() }
-    // 当前源不单独存一份状态：它就是"选中的那一区属于哪个源"。少一份状态就少一处不同步。
-    val activeSource = remember(sections, chosenKey) {
-        sections.firstOrNull { it.key == chosenKey }?.let(HomeTabs::sourceOf)
-            ?: groups.firstOrNull()?.first.orEmpty()
-    }
+    // 当前站点以 VM 与搜索共享的 activeProvider 为准；它尚未就绪时，用选中分区所属源兜底。
+    val activeSource = state.activeProvider
+        .takeIf { id -> groups.any { it.first == id } }
+        ?: remember(sections, chosenKey) {
+            sections.firstOrNull { it.key == chosenKey }?.let(HomeTabs::sourceOf)
+                ?: groups.firstOrNull()?.first.orEmpty()
+        }
     val sourceSections = remember(groups, activeSource) {
         groups.firstOrNull { it.first == activeSource }?.second.orEmpty()
     }
@@ -115,14 +117,14 @@ fun HomeScreen(
         if (section != null && section.items.isNotEmpty()) lastSection = section
     }
     val shownSection = section ?: if (sectionLoading) lastSection else null
-    // 源行只在接了不止一个源时出现：出现与否只在这里判断一次，渲染和按键路由都用它。
-    // 只有一个源时顶栏就只剩「分区行 + 右侧动作」，少一行不浪费屏幕。
-    val hasSourceRow = groups.size >= 2
+    // 左上角站点切换器常驻：哪怕只启用一个源，也显示当前站点的品牌徽标，
+    // 它是「我现在在哪个站、搜索会搜哪个站」的唯一可见答案，也是最外层切换入口。
+    val hasSourceRow = groups.isNotEmpty()
     val hasChipRow = sourceSections.isNotEmpty()
 
-    // 顶栏这一行有哪些东西：源胶囊（有几个源就几枚）+ 右侧三个动作。
-    val sourceList = remember(groups, state.sourceNames, hasSourceRow) {
-        if (hasSourceRow) groups.map { (id, _) -> id to (state.sourceNames[id] ?: id) } else emptyList()
+    // 顶栏这一行有哪些东西：站点徽标（每个启用源一枚）+ 右侧三个动作。
+    val sourceList = remember(groups, state.sourceNames) {
+        groups.map { (id, _) -> id to (state.sourceNames[id] ?: id) }
     }
     val chromeCount = sourceList.size + 3
     // 分区行摆出来的就是这七枚（选中项被顶进去也在这里面），行末再钉一枚「更多」。
@@ -161,9 +163,7 @@ fun HomeScreen(
                 ok -> {
                     when {
                         chromeCursor in sourceList.indices -> {
-                            val id = sourceList[chromeCursor].first
-                            groups.firstOrNull { it.first == id }?.second?.firstOrNull()
-                                ?.let { vm.selectHotKey(it.key) }
+                            vm.selectProvider(sourceList[chromeCursor].first)
                         }
                         chromeCursor == sourceList.size -> onSearch()
                         chromeCursor == sourceList.size + 1 -> onMine()
@@ -253,10 +253,8 @@ fun HomeScreen(
                 // 源选择：顶栏左侧唯一的"看哪家"，与右侧动作分成两簇。
                 sources = sourceList,
                 activeSource = activeSource,
-                // 换源 = 选这个源的第一区：源本身不是"一屏内容"，选完总得落到某一区上。
-                onSelectSource = { id ->
-                    groups.firstOrNull { it.first == id }?.second?.firstOrNull()?.let { vm.selectHotKey(it.key) }
-                },
+                // 换站点 = 选这个源的第一区，并写入与搜索共享的当前站点。
+                onSelectSource = vm::selectProvider,
                 sourceRequester = sourceRequester,
                 searchRequester = searchRequester,
                 // 顶栏内部的左右不再用 requestFocus 造桥：那套在真机上"调用成功但不给焦点"，

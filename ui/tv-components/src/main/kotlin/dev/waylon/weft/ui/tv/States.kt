@@ -61,27 +61,33 @@ fun ErrorPane(
     modifier: Modifier = Modifier,
     /** 遥控器方向键从上方进入时，把焦点落到「重试」上；不传则由系统默认遍历。 */
     actionFocusRequester: FocusRequester? = null,
+    /**
+     * 搜索结果区这种「头部已占掉大半屏」的矮容器用紧凑版：
+     * 横屏逻辑高度只有 ~390dp，64dp 的上下留白会把文案和重试按钮顶出可视区，
+     * 真机上只剩一个图标、文案被压成一条线。
+     */
+    compact: Boolean = false,
 ) {
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 64.dp),
+            .padding(vertical = if (compact) 12.dp else 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
             imageVector = Icons.Rounded.WifiOff,
             contentDescription = null,
             tint = WeftColors.TextSecondary,
-            modifier = Modifier.size(40.dp),
+            modifier = Modifier.size(if (compact) 32.dp else 40.dp),
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
         Text(
             text = message,
             style = WeftType.Body,
             color = WeftColors.TextSecondary,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(if (compact) 12.dp else 20.dp))
         WeftButton(
             text = "重试",
             icon = Icons.Rounded.Refresh,

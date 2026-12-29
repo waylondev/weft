@@ -7,19 +7,20 @@ enum class SearchSort(val label: String) {
     Relevance("综合"),
     Views("最多播放"),
     Latest("最新发布"),
-    Danmaku("弹幕最多"),
+    Danmaku("最多弹幕"),
 }
 
 /**
  * 检索约束。
  *
- * 这些条件**尽量交给服务端**：B 站搜索就支持时长档位与排序，交给它筛，
- * 拿回来的一页就全是相关的，翻页也不会越翻越少。
- * 但服务端只有粗档位（10 分钟内 / 10-30 / 30-60 / 60 以上），所以调用方
- * 还应该在本地做一次精确过滤——粗筛 + 精修，两层都便宜。
+ * 这些条件**尽量交给服务端**：B 站搜索支持排序，交给它排，拿回来的一页就是对应顺序，
+ * 翻页也不会越翻越乱。
+ *
+ * 不提供「时长区间」筛选：它不是核心诉求，还会在搜索框下方多出一整行占屏。
+ * AI 抽出的「20 分钟以内」这类秒级约束属于本地精确过滤，走 `IntentFilter`，
+ * 不放进这个服务端模型。
  */
 data class SearchFilter(
-    val maxDurationSec: Int? = null,
     val sort: SearchSort = SearchSort.Relevance,
     /**
      * 分区（B 站的 tids）。null = 全站。
@@ -30,7 +31,7 @@ data class SearchFilter(
     val categoryId: Int? = null,
 ) {
     val isDefault: Boolean
-        get() = maxDurationSec == null && sort == SearchSort.Relevance && categoryId == null
+        get() = sort == SearchSort.Relevance && categoryId == null
 
     companion object {
         val Default = SearchFilter()

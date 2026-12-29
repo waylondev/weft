@@ -80,7 +80,7 @@ fun CommentsScreen(
     AmbientBackdrop(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(horizontal = WeftDimen.ScreenPadding)) {
             Spacer(Modifier.height(40.dp))
-            // 返回由外壳的 RootBackBar 提供；页内焦点落点改给「热门/最新」这两档，
+            // 页内不放返回按钮（遥控器 / 系统返回键承担）；焦点落点给「热门/最新」两档，
             // 进评论就是要看评论，先落在返回上反而多按一次。
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column {

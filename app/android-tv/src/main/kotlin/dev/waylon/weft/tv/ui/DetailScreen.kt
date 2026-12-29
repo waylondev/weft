@@ -22,7 +22,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Comment
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -89,7 +88,6 @@ fun DetailScreen(
     onPlay: (Episode?) -> Unit,
     onOpenComments: (String) -> Unit = {},
     onOpenRelated: (MediaItem) -> Unit = {},
-    onBack: () -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     // 缓存进度只在这一页显示，直接从仓库订阅，不额外在 ViewModel 里再抄一份状态
@@ -519,25 +517,6 @@ fun DetailScreen(
                 }
                 }
 
-                // 返回圆钮必须排在滚动内容**之后**：Compose 的命中测试按绘制顺序取最上面那个节点，
-                // 排在前面时它会被整页的 verticalScroll 盖住——点了没反应，就是这个原因。
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(start = WeftDimen.ScreenPadding, top = 30.dp)
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.5f))
-                        .pointerInput(Unit) { detectTapGestures { onBack() } },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ArrowBack,
-                        contentDescription = "返回",
-                        tint = WeftColors.TextPrimary,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
             }
         }
     }

@@ -74,8 +74,7 @@ fun PlanScreen(
             .fillMaxSize()
             .padding(horizontal = 56.dp, vertical = 34.dp),
     ) {
-        // 「返回」由外壳的 RootBackBar 统一提供，页内不再自己画一枚大按钮：
-        // 两个返回同时出现在屏幕上，用户不知道该按哪个。
+        // 全站不在页内放返回按钮：遥控器返回键 / 系统返回手势统一承担，避免两个返回入口。
         Column {
             Column {
                 Text("一句话片单", style = WeftType.Title, color = WeftColors.TextPrimary)

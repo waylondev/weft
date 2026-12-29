@@ -78,6 +78,8 @@ fun LibraryScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.onEnter() }
+    // 「我的库」当前由第一个云端库源提供（哔哩哔哩）；源名全部来自 VM，不在文案里写死。
+    val providerLabel = state.providerLabel ?: "哔哩哔哩"
     val inFolder = state.tab == LibraryViewModel.Tab.FOLDERS && state.openFolder != null
     val showGrid = when (state.tab) {
         LibraryViewModel.Tab.WATCH_LATER -> true
@@ -97,7 +99,7 @@ fun LibraryScreen(
             .padding(horizontal = WeftDimen.ScreenPadding),
     ) {
         Spacer(Modifier.height(36.dp))
-        // 「返回」统一由外壳的 RootBackBar 给，这一页只放标题。
+        // 页内不放返回按钮，返回靠遥控器 / 系统返回键；这里只放标题。
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = if (inFolder) state.openFolder?.title.orEmpty() else "我的库",
@@ -109,10 +111,7 @@ fun LibraryScreen(
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            text = buildString {
-                append(state.providerLabel ?: "B站")
-                append(" · 稍后再看、收藏夹、点赞、历史都来自 B 站账号，登录后任何设备都能看到")
-            },
+            text = "$providerLabel 账号的云端内容：稍后再看、收藏夹、点赞与观看历史，登录后可跨设备查看；本机收藏与缓存仍在「我的」",
             style = WeftType.Body,
             color = WeftColors.TextSecondary,
         )
@@ -131,7 +130,7 @@ fun LibraryScreen(
                 focusRequester = tabEntry,
             )
             KeywordChip(
-                text = if (state.folders.isEmpty()) "B站收藏夹" else "B站收藏夹 ${state.folders.size}",
+                text = if (state.folders.isEmpty()) "收藏夹" else "收藏夹 ${state.folders.size}",
                 onClick = { vm.selectTab(LibraryViewModel.Tab.FOLDERS) },
                 forceFocused = state.tab == LibraryViewModel.Tab.FOLDERS,
             )
@@ -169,7 +168,7 @@ fun LibraryScreen(
         when {
             state.loading -> LoadingPane(label = "正在取我的库…")
 
-            state.needsLogin -> LoginGate(onLogin = onLogin)
+            state.needsLogin -> LoginGate(providerName = providerLabel, onLogin = onLogin)
 
             state.error != null -> ErrorPane(
                 message = state.error.orEmpty(),
@@ -188,12 +187,12 @@ fun LibraryScreen(
                     else -> "稍后再看是空的"
                 },
                 emptyHint = when {
-                    inFolder -> "在 B 站 App 里把视频收进这个收藏夹，这里会出现"
+                    inFolder -> "在 $providerLabel App 里把视频收进这个收藏夹，这里会出现"
                     state.tab == LibraryViewModel.Tab.HISTORY ->
-                        "这是 B 站账号的云端观看历史，登录后手机与电视看到的是同一份"
+                        "这是 $providerLabel 账号的云端观看历史，登录后手机与电视看到的是同一份"
                     state.tab == LibraryViewModel.Tab.LIKES ->
-                        "在详情页按「点赞」，或者手机 B 站里点过赞的视频都会出现在这里"
-                    else -> "在 B 站 App 里点「稍后再看」，或者看完一半的内容会留在这里"
+                        "在详情页按「点赞」，或者手机 $providerLabel 里点过赞的视频都会出现在这里"
+                    else -> "在 $providerLabel App 里点「稍后再看」，或者看完一半的内容会留在这里"
                 },
                 onOpen = onOpen,
                 onResume = onResume,
@@ -284,7 +283,7 @@ private fun ItemsGrid(
  * 自己排版，保证图标、文案、按钮三者一定同屏。
  */
 @Composable
-private fun LoginGate(onLogin: () -> Unit) {
+private fun LoginGate(providerName: String, onLogin: () -> Unit) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
@@ -304,7 +303,7 @@ private fun LoginGate(onLogin: () -> Unit) {
             }
             Spacer(Modifier.height(20.dp))
             Text(
-                "需要登录 B 站账号",
+                "需要登录 $providerName 账号",
                 style = WeftType.Title.copy(fontSize = 24.sp),
                 color = WeftColors.TextPrimary,
             )

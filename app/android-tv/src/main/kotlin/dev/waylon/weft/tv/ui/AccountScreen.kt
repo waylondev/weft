@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,30 +65,31 @@ fun AccountScreen(vm: AccountViewModel) {
             .verticalScroll(rememberScrollState())
             .padding(horizontal = WeftDimen.ScreenPadding),
     ) {
-        Spacer(Modifier.height(40.dp))
-        Text("账号", style = WeftType.Display.copy(fontSize = 42.sp), color = WeftColors.TextPrimary)
+        Spacer(Modifier.height(22.dp))
+        Text("账号", style = WeftType.Display.copy(fontSize = 34.sp), color = WeftColors.TextPrimary)
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "扫码登录哔哩哔哩 · 登录态只存在本机，可随时退出",
+            text = "扫码登录${vm.providerName} · 登录态只存在本机，可随时退出",
             style = WeftType.Body,
             color = WeftColors.TextSecondary,
         )
 
-        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.height(20.dp))
         if (state.loggedIn) {
             LoggedInPanel(state, onLogout = vm::logout)
         } else {
-            ScanPanel(state, onRefresh = vm::requestQr)
+            ScanPanel(state, onRefresh = vm::requestQr, providerName = vm.providerName)
         }
 
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(16.dp))
         Text(
-            text = "登录能做什么：在电视上同步 B站收藏夹、稍后再看与观看历史，并支持点赞。" +
-                "当前版本播放最高 720P，大会员画质暂不支持，本应用不会绕过平台限制。",
-            style = WeftType.Mono.copy(fontSize = 14.sp),
+            text = vm.loginHint
+                ?: "登录凭证只保存在本机，可随时退出；不同站点支持的云端能力以「我的库」为准，不登录也能看全部视频。",
+            style = WeftType.Mono.copy(fontSize = 13.sp),
             color = WeftColors.TextDisabled,
+            maxLines = 2,
         )
-        Spacer(Modifier.height(60.dp))
+        Spacer(Modifier.height(24.dp))
     }
 }
 
@@ -95,16 +97,20 @@ fun AccountScreen(vm: AccountViewModel) {
 private fun ScanPanel(
     state: AccountViewModel.UiState,
     onRefresh: () -> Unit,
+    providerName: String,
 ) {
     // 二维码尺寸跟着可用宽度走：1080p 上是 340dp，640x360dp 的盒子上自动缩到 ~210dp，
     // 右侧说明列也保留最小可读宽度，不再被挤成单字一行。
     BoxWithConstraints {
     // 窄屏（逻辑宽度 < 480dp，低端盒子）：横排会把说明列挤成单字竖排，改上下结构
     val compact = maxWidth < 480.dp
+    // 横屏电视高度有限，而本容器在 verticalScroll 内 maxHeight=Infinity，不能用它约束；
+    // 直接按屏幕逻辑高度给二维码封顶，保证首屏完整看到二维码和按钮，不必滚动寻找。
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
     val qrSize = if (compact) {
         minOf(200.dp, maxWidth * 0.6f).coerceAtLeast(140.dp)
     } else {
-        minOf(340.dp, maxWidth * 0.40f, maxHeight * 0.9f).coerceAtLeast(180.dp)
+        minOf(300.dp, maxWidth * 0.38f, screenHeightDp - 188.dp).coerceAtLeast(168.dp)
     }
     val gap = minOf(44.dp, maxWidth * 0.05f)
     if (compact) {
@@ -121,7 +127,7 @@ private fun ScanPanel(
                     val bitmap = remember(qr) { QrCode.render(qr, 600) }
                     Image(
                         bitmap = bitmap,
-                        contentDescription = "哔哩哔哩登录二维码",
+                        contentDescription = "${providerName}登录二维码",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.size(qrSize * 0.86f),
                     )
@@ -162,7 +168,7 @@ private fun ScanPanel(
                 val bitmap = remember(qr) { QrCode.render(qr, 720) }
                 Image(
                     bitmap = bitmap,
-                    contentDescription = "哔哩哔哩登录二维码",
+                    contentDescription = "${providerName}登录二维码",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.size(qrSize * 0.88f),
                 )
@@ -185,12 +191,12 @@ private fun ScanPanel(
 
         Column(Modifier.weight(1f)) {
             StatusLine(state)
-            Spacer(Modifier.height(22.dp))
-            Step(1, "打开手机哔哩哔哩 App")
+            Spacer(Modifier.height(14.dp))
+            Step(1, "打开手机${providerName} App")
             Step(2, "右上角「扫一扫」，对准左侧二维码")
             Step(3, "在手机上确认登录，本页会自动跳转")
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(18.dp))
             val primaryFocus = remember { FocusRequester() }
             // 进页面就把焦点落在主按钮上：否则焦点留在左侧导航，用户会以为"点了没反应"
             LaunchedEffect(Unit) {
@@ -238,7 +244,7 @@ private fun StatusLine(state: AccountViewModel.UiState) {
 @Composable
 private fun Step(index: Int, text: String) {
     Row(
-        modifier = Modifier.padding(vertical = 6.dp),
+        modifier = Modifier.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(

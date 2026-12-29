@@ -143,9 +143,9 @@ class ProviderHubTest {
         val filterable = FilterableFakeProvider("f")
         val plain = FakeProvider("p")
         val hub = ProviderHub(listOf(filterable, plain), enabledIds = { setOf("f", "p") })
-        val page = hub.searchPaged("动画", page = 1, filter = SearchFilter(maxDurationSec = 600))
+        val page = hub.searchPaged("动画", page = 1, filter = SearchFilter(sort = SearchSort.Views))
         // 认约束的源拿到 filter，不认的源照常出结果——谁都不能因此消失
-        assertEquals(SearchFilter(maxDurationSec = 600), filterable.lastFilter)
+        assertEquals(SearchFilter(sort = SearchSort.Views), filterable.lastFilter)
         assertEquals(0, filterable.plainCalls)
         assertEquals(2, page.items.size)
         assertTrue(page.items.any { it.id.value == "filtered" })
@@ -308,7 +308,7 @@ class ProviderHubTest {
         val filterable = FilterableFakeProvider("f")
         val plain = FakeProvider("p")
         val hub = ProviderHub(listOf(filterable, plain), enabledIds = { setOf("f", "p") })
-        val filter = SearchFilter(maxDurationSec = 600)
+        val filter = SearchFilter(sort = SearchSort.Views)
 
         val filtered = hub.searchIn("f", "猫", filter = filter)
         assertEquals(filter, filterable.lastFilter)

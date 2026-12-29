@@ -3,6 +3,7 @@ package dev.waylon.weft.tv.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,7 +26,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,10 +44,14 @@ import dev.waylon.weft.ui.tv.MetaChip
 import dev.waylon.weft.ui.tv.WeftButton
 
 /**
- * 空态发现区：最近搜索 + 热搜。
+ * 搜索空态发现区：只放两类「不用打字」的词入口——最近搜索 + 当前站热搜榜。
  *
- * 两段都用 LazyRow：热词长度差很多（「原神」和「2024年最值得看的纪录片」），
- * 换行成网格会高低不齐，横向一条更整齐，也符合遥控器左右移动的方向键习惯。
+ * 不铺热门海报：海报和热搜在表达同一件事（大家在看什么），并排出现是重复信息，
+ * 还会把空态撑成左右两栏、窄栏里的热搜被挤成一条长列。这里让热搜按宽度铺成
+ * 一到两列名次行，大屏宽度用满，结构只有「最近」「热搜」两层。
+ *
+ * 焦点闭环：输入框 ↓ 落第一个词；第一个词按 ↑ 回搜索框；列内上下、两列间左右
+ * 交给 Compose 几何遍历（这里没有 Lazy 嵌套，遍历是连续的）。
  */
 @Composable
 internal fun DiscoveryPane(
@@ -54,11 +62,12 @@ internal fun DiscoveryPane(
     onClearRecent: () -> Unit,
     recentFocus: FocusRequester,
     hotFocus: FocusRequester,
+    onUpToInput: () -> Unit,
 ) {
     if (recent.isEmpty() && hot.isEmpty() && !hotLoading) {
         EmptyPane(
             title = "输入关键词开始搜索",
-            hint = "支持按片名、UP 主、频道名搜索；结果是各源合并去重后的列表。搜过的词会留在这里，下次一按就到。",
+            hint = "可搜片名、UP 主或频道；最近搜索会保存在这里。",
         )
         return
     }
@@ -87,40 +96,72 @@ internal fun DiscoveryPane(
                         icon = Icons.Rounded.History,
                         onClick = { onPick(keyword) },
                         focusRequester = if (index == 0) recentFocus else null,
+                        modifier = if (index == 0) Modifier.upToInput(onUpToInput) else Modifier,
                     )
                 }
             }
-            Spacer(Modifier.height(34.dp))
+            Spacer(Modifier.height(28.dp))
         }
 
         if (hot.isNotEmpty()) {
-            DiscoveryHeader(title = "大家都在搜", count = hot.size)
+            // 只展示前 12 条：两列各 6 条，横屏一屏能看全，再多就要滚，反而像没做完。
+            val shown = hot.take(12)
+            DiscoveryHeader(title = "大家都在搜", count = shown.size)
             Spacer(Modifier.height(14.dp))
-            // 热榜用「带名次的双列列表」而不是横向胶囊：
-            // 热词长短差很多，胶囊一排排下去右边缘永远是被切断的；名次本身也是信息，
-            // 双列一屏能放下前十，遥控器只需上下移动，比一直按右更好用。
-            val perColumn = 5
-            val columns = hot.take(perColumn * 2).chunked(perColumn)
-            Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                columns.forEachIndexed { columnIndex, column ->
-                    Column(Modifier.weight(1f)) {
-                        column.forEachIndexed { rowIndex, keyword ->
-                            val rank = columnIndex * perColumn + rowIndex + 1
-                            HotKeywordRow(
-                                rank = rank,
-                                keyword = keyword,
-                                onClick = { onPick(keyword) },
-                                focusRequester = if (rank == 1) hotFocus else null,
-                            )
-                            if (rowIndex != column.lastIndex) Spacer(Modifier.height(6.dp))
-                        }
-                    }
-                }
-            }
+            HotRanking(
+                hot = shown,
+                hotFocus = hotFocus,
+                onUpToInput = onUpToInput,
+                onPick = onPick,
+            )
         } else if (hotLoading) {
             Text("正在取热搜…", style = WeftType.Body, color = WeftColors.TextDisabled)
         }
-        Spacer(Modifier.height(40.dp))
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** 热搜名次榜：宽屏两列、窄屏一列；名次在列间连续（左 1..N，右 N+1..）。 */
+@Composable
+private fun HotRanking(
+    hot: List<String>,
+    hotFocus: FocusRequester,
+    onUpToInput: () -> Unit,
+    onPick: (String) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth >= 620.dp) 2 else 1
+        val perColumn = (hot.size + columns - 1) / columns
+        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            for (column in 0 until columns) {
+                val items = hot.drop(column * perColumn).take(perColumn)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items.forEachIndexed { index, keyword ->
+                        val rank = column * perColumn + index + 1
+                        HotKeywordRow(
+                            rank = rank,
+                            keyword = keyword,
+                            onClick = { onPick(keyword) },
+                            focusRequester = if (column == 0 && index == 0) hotFocus else null,
+                            onUp = if (column == 0 && index == 0) onUpToInput else null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 第一个词按上回搜索框：给词区顶部一个确定的出口，避免焦点停在榜单第一行出不来。 */
+private fun Modifier.upToInput(onUp: () -> Unit): Modifier = this.onPreviewKeyEvent { event ->
+    if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+        onUp()
+        true
+    } else {
+        false
     }
 }
 
@@ -148,8 +189,10 @@ internal fun DiscoveryHeader(
             Spacer(Modifier.width(10.dp))
             MetaChip(text = "$count 条")
         }
+        // 尾部操作紧跟标题与数量，不用 weight 推到行尾：否则它会停在很宽的右缘，
+        // 和远处的内容标题处在同一基线，看起来像别的分区的操作（真机反馈归属歧义）。
         if (trailing != null) {
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.width(12.dp))
             trailing()
         }
     }
@@ -162,11 +205,12 @@ internal fun HotKeywordRow(
     keyword: String,
     onClick: () -> Unit,
     focusRequester: FocusRequester? = null,
+    onUp: (() -> Unit)? = null,
 ) {
     val accent = rank <= 3
     FocusableSurface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = (if (onUp != null) Modifier.upToInput(onUp) else Modifier).fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         glow = false,
         focusRequester = focusRequester,
@@ -175,7 +219,7 @@ internal fun HotKeywordRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 11.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(

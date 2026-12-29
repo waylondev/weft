@@ -40,8 +40,11 @@ sealed interface Destination {
         override val railKey: String = "settings"
     }
 
-    /** 扫码登录：挂在设置的子页，返回后回到设置。 */
-    data object Account : Destination {
+    /**
+     * 扫码登录：挂在设置的子页，返回后回到设置。
+     * [providerId] 指定登录哪个源；null 时由宿主取第一个支持登录的源（兼容旧入口）。
+     */
+    data class Account(val providerId: String? = null) : Destination {
         override val railKey: String = "settings"
         override val dimsRail: Boolean = true
     }

@@ -146,6 +146,7 @@ internal fun HomeTopBar(
                         },
                     ) {
                         SourceChip(
+                            providerId = id,
                             text = name,
                             selected = id == activeSource,
                             onClick = { onSelectSource(id) },
@@ -282,12 +283,14 @@ private fun PageTab(
 }
 
 /**
- * 源（哔哩哔哩 / A 站）：小字 + 极淡底，只有选中那个带一点 accent。
+ * 站点切换器：品牌徽标 + 站名。
  *
- * 源不是内容，它只说明"这一屏从哪来"。做成和分区一样显眼的胶囊，用户会以为那也是一排频道。
+ * 它是顶栏最左侧的一级识别——「现在在哪个站」，并决定下方分区表与搜索范围。
+ * 选中态用 accent 淡底 + 描边，品牌色只出现在徽标上，不与全局强调色抢视觉。
  */
 @Composable
 private fun SourceChip(
+    providerId: String,
     text: String,
     selected: Boolean,
     onClick: () -> Unit,
@@ -300,7 +303,15 @@ private fun SourceChip(
 ) {
     var focusedRaw by remember { mutableStateOf(false) }
     val focused = (focusedRaw || forceFocused) && active
-    val bg by animateFloatAsState(if (selected) 0.14f else 0.05f, label = "srcBg")
+    val bg by animateFloatAsState(
+        when {
+            focused -> 0.12f
+            selected -> 0.14f
+            else -> 0.05f
+        },
+        label = "srcBg",
+    )
+    val bgColor = if (selected && !focused) WeftColors.Accent else Color.White
     FocusableSurface(
         onClick = onClick,
         shape = RoundedCornerShape(10.dp),
@@ -316,33 +327,37 @@ private fun SourceChip(
         },
         modifier = Modifier
             .then(keyModifier)
-            .height(30.dp)
+            .height(34.dp)
             .clip(RoundedCornerShape(10.dp))
-            .then(
-                if (focused) Modifier.border(2.dp, WeftColors.Accent, RoundedCornerShape(10.dp))
-                else Modifier,
-            )
-            .background(
-                if (selected) {
-                    WeftColors.Accent.copy(alpha = bg)
-                } else {
-                    Color.White.copy(alpha = bg)
+            .border(
+                width = when {
+                    focused -> 2.dp
+                    selected -> 1.dp
+                    else -> 0.dp
                 },
-            ),
+                color = when {
+                    focused -> WeftColors.Accent
+                    selected -> WeftColors.Accent.copy(alpha = 0.45f)
+                    else -> Color.Transparent
+                },
+                shape = RoundedCornerShape(10.dp),
+            )
+            .background(bgColor.copy(alpha = bg)),
     ) {
         Row(
-            modifier = Modifier.fillMaxHeight().padding(horizontal = 10.dp),
+            modifier = Modifier.fillMaxHeight().padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
+            SourceMark(providerId = providerId, displayName = text, size = 20.dp, corner = 6.dp)
             Text(
                 text = text,
                 style = WeftType.Label.copy(
-                    fontSize = 13.sp,
-                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                    fontSize = 14.sp,
+                    fontWeight = if (selected || focused) FontWeight.Medium else FontWeight.Normal,
                 ),
                 color = when {
-                    selected -> WeftColors.Accent
-                    focused -> WeftColors.TextPrimary
+                    selected || focused -> WeftColors.TextPrimary
                     else -> WeftColors.TextSecondary.copy(alpha = 0.85f)
                 },
                 maxLines = 1,

@@ -585,9 +585,9 @@
       <h1>把多个视频源，<br /><em>织进一块屏幕</em></h1>
       <p class="lede">
         源是插件：<b>接一个新源只加一个模块、一行注册</b>，首页、搜索、详情、播放全部自动共享。
-        首页只有「推荐 / 热门」两级，热门再按分区挑——不把十几个分区各推一遍。
+        首页只有「推荐 / 热门」两级，热门再按分区挑，不把十几个分区各推一遍；B站、A站的分区按源分开、不混排。
         遥控器的每一次按键都有确定落点；<b>收藏、历史、缓存只留在本机</b>；
-        AI 只负责把人话翻成检索词，屏幕上出现的每个封面都真的能播。
+        AI 是可选增强，不配接口就完全不出现；屏幕上每个封面都来自真实接口、真的能播。
       </p>
       <div class="cta">
         <a class="btn btn-primary" href="https://github.com/waylondev/weft/releases/latest">下载 APK</a>
@@ -669,13 +669,13 @@
     <div class="grid g3">
       <div class="card">
         <h3><span class="dot"></span>两级首页，一屏内容墙</h3>
-        <p>首页只有两级：<b>推荐</b>（真推荐流）与<b>热门</b>（再选动画 / 影视 / 游戏 / 知识 / 音乐 / 生活 / 全站 / 直播）。首屏只发一个请求，单源失败不盖整页。</p>
+        <p>首页只有两级：<b>推荐</b>（真推荐流）与<b>热门</b>（按源各自提供的分区排行挑选，B站、A站分区分开不混排，可展开全部）。首屏只发一个请求，单源失败不盖整页。</p>
         <p>看过的不再回到列表；继续观看与观看记录收在「我的」里，首页专心做内容发现。</p>
       </div>
       <div class="card">
-        <h3><span class="dot"></span>跨源搜索</h3>
-        <p>一次输入合并去重，标出每个源的命中数；可按源 / 时长 / 排序筛选，滑到底自动续页——<b>续页按 id 去重，上游忽略页码就立刻给到底提示</b>，不滑出重复卡片。</p>
-        <p>空态直接给热搜与最近搜索，进页就有东西可点。</p>
+        <h3><span class="dot"></span>搜索极简，源在最外层</h3>
+        <p>不做各源结果混排：在首页左上角选好当前源，搜索就只搜这一个源，搜索页里不再放切换器。排序紧凑收在搜索框同一行（综合 / 最多播放 / 最新发布 / 最多弹幕），不占整屏。</p>
+        <p>滑到底自动续页并按 id 去重，上游忽略页码重复返回时立刻提示到底，绝不拿重复内容凑加载；某源没有热搜就诚实留白，不补假榜单。空态保留最近搜索与热搜，进页就有东西可点。</p>
       </div>
       <div class="card">
         <h3><span class="dot"></span>播放与降级</h3>
@@ -743,7 +743,7 @@
 
   <section id="ai">
     <div class="kicker">AI</div>
-    <h2>AI 不聊天，只做翻译</h2>
+    <h2>AI 不聊天，只做翻译 <span class="pill" style="vertical-align:middle">可选 · 默认关闭</span></h2>
     <p class="sub" style="margin-bottom:0">
       电视没有键盘，用户在几米外看屏，聊天式交互在这个形态下是反的。
       所以 Weft 的 AI 不聊天：它只把人话翻译成结构化动作，内容全部交回真实搜索。
@@ -759,7 +759,7 @@
         <div class="step">
           <div class="n">02 / 理解这句话</div>
           <h4>把长句压成能搜的词</h4>
-          <p>抽检索词 + 时长 / 分区约束，1.5 秒内没结果就退回按原句搜索；结果为空时给一个"按我原话重搜"的退路。</p>
+          <p>把长句压成可搜的关键词；像「十分钟以内」这类明确的时长要求，只在 AI 片单结果内做本地过滤，不增加常驻筛选器。1.5 秒内没结果就退回按原句搜索；结果为空时给一个"按我原话重搜"的退路。</p>
         </div>
         <div class="step">
           <div class="n">03 / 可测、可关、可退</div>
@@ -781,7 +781,7 @@
     <div class="shots">
       <figure class="shot" style="margin:0">
         <img src="img/detail.webp" alt="详情页：元信息、操作按钮与相关推荐" loading="lazy" />
-        <figcaption>详情页 · 元信息 → 五个动作 → 相关推荐，一屏到底</figcaption>
+        <figcaption>详情页 · 元信息 → 播放 / 收藏 / 评论 / 缓存 → 相关推荐，一屏到底</figcaption>
       </figure>
       <figure class="shot" style="margin:0">
         <img src="img/player-danmaku.webp" alt="播放页弹幕渲染" loading="lazy" />
@@ -792,8 +792,8 @@
         <figcaption>评论 · 一级评论 + 点赞 / 回复数，一屏可读</figcaption>
       </figure>
       <figure class="shot" style="margin:0">
-        <img src="img/search.webp" alt="搜索页：跨源同时搜索与热搜榜" loading="lazy" />
-        <figcaption>搜索 · 跨源同时搜，进页就有热搜可点</figcaption>
+        <img src="img/search.webp" alt="搜索页：单源搜索、紧凑排序与热搜" loading="lazy" />
+        <figcaption>搜索 · 只搜当前源，排序与搜索框同行，进页有最近搜索与热搜</figcaption>
       </figure>
       <figure class="shot" style="margin:0">
         <img src="img/mine.webp" alt="我的：收藏、离线缓存与本地数据" loading="lazy" />
@@ -818,7 +818,7 @@
       <div class="stat"><b>16</b><span>Gradle 模块：core / ui / provider / app 分层</span></div>
       <div class="stat"><b>441</b><span>单元测试，CI 每次 push 全量跑</span></div>
       <div class="stat"><b>29.3k</b><span>行纯 Kotlin 主代码</span></div>
-      <div class="stat"><b>3</b><span>内置源：哔哩哔哩 / A站 / 我的播单</span></div>
+      <div class="stat"><b>2+1</b><span>默认在线：哔哩哔哩 / A站；M3U 播单可选开启</span></div>
     </div>
 
     <div class="grid g2" style="margin-top:16px">
@@ -844,7 +844,7 @@
 
     <pre><span class="c"># 从 Releases 下载后（版本号以 Releases 里最新那个为准）</span>
 adb connect &lt;电视IP&gt;:5555
-adb install -r weft-0.63.48-release.apk</pre>
+adb install -r weft-0.63.99-release.apk</pre>
 
     <p class="sub" style="margin-top:22px">
       手机直接安装同一个包即可（横屏）。仓库里不放 keystore：私钥入库等于把升级签名的控制权公开，
@@ -853,8 +853,8 @@ adb install -r weft-0.63.48-release.apk</pre>
 
     <h3 style="font-size:16px;margin:34px 0 14px">内置源</h3>
     <div class="src">
-      <div class="src-item"><span class="pill">默认开</span><div><b>哔哩哔哩</b><br /><span>推荐 / 热门（22 个可选分区）+ 直播 + 相关推荐、分段弹幕、评论、多 P；扫码登录后可用云端收藏 / 稍后再看 / 历史与点赞（当前播放最高 720P）</span></div></div>
-      <div class="src-item"><span class="pill">默认开</span><div><b>A站</b><br /><span>12 个排行分区 + 搜索；5 档 HLS 直链；弹幕分页拉全量（高级弹幕不渲染）；多 P 分集各取各的地址</span></div></div>
+      <div class="src-item"><span class="pill">默认开</span><div><b>哔哩哔哩</b><br /><span>真实推荐流与热门分区排行（接口支持的分区都可选，默认展示常见项、可展开全部）、直播、相关推荐、分段弹幕、评论、多 P；扫码登录后可用云端收藏 / 稍后再看 / 历史与点赞（未登录播放最高 720P）</span></div></div>
+      <div class="src-item"><span class="pill">默认开</span><div><b>A站</b><br /><span>十余个频道排行 + 搜索；频道榜单固定每页 10 条、不假装能翻页，搜索单页即到底；HLS 多档直链、弹幕分页拉全量（高级弹幕不渲染）、多 P 分集各取各的地址</span></div></div>
       <div class="src-item"><span class="pill off">默认关</span><div><b>我的播单</b><br /><span>自己贴 M3U；不内置任何播单，不对播单内容授权负责</span></div></div>
     </div>
     <p class="sub" style="margin-top:16px;font-size:13.5px;color:var(--text-3)">

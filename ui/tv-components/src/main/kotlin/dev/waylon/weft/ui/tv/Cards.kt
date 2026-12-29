@@ -26,8 +26,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.waylon.weft.core.model.Counts
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
@@ -134,6 +136,18 @@ fun PosterCard(
                             parts = item.parts,
                         )
                     }
+                    // 播放量压在封面左下角；有观看进度条时上移一行，避免和进度条叠在一起。
+                    item.views?.takeIf { it > 0 }?.let { views ->
+                        PlayCountBadge(
+                            views = views,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(
+                                    start = badgePadding,
+                                    bottom = if ((item.progress ?: 0f) > 0f) 8.dp else badgePadding,
+                                ),
+                        )
+                    }
                 }
 
                 val progress = item.progress
@@ -155,31 +169,39 @@ fun PosterCard(
                 }
             }
 
-            Spacer(Modifier.height(if (compactCard) 5.dp else 7.dp))
-            FittedTitle(
-                text = item.title,
-                baseSize = when {
-                    compactCard -> 12.sp
-                    bigCard -> 16.sp
-                    else -> 13.sp
-                },
-                style = WeftType.Label,
-                color = WeftColors.TextPrimary,
-                maxLines = 2,
-                minScale = 0.9f,
-            )
-            val subtitle = listOfNotNull(
-                item.year?.toString(),
-                item.subtitle?.takeIf { !it.equals(item.title, ignoreCase = true) },
-            ).joinToString(" · ")
-            if (subtitle.isNotBlank()) {
+            // 文字区单独包一层并加内边距：封面出血到卡片边缘，文字左右留边、底部留白，
+            // 否则作者/日期行会贴住卡片底边，被 16dp 圆角切掉下半截（A站无日期时最明显）。
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(
+                        start = if (compactCard) 10.dp else 12.dp,
+                        end = if (compactCard) 10.dp else 12.dp,
+                        top = if (compactCard) 5.dp else 7.dp,
+                        bottom = if (compactCard) 6.dp else 8.dp,
+                    ),
+            ) {
+                FittedTitle(
+                    text = item.title,
+                    baseSize = when {
+                        compactCard -> 12.sp
+                        bigCard -> 16.sp
+                        else -> 13.sp
+                    },
+                    style = WeftType.Label,
+                    color = WeftColors.TextPrimary,
+                    maxLines = 2,
+                    minScale = 0.9f,
+                    // 标题吃掉中间剩余高度，元信息行始终贴文字区底边：标题只有一行时，
+                    // 空白落在标题与信息之间，而不是卡片下缘那条浪费空间的黑带。
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                )
                 Spacer(Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    style = WeftType.Mono.copy(fontSize = 10.sp),
-                    color = WeftColors.TextSecondary.copy(alpha = 0.75f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                CardMetaLine(
+                    item = item,
+                    fontSize = if (compactCard) 9.sp else 10.sp,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
@@ -260,6 +282,17 @@ fun WideCard(
                             parts = item.parts,
                         )
                     }
+                    item.views?.takeIf { it > 0 }?.let { views ->
+                        PlayCountBadge(
+                            views = views,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(
+                                    start = 10.dp,
+                                    bottom = if ((item.progress ?: 0f) > 0f) 8.dp else 10.dp,
+                                ),
+                        )
+                    }
                 }
 
                 val progress = item.progress
@@ -283,7 +316,13 @@ fun WideCard(
 
             // 文字不再压在封面上：同一页里两种卡片各写一套排版，
             // 阅读节奏会跟着行距来回跳，看着像两拨人拼起来的页面。
-            Spacer(Modifier.height(7.dp))
+            // 文字区统一左右 / 底部内边距，避免作者行贴圆角底边被切。
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 6.dp),
+            ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (item.live) {
                     Icon(
@@ -304,22 +343,117 @@ fun WideCard(
                     modifier = Modifier.weight(1f),
                 )
             }
-            val subtitle = listOfNotNull(
-                item.year?.toString(),
-                item.subtitle?.takeIf { it.isNotBlank() && !it.equals(item.title, ignoreCase = true) },
-            ).joinToString(" · ")
-            if (subtitle.isNotEmpty() && !compactText) {
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = subtitle,
-                    style = WeftType.Mono.copy(fontSize = 11.sp),
-                    color = WeftColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (!compactText) {
+                    // 元信息贴文字区底边：标题与信息之间的弹性留白是呼吸间距，不是卡片下缘黑带。
+                    Spacer(Modifier.weight(1f))
+                    CardMetaLine(
+                        item = item,
+                        fontSize = 11.sp,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
     }
+}
+
+/** 封面左下角的播放量角标：指标压在图上，不占用下方本来就窄的文字行。 */
+@Composable
+fun PlayCountBadge(views: Long, modifier: Modifier = Modifier) {
+    val label = Counts.short(views)
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color.Black.copy(alpha = 0.62f))
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.PlayArrow,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.92f),
+            modifier = Modifier.size(11.dp),
+        )
+        Text(
+            text = label,
+            style = WeftType.Mono.copy(fontSize = 10.sp),
+            color = Color.White.copy(alpha = 0.92f),
+        )
+    }
+}
+
+/**
+ * 卡片底部元信息行：作者（弹性省略）· 完整年月日（固定不压缩）。
+ *
+ * 新源把作者/播放/日期放在结构化字段里；只有旧源还把信息拼在 [MediaItem.subtitle]，
+ * 那时整行回退到「年份 · 副标题」，保证 A站之外的源不丢信息、也不重复显示。
+ * 播放量统一由封面的 [PlayCountBadge] 承载，这里不再占宽度。
+ */
+@Composable
+fun CardMetaLine(item: MediaItem, fontSize: TextUnit, modifier: Modifier = Modifier) {
+    val author = item.author?.trim()?.takeIf { it.isNotEmpty() }
+    val date = cardDate(item.publishedAt) ?: item.year?.toString()
+    val hasStructured = item.author != null || item.views != null || item.publishedAt != null
+
+    if (!hasStructured) {
+        val fallback = listOfNotNull(
+            item.year?.toString(),
+            item.subtitle?.takeIf { it.isNotBlank() && !it.equals(item.title, ignoreCase = true) },
+        ).joinToString(" · ").takeIf { it.isNotBlank() }
+        if (fallback != null) {
+            Text(
+                text = fallback,
+                style = WeftType.Mono.copy(fontSize = fontSize),
+                color = WeftColors.TextSecondary.copy(alpha = 0.75f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = modifier,
+            )
+        }
+        return
+    }
+
+    if (author == null && date == null) return
+
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (author != null) {
+            Text(
+                text = author,
+                style = WeftType.Label.copy(fontSize = fontSize),
+                color = WeftColors.TextSecondary.copy(alpha = 0.9f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+        }
+        if (author != null && date != null) {
+            Text(
+                text = "·",
+                style = WeftType.Mono.copy(fontSize = fontSize),
+                color = WeftColors.TextSecondary.copy(alpha = 0.5f),
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+        if (date != null) {
+            Text(
+                text = date,
+                style = WeftType.Mono.copy(fontSize = fontSize),
+                color = WeftColors.TextSecondary.copy(alpha = 0.7f),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** 后端日期可能是 `yyyy-MM-dd` 或带时间/斜杠；统一截成年月日，认不出就返回 null（回退年份）。 */
+private fun cardDate(raw: String?): String? {
+    val d = raw?.trim()
+        ?.substringBefore('T')
+        ?.substringBefore(' ')
+        ?.replace('/', '-')
+        .orEmpty()
+    return if (d.length >= 10 && d[4] == '-' && d[7] == '-') d.take(10) else null
 }
 
 @Composable

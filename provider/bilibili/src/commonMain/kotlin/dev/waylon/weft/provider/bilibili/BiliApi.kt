@@ -675,6 +675,7 @@ internal class BiliApi(private val http: WeftHttp) {
                 views = (node["stat"] as? JsonObject)?.long("view"),
                 category = node.string("tname"),
                 pubYear = node.long("pubdate")?.let { epochToYear(it) },
+                pubDate = node.long("pubdate")?.let { isoDate(it) },
                 cid = node.long("cid"),
             )
         }
@@ -763,6 +764,7 @@ internal class BiliApi(private val http: WeftHttp) {
                 views = (node["cnt_info"] as? JsonObject)?.long("play"),
                 category = null,
                 pubYear = node.long("pubtime")?.let { epochToYear(it) },
+                pubDate = node.long("pubtime")?.let { isoDate(it) },
                 cid = null,
                 parts = (node.int("page") ?: node.int("videos"))?.takeIf { it > 1 },
             )
@@ -911,6 +913,7 @@ internal class BiliApi(private val http: WeftHttp) {
                 views = (node["stat"] as? JsonObject)?.long("view"),
                 category = node.string("tname"),
                 pubYear = node.long("pubdate")?.let { epochToYear(it) },
+                pubDate = node.long("pubdate")?.let { isoDate(it) },
                 cid = node.long("cid"),
                 progressSec = node.int("progress"),
                 parts = node.int("videos")?.takeIf { it > 1 },
@@ -1245,11 +1248,17 @@ internal class BiliApi(private val http: WeftHttp) {
                 aid = node.long("aid") ?: node.long("id"),
                 title = node.string("title").orEmpty().replace("<em class=\"keyword\">", "").replace("</em>", ""),
                 cover = node.string("pic").normalizeImageUrl(),
-                owner = (node["owner"] as? JsonObject)?.string("name").orEmpty(),
+                // UP 主字段随端点不同：热门 / 排行 / 历史在 owner.name，
+                // 搜索 data.result 直接给顶层 author（字符串）。两个都认，否则搜索卡片只剩日期。
+                owner = (node["owner"] as? JsonObject)?.string("name")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: node.string("author").orEmpty(),
                 durationSec = parseDuration(node.string("duration")),
-                views = (node["stat"] as? JsonObject)?.long("view"),
+                // 播放量同理：热门在 stat.view，搜索在顶层 play（数字或数字字符串）。
+                views = (node["stat"] as? JsonObject)?.long("view") ?: node.long("play"),
                 category = node.string("tname"),
                 pubYear = node.long("pubdate")?.let { epochToYear(it) },
+                pubDate = node.long("pubdate")?.let { isoDate(it) },
                 cid = node.long("cid"),
                 progressSec = node.int("progress"),
                 parts = node.int("videos")?.takeIf { it > 1 },

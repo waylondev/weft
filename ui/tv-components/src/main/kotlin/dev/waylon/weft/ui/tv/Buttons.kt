@@ -193,6 +193,8 @@ fun KeywordChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    /** 自定义前置内容（如站点徽标）；非空时替代 [icon]。 */
+    leading: (@Composable () -> Unit)? = null,
     focusRequester: FocusRequester? = null,
     /** 选中态由应用自己的筛选状态驱动，不依赖系统焦点（遥控器上焦点只有一个）。 */
     forceFocused: Boolean = false,
@@ -246,13 +248,17 @@ fun KeywordChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            icon?.let {
-                Icon(
-                    imageVector = it,
-                    contentDescription = null,
-                    tint = if (active) WeftColors.Accent else WeftColors.TextSecondary,
-                    modifier = Modifier.size(17.dp),
-                )
+            if (leading != null) {
+                leading()
+            } else {
+                icon?.let {
+                    Icon(
+                        imageVector = it,
+                        contentDescription = null,
+                        tint = if (active) WeftColors.Accent else WeftColors.TextSecondary,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
             }
             Text(
                 text = text,

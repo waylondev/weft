@@ -266,6 +266,10 @@ class BiliProvider(
 
     override val displayName: String = "哔哩哔哩"
 
+    override val loginHint: String =
+        "登录后可同步哔哩哔哩收藏夹、稍后再看与观看历史，并支持点赞。" +
+            "当前版本播放最高 720P，大会员画质暂不支持，本应用不会绕过平台限制。"
+
     override val capabilities: Set<Capability> =
         setOf(
             Capability.FEED,
@@ -698,9 +702,10 @@ class BiliProvider(
         return MediaItem(
             id = MediaId(this.id, video.bvid),
             title = video.title,
-            subtitle = listOfNotNull(video.owner.takeIf { it.isNotBlank() }, viewsLabel(video.views))
-                .joinToString(" · ")
-                .takeIf { it.isNotBlank() },
+            // 作者 / 播放 / 日期走结构化字段，由卡片统一排版；不再拼进 subtitle 造成重复。
+            author = video.owner.takeIf { it.isNotBlank() },
+            views = video.views,
+            publishedAt = video.pubDate,
             posterUrl = video.cover,
             backdropUrl = video.cover,
             year = video.pubYear,

@@ -41,12 +41,13 @@ import dev.waylon.weft.ui.tv.WeftButton
 @Composable
 fun SettingsScreen(
     vm: SettingsViewModel,
-    onOpenAccount: () -> Unit = {},
+    onOpenAccount: (String) -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
     onOpenAi: () -> Unit = {},
     onOpenSources: () -> Unit = {},
 ) {
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val accountSources by vm.accountSources.collectAsStateWithLifecycle()
 
     Column(
         modifier = Modifier
@@ -106,12 +107,24 @@ fun SettingsScreen(
         Spacer(Modifier.height(34.dp))
         Text("账号", style = WeftType.Title, color = WeftColors.TextPrimary)
         Spacer(Modifier.height(12.dp))
-        SettingRow(
-            title = "哔哩哔哩 · 扫码登录",
-            description = "电视上没法打字：手机扫一扫把登录态带过来，同步收藏夹、稍后再看与观看历史",
-            value = if (settings.providerSessions.containsKey("bili")) "已登录" else "未登录",
-            onClick = onOpenAccount,
-        )
+        if (accountSources.isEmpty()) {
+            // 没有任何源提供登录能力时只给说明，不摆一个点了没反应的假入口。
+            Text(
+                "当前视频源暂不支持登录；不登录也能看全部内容，后续接入支持账号的站点会在这里出现。",
+                style = WeftType.Body,
+                color = WeftColors.TextDisabled,
+            )
+        } else {
+            accountSources.forEachIndexed { index, source ->
+                if (index > 0) Spacer(Modifier.height(14.dp))
+                SettingRow(
+                    title = "${source.name} · 扫码登录",
+                    description = "电视上没法打字：手机扫一扫把登录态带过来，凭证只存在本机；云端能力以「我的库」为准",
+                    value = if (source.loggedIn) "已登录" else "未登录",
+                    onClick = { onOpenAccount(source.id) },
+                )
+            }
+        }
 
         Spacer(Modifier.height(34.dp))
         Text("AI 助手", style = WeftType.Title, color = WeftColors.TextPrimary)

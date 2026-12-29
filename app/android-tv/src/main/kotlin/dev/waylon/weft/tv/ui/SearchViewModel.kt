@@ -10,6 +10,7 @@ import dev.waylon.weft.core.model.Capability
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.provider.FilterableSearch
 import dev.waylon.weft.core.provider.ProviderHub
+import dev.waylon.weft.core.provider.SearchDiscovery
 import dev.waylon.weft.core.provider.SearchFilter
 import dev.waylon.weft.core.provider.SearchSort
 import dev.waylon.weft.core.store.WeftStore
@@ -19,6 +20,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import dev.waylon.weft.tv.diag.Diag
@@ -51,8 +54,6 @@ class SearchViewModel(
         val results: List<MediaItem> = emptyList(),
         val searched: Boolean = false,
         val error: String? = null,
-        /** 当前已加载结果里各源的条数，用于源分段上的数字；是"这一页/已翻页"的分布，不是全量总数。 */
-        val sourceCounts: Map<String, Int> = emptyMap(),
         /** 各源热搜词，按源顺序合并去重；空表示当前没有可用源提供热搜。 */
         val hot: List<String> = emptyList(),
         val hotLoading: Boolean = false,
@@ -60,11 +61,13 @@ class SearchViewModel(
         /** 还有下一页：全部模式由各源 nextPage 聚合（任一源没到底就算有）；单源模式是该源自己的游标。 */
         val hasMore: Boolean = false,
         val loadingMore: Boolean = false,
+        /** 分页加载更多失败：列表底部给「点击重试」，不弹框、不占顶部工具条。 */
+        val loadMoreError: Boolean = false,
         val page: Int = 1,
         /** 可搜索的源（已启用且声明 SEARCH），按源注册顺序；范围分段只列这些。 */
         val scopes: List<SearchScopeOption> = emptyList(),
-        /** 搜索范围：null = 全部源；否则是单个 providerId。切换会按新范围重新搜索，不是本地过滤。 */
-        val sourceFilter: String? = null,
+        /** 当前站点 providerId。搜索/排序时长/热搜都只属于这一个源；切站是显式换源，不做跨源融合。 */
+        val sourceFilter: String = "",
         /** AI 解析出的结构约束。null 表示这次是关键词搜索，没有 AI 参与。 */
         val aiIntent: SearchIntent? = null,
         /** AI 参与了但没解析成功，已回退成按原句搜索。 */
@@ -75,53 +78,26 @@ class SearchViewModel(
         val aiAvailable: Boolean = false,
         /** 本次查询实际送去检索的词（AI 改写后可能与输入框不同）。 */
         val effectiveQuery: String = "",
-        /** 服务端约束：时长档位与排序。改它等于换一次查询，所以会重新搜。 */
+        /** 服务端约束：时长区间档与排序。改它等于换一次查询，所以会重新搜。 */
         val filter: SearchFilter = SearchFilter.Default,
-        /** 结果里有多少条真的落在时长上限内（服务端只有粗档位，本地再精确数一遍）。 */
-        val withinDuration: Int = 0,
     ) {
         /** 归一到界面上真正要画的那批。范围过滤已在请求层完成（单源独立搜索），这里只落 AI 约束。 */
         val visible: List<MediaItem>
             get() = IntentFilter.apply(results, aiIntent)
 
         /**
-         * 排序 / 时长这类服务端筛选只在「当前结果来自单一可筛选源」时出现：
-         * - 明确选中某个源：该源支持才显示（真实的 A站不支持，就不摆点了没反应的选项）；
-         * - 全部源：只有当可搜索源本身就只有一个（聚合即单源）时才显示。
-         *
-         * 多源聚合时不摆 B站专属筛选：同一结果流里只有 B站被排序 / 过滤、其他源原样混入，
-         * 口径不一致，还会让多源应用看起来只围着 B站转。
+         * 排序 / 时长这类服务端筛选只在「当前站点支持」时出现：
+         * 真实的 A站不支持，就不摆点了没反应的选项。单源搜索后口径天然一致，
+         * 不再有「同一结果流里只有一个源被筛选」的问题。
          */
         val filterSupported: Boolean
-            get() {
-                val scope = sourceFilter
-                return if (scope != null) {
-                    scopes.firstOrNull { it.id == scope }?.filterable == true
-                } else {
-                    scopes.size == 1 && scopes.first().filterable
-                }
-            }
+            get() = scopes.firstOrNull { it.id == sourceFilter }?.filterable == true
 
         /** 「20 分钟以内 · 动画」这类约束摘要，没有约束时为 null。 */
         val aiSummary: String? get() = IntentFilter.describe(aiIntent)
 
-        /**
-         * 已生效筛选的一句话：「番剧 · 最多播放 · 10 分内」，没有条件时为空串。
-         * 结果头、空态、筛选按钮共用这一份：以前三处各拼一次，改文案必然漏一处。
-         */
-        val filterSummary: String
-            get() = buildList {
-                // 排序不写进摘要：它有自己常驻的一行 chip，再写进空态文案是同一件事说两遍。
-                filter.maxDurationSec?.let { sec ->
-                    DURATION_CHOICES.firstOrNull { it.first == sec }?.second?.let(::add)
-                }
-            }.joinToString(" · ")
-
         /** 筛选把结果筛空了：这时空态要给的是「放宽条件」，不是「换个词」。 */
         val blockedByFilter: Boolean get() = !filter.isDefault
-
-        /** 结果来自几个源——用来告诉用户「跨源」不是文案，是真的合并过。 */
-        val sourceCount: Int get() = results.map { it.id.providerId }.distinct().size
     }
 
     /**
@@ -146,35 +122,64 @@ class SearchViewModel(
 
     private val sourceOrder: List<String> = hub.descriptors().map { it.id }
 
-    /** 可搜索源：已启用、声明 SEARCH，按源注册顺序。分段条与单源搜索都以它为准。 */
+    /**
+     * 每个源各自记住排序 / 时长档位。
+     *
+     * A站这类不支持服务端筛选的源恒为 [SearchFilter.Default]；从 B站切过去时不能把
+     * B站的时长区间档带过去（筛选行都隐藏了，后台却带着参数、还挂着时长摘要），
+     * 切回 B站再恢复它上次选的档位。
+     */
+    private val filtersBySource = HashMap<String, SearchFilter>()
+
+    /** 可搜索源：已启用、声明 SEARCH，按源注册顺序。单源搜索、筛选能力与热搜都以它为准。 */
     private val searchableScopes: List<SearchScopeOption> = hub.active()
         .filter { Capability.SEARCH in it.capabilities }
         .sortedBy { provider -> sourceOrder.indexOf(provider.id).let { if (it < 0) Int.MAX_VALUE else it } }
         .map { SearchScopeOption(it.id, it.displayName, it is FilterableSearch) }
 
-    /** 上次的搜索范围只在首次加载设置时恢复一次，之后由用户操作驱动。 */
-    private var scopeRestored = false
-
     init {
-        _state.update { it.copy(scopes = searchableScopes) }
+        val initialScope = searchableScopes.firstOrNull()?.id.orEmpty()
+        _state.update { it.copy(scopes = searchableScopes, sourceFilter = initialScope) }
+        loadHotFor(initialScope)
+        // 当前站点与首页共享、跨会话记忆：首页左上角切站写同一个设置，
+        // 两个常驻 VM 通过 store 流互相同步；从未选过（null）时不覆盖默认第一个源。
+        viewModelScope.launch {
+            store.settings
+                .map { it.searchScopeProvider }
+                .distinctUntilChanged()
+                .collect { saved ->
+                    val id = saved?.takeIf { candidate -> searchableScopes.any { it.id == candidate } }
+                        ?: return@collect
+                    switchScope(id, persist = false)
+                }
+        }
         refreshSuggestions()
     }
 
     /**
-     * 切换搜索范围。
+     * 切换当前搜索站点（首页左上角全局站点切换器走这里；搜索页本身不再放切换入口）。
      *
      * 这不是本地过滤：选某个源后按该源独立搜索、独立分页（[ProviderHub.searchIn]），
-     * 否则只能看到跨源聚合页里的几条、也翻不到该源的底。范围会持久化，下次进来保持。
-     * 已有检索词时立即按新范围重搜；输入框为空时只切换，等用户输入。
+     * 否则只能看到跨源聚合页里的几条、也翻不到该源的底。选择会持久化，首页与下次进入共享。
+     * 已有检索词时立即按新站点重搜；输入框为空时只切换，等用户输入。
      *
-     * 切源是一次全新查询：立刻清空旧源结果并进入加载态。否则新源慢 / 失败 / 被取消时，
+     * 切站是一次全新查询：立刻清空旧源结果并进入加载态。否则新源慢 / 失败 / 被取消时，
      * 墙上还挂着上一个源的卡片，用户会以为"点了没反应、还是那些结果"（真机复现）。
      */
-    fun setScope(providerId: String?) {
-        if (_state.value.sourceFilter == providerId) return
-        Diag.log("search", "setScope -> $providerId")
-        _state.update { it.copy(sourceFilter = providerId) }
-        viewModelScope.launch { store.setSearchScope(providerId) }
+    fun setScope(providerId: String) = switchScope(providerId, persist = true)
+
+    /**
+     * @param persist 用户主动切换为 true：写回设置；由 store 流回灌的外部切换为 false，避免重复写。
+     */
+    private fun switchScope(providerId: String, persist: Boolean) {
+        if (providerId == _state.value.sourceFilter) return
+        if (searchableScopes.none { it.id == providerId }) return
+        Diag.log("search", "setScope -> $providerId persist=$persist")
+        // 切站同时切换该源自己的筛选条件：不可筛选源拿到 Default，可筛选源恢复其上次档位。
+        val targetFilter = filtersBySource[providerId] ?: SearchFilter.Default
+        _state.update { it.copy(sourceFilter = providerId, filter = targetFilter) }
+        if (persist) viewModelScope.launch { store.setSearchScope(providerId) }
+        loadHotFor(providerId)
         val query = _state.value.effectiveQuery.ifBlank { _state.value.query.trim() }
         if (query.isNotBlank()) {
             searchJob?.cancel()
@@ -186,38 +191,36 @@ class SearchViewModel(
                     results = emptyList(),
                     hasMore = false,
                     page = 1,
-                    sourceCounts = emptyMap(),
                 )
             }
             searchJob = viewModelScope.launch { submit(query, keepResults = false) }
         }
     }
 
-    /** 进页面先拉最近搜索（本地、瞬时）与热搜（网络、可失败），两者互不阻塞。 */
+    /** 热搜只取当前站点；该源不支持热搜时给空列表，不做跨源聚合。 */
+    private var hotJob: Job? = null
+    private fun loadHotFor(providerId: String) {
+        hotJob?.cancel()
+        hotJob = viewModelScope.launch {
+            _state.update { it.copy(hotLoading = true) }
+            val hot = runCatching {
+                (hub.provider(providerId) as? SearchDiscovery)?.hotKeywords(12)
+            }.getOrNull().orEmpty()
+            _state.update { it.copy(hot = hot, hotLoading = false) }
+        }
+    }
+
+    /** 进页面先拉最近搜索（本地、瞬时）；热搜由 [loadHotFor] 按当前站点加载。 */
     fun refreshSuggestions() {
         viewModelScope.launch {
             store.load()
             val settings = store.settings.value
-            val recent = settings.recentSearches
-            // 配置可能在设置页刚改过，每次进页面都重新判定入口是否出现
-            val savedScope = if (!scopeRestored) {
-                scopeRestored = true
-                settings.searchScopeProvider?.takeIf { id -> searchableScopes.any { it.id == id } }
-            } else {
-                null
-            }
             _state.update {
                 it.copy(
-                    recent = recent,
+                    recent = settings.recentSearches,
                     aiAvailable = ai?.available == true,
-                    sourceFilter = savedScope ?: it.sourceFilter,
                 )
             }
-        }
-        viewModelScope.launch {
-            _state.update { it.copy(hotLoading = true) }
-            val hot = runCatching { hub.hotKeywords(limit = 12) }.getOrElse { emptyList() }
-            _state.update { it.copy(hot = hot, hotLoading = false) }
         }
     }
 
@@ -234,7 +237,6 @@ class SearchViewModel(
                     error = null,
                     hasMore = false,
                     page = 1,
-                    sourceCounts = emptyMap(),
                 )
             }
             return
@@ -247,11 +249,19 @@ class SearchViewModel(
     }
 
     fun submitQuery() {
-        val query = _state.value.query
+        val query = _state.value.query.trim()
         if (query.isBlank()) return
-        searchJob?.cancel()
-        // 手动回车视为「我要按关键词搜」，把上一轮的 AI 约束清掉
+        val s = _state.value
+        // 手动回车的固定副作用：清掉上一轮 AI 约束。AI 的秒级时长是本地过滤，
+        // 清掉后同一批网络结果直接放开，不必为此重发一次请求。
         _state.update { it.copy(aiIntent = null, aiFallback = false, aiLoading = false) }
+        // 同词结果已在墙上、也不在加载：遥控器回车 / IME 搜索键的重复触发不再发网络请求。
+        // B站搜索对短时间重复请求很敏感（会回 v_voucher 软风控），而全新提交还会先清空旧结果，
+        // 于是「第一次其实搜到了，再按一次搜索反而整页报错」。
+        val sameWordOnWall = s.results.isNotEmpty() &&
+            !s.loading && !s.refreshing && s.effectiveQuery == query
+        if (sameWordOnWall) return
+        searchJob?.cancel()
         _submitSeq.value++
         searchJob = viewModelScope.launch { submit(query) }
     }
@@ -274,18 +284,13 @@ class SearchViewModel(
             _state.update { it.copy(aiLoading = true, error = null, aiFallback = false) }
             val intent = runCatching { parser.parse(raw) }.getOrNull()?.takeIf { it.isUsable }
             val query = intent?.keywords ?: raw
-            // AI 抽出的时长上限同时交给服务端：粗筛在服务端起效，本地再精修一次
-            val filter = SearchFilter(
-                maxDurationSec = intent?.maxDurationSec ?: _state.value.filter.maxDurationSec,
-                sort = _state.value.filter.sort,
-            )
+            // AI 的秒级时长约束只交给 IntentFilter 在本地精确过滤；用户手动选的排序原样保留。
             _state.update {
                 it.copy(
                     aiLoading = false,
                     aiIntent = intent,
                     aiFallback = intent == null,
                     searched = true,
-                    filter = filter,
                 )
             }
             // 加载 / 错误 / 源计数 / 最近搜索统一走 submit；最近词记用户原句，不记 AI 改写词。
@@ -293,41 +298,31 @@ class SearchViewModel(
         }
     }
 
-    /**
-     * 改时长档位。有上限就等于筛过一遍，所以直接重搜——
-     * 不能只在本地过滤已有结果：一页只有二十条，本地筛完可能只剩三条，
-     * 而服务端能给出整整一页符合条件的。
-     */
-    fun setDuration(maxSec: Int?) {
-        Diag.log("search", "setDuration=$maxSec")
-        val next = _state.value.filter.copy(maxDurationSec = maxSec)
-        if (next == _state.value.filter) return
-        _state.update { it.copy(filter = next) }
-        resubmit()
-    }
-
     fun setSort(sort: SearchSort) {
         Diag.log("search", "setSort=$sort")
         val next = _state.value.filter.copy(sort = sort)
         if (next == _state.value.filter) return
-        _state.update { it.copy(filter = next) }
+        commitFilter(next)
         resubmit()
     }
 
-    /** 空结果页「清除筛选并重搜」：排序 / 时长一次复位，只发一次请求。 */
+    /** 空结果页「清除筛选并重搜」：排序复位为综合，只发一次请求。 */
     fun resetFilters() {
-        val next = _state.value.filter.copy(
-            sort = SearchSort.Relevance,
-            maxDurationSec = null,
-        )
+        val next = _state.value.filter.copy(sort = SearchSort.Relevance)
         if (next == _state.value.filter) return
-        _state.update { it.copy(filter = next) }
+        commitFilter(next)
         resubmit()
+    }
+
+    /** 提交当前源的筛选条件，并按源记住，切走再切回不丢。 */
+    private fun commitFilter(next: SearchFilter) {
+        _state.update { it.copy(filter = next) }
+        filtersBySource[_state.value.sourceFilter] = next
     }
 
     /**
-     * 改筛选（排序 / 分区 / 时长）后的重搜：用当前实际检索词，没有就退回输入框内容。
-     * 保留墙上旧结果并走 [refreshing]：筛选行不被销毁，遥控器焦点不会跳到左侧导航。
+     * 改筛选（排序 / 分区）后的重搜：用当前实际检索词，没有就退回输入框内容。
+     * 保留墙上旧结果并走 [refreshing]：排序控件不被销毁，遥控器焦点不会跳到左侧导航。
      */
     private fun resubmit() {
         val state = _state.value
@@ -368,7 +363,6 @@ class SearchViewModel(
                 error = null,
                 hasMore = false,
                 page = 1,
-                sourceCounts = emptyMap(),
             )
         }
     }
@@ -396,16 +390,20 @@ class SearchViewModel(
         val query = snapshot.effectiveQuery.ifBlank { snapshot.query.trim() }
         if (query.isBlank()) return
         viewModelScope.launch {
-            _state.update { it.copy(loadingMore = true) }
+            _state.update { it.copy(loadingMore = true, loadMoreError = false) }
             try {
                 val next = fetchPage(query, snapshot.page + 1, snapshot.filter)
                 _state.update { current ->
                     val merged = (current.results + next.items).distinctBy { it.id.toString() }
+                    // 上游忽略页码、整页都是已见过的内容：再翻只会重复，直接判到底，
+                    // 不拿「还有 hasMore」去无限请求同一批；不分页的源由 hasMore=false 兜底。
+                    val duplicated = merged.size == current.results.size
                     current.copy(
                         loadingMore = false,
+                        loadMoreError = false,
+                        error = null,
                         results = merged,
-                        sourceCounts = countBySource(merged),
-                        hasMore = next.hasMore,
+                        hasMore = if (duplicated) false else next.hasMore,
                         page = current.page + 1,
                     )
                 }
@@ -414,33 +412,20 @@ class SearchViewModel(
                 _state.update { it.copy(loadingMore = false) }
                 throw cancel
             } catch (error: Throwable) {
-                _state.update { it.copy(loadingMore = false) }
+                // 不静默吞掉：列表底部给「点击重试」；TV 上滚到底也会自动再试一次。
+                _state.update { it.copy(loadingMore = false, loadMoreError = true) }
             }
         }
     }
 
-    /** 结果里有多少条落在时长上限内；时长未知的条目算满足（不知道就不冤枉它）。 */
-    private fun countWithin(items: List<MediaItem>, filter: SearchFilter): Int {
-        val limit = filter.maxDurationSec ?: return items.size
-        return items.count { item ->
-            val sec = (item.durationMs ?: 0) / 1000
-            sec <= 0 || sec <= limit
-        }
-    }
-
     /**
-     * 按当前搜索范围取一页：单源走该源自己的分页；全部源走跨源聚合。
+     * 按当前站点取一页：始终走该源自己的搜索与分页（[ProviderHub.searchIn]）。
      *
-     * 多源聚合时强制用 [SearchFilter.Default]：排序 / 时长是 B站这类可筛选源的服务端能力，
-     * 把它发给聚合查询只会让其中一个源被筛选、其他源原样返回，同一结果流口径不一致。
-     * 只有「全部源」但实际仅一个可搜索源时，聚合就是单源，筛选照常下发。
+     * 不做跨源融合：各源页码游标不同步（如 A站搜索上游不分页），融合会让「50 条就到底」、
+     * 排序/时长只作用于一个源、风控互相拖累。用户要换源就显式切站，口径清晰。
      */
-    private suspend fun fetchPage(query: String, page: Int, filter: SearchFilter): ProviderHub.SearchPage {
-        val scope = _state.value.sourceFilter
-        if (scope != null) return hub.searchIn(scope, query, page, filter)
-        val singleFilterable = _state.value.scopes.size == 1 && _state.value.scopes.first().filterable
-        return hub.searchPaged(query, page, if (singleFilterable) filter else SearchFilter.Default)
-    }
+    private suspend fun fetchPage(query: String, page: Int, filter: SearchFilter): ProviderHub.SearchPage =
+        hub.searchIn(_state.value.sourceFilter, query, page, filter)
 
     /**
      * 第一页查询。
@@ -454,10 +439,14 @@ class SearchViewModel(
         keepResults: Boolean = false,
         recentKeyword: String? = null,
     ) {
-        val keep = keepResults && _state.value.results.isNotEmpty()
-        Diag.log("search", "submit scope=${_state.value.sourceFilter} q=$query keep=$keep")
+        val snapshot = _state.value
+        // 防抖自动搜与随后的回车 / 点词可能用同一个词各发一次。第二次虽是全新提交，
+        // 但墙上已有同词结果时不清空、走后台刷新；即便这次撞上风控，catch 也保留旧结果。
+        val sameKeyword = snapshot.results.isNotEmpty() && snapshot.effectiveQuery == query
+        val keep = (keepResults || sameKeyword) && snapshot.results.isNotEmpty()
+        Diag.log("search", "submit scope=${_state.value.sourceFilter} q=$query keep=$keep same=$sameKeyword")
         if (keep) {
-            _state.update { it.copy(refreshing = true, error = null) }
+            _state.update { it.copy(refreshing = true, error = null, loadMoreError = false) }
         } else {
             _state.update {
                 it.copy(
@@ -465,10 +454,10 @@ class SearchViewModel(
                     refreshing = false,
                     searched = true,
                     error = null,
+                    loadMoreError = false,
                     results = emptyList(),
                     hasMore = false,
                     page = 1,
-                    sourceCounts = emptyMap(),
                 )
             }
         }
@@ -484,11 +473,8 @@ class SearchViewModel(
                     hasMore = page.hasMore,
                     page = 1,
                     error = null,
+                    loadMoreError = false,
                     effectiveQuery = query,
-                    // 改档位重搜也走这条路，所以这里必须一起算：
-                    // 只在 AI 那支更新的话，用户改完档位看到的还是上一轮的数字
-                    withinDuration = countWithin(page.items, filter),
-                    sourceCounts = countBySource(page.items),
                 )
             }
             // 只有真搜出东西才记进最近搜索：打错字留下的垃圾词不该反复出现
@@ -514,22 +500,10 @@ class SearchViewModel(
                         loading = false,
                         refreshing = false,
                         results = emptyList(),
-                        sourceCounts = emptyMap(),
                         error = message,
                     )
                 }
             }
         }
-    }
-
-    /** 当前结果按源统计条数，顺序跟随源注册顺序；没有结果的源不出现在 map 里。 */
-    private fun countBySource(items: List<MediaItem>): Map<String, Int> {
-        val counts = LinkedHashMap<String, Int>()
-        sourceOrder.forEach { counts[it] = 0 }
-        items.forEach { item ->
-            val id = item.id.providerId
-            counts[id] = (counts[id] ?: 0) + 1
-        }
-        return counts.filterValues { it > 0 }
     }
 }

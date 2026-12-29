@@ -48,7 +48,11 @@ class BiliRelatedTest {
         assertTrue(first.title.isNotBlank())
         assertTrue(first.posterUrl.orEmpty().startsWith("https://"), "封面升级成 https")
         assertTrue((first.durationMs ?: 0) > 0, "时长用于卡片上的角标")
-        assertTrue(first.subtitle.orEmpty().contains("·"), "副标题应包含 UP 主或播放量")
+        // 作者 / 播放量走结构化字段，由卡片统一排版；不再拼进 subtitle。
+        assertTrue(
+            first.author?.isNotBlank() == true || (first.views ?: 0L) > 0,
+            "作者或播放量应被解析出来，实际 author=${first.author} views=${first.views}",
+        )
     }
 
     @Test

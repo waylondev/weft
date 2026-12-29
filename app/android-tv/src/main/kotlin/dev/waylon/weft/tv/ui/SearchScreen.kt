@@ -2,6 +2,7 @@ package dev.waylon.weft.tv.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,14 +14,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -59,9 +60,9 @@ import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.EmptyPane
 import dev.waylon.weft.ui.tv.ErrorPane
+import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.FocusOnReady
 import dev.waylon.weft.ui.tv.InputMode
-import dev.waylon.weft.ui.tv.KeywordChip
 import dev.waylon.weft.ui.tv.LoadingPane
 import dev.waylon.weft.ui.tv.LocalInputMode
 import dev.waylon.weft.ui.tv.MetaChip
@@ -81,18 +82,6 @@ internal fun FocusRequester.focusAfterDispatch() {
 
 
 /**
- * 时长档位与 B 站服务端一致（10 / 30 / 60 分钟），保证筛选真的能落到请求上。
- *
- * 标签刻意短：面板一行只有 ~750dp 放四个 chip，写成「10 分钟内」时
- * 第四个在 1080p 上会被面板右缘切掉一半（真机截图复现），看起来像坏了。
- */
-internal val DURATION_CHOICES = listOf(
-    600 to "10分内",
-    1_800 to "30分内",
-    3_600 to "60分内",
-)
-
-/**
  * 搜索页。
  *
  * 排版顺序是按「用户愿意付出的操作成本」排的：
@@ -103,13 +92,16 @@ internal val DURATION_CHOICES = listOf(
 fun SearchScreen(
     vm: SearchViewModel,
     onOpen: (MediaItem) -> Unit,
-    /** 再点一次「搜索」= 回顶（结果墙滚到中间时尤其需要）。 */
+    /** 首页搜索入口每次点击递增：回到输入/发现态并把结果墙滚回顶部。 */
     reselectTick: Int = 0,
     /** 「一句话片单」：不知道搜什么的时候，按场景描述让 AI 拆词。 */
     onOpenPlan: () -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val submitSeq by vm.submitSeq.collectAsStateWithLifecycle()
+    // 当前站点由首页左上角的全局切换器决定，搜索页只读、不再提供切换；
+    // 这里只把名字放进占位提示，让用户知道这一搜是在哪个站。
+    val currentSourceName = state.scopes.firstOrNull { it.id == state.sourceFilter }?.name.orEmpty()
     val keyboard = LocalSoftwareKeyboardController.current
     var boxFocused by remember { mutableStateOf(false) }
     var fieldFocused by remember { mutableStateOf(false) }
@@ -117,7 +109,11 @@ fun SearchScreen(
     // 结果墙的滚动位置由 VM 持有：从详情返回时停在原处，而不是回到第一个结果
     val gridState = vm.gridState
     LaunchedEffect(reselectTick) {
-        if (reselectTick > 0) runCatching { gridState.scrollToItem(0) }
+        if (reselectTick > 0) {
+            // 首页搜索入口：清掉上一轮结果/加载/分页状态，回到最近+热搜发现页。
+            vm.clearQuery()
+            runCatching { gridState.scrollToItem(0) }
+        }
     }
 
     // 返回键只管「回上一页」，不再兼职"清空关键词"。
@@ -135,7 +131,7 @@ fun SearchScreen(
     var typing by remember { mutableStateOf(false) }
     val inputBoxRequester = remember { FocusRequester() }
     val inputRequester = remember { FocusRequester() }
-    // 筛选行第一枚 chip（排序「综合」）：源分段 ↓、结果墙 ↑ 的共同落点。
+    // 排序第一枚（「综合」）：搜索框按 →、结果墙 / 空错态动作按 ↑ 落到这里。
     val filterFirstRequester = remember { FocusRequester() }
     val gridRequester = remember { FocusRequester() }
     // 搜索后无结果时，错误页「重试」/ 空态「清除筛选」等主动作按钮的焦点锚点。
@@ -144,19 +140,10 @@ fun SearchScreen(
     // 最近搜索和热搜是两个不同的词区，必须各用一个 requester：同一个 FocusRequester 不能同时绑两个节点。
     val recentRequester = remember { FocusRequester() }
     val hotRequester = remember { FocusRequester() }
-    // 源范围分段：第一个是「全部源」，其后每个可搜索源一枚，requester 与选项一一对齐。
-    val scopeRequesters = remember(state.scopes.size) {
-        List(state.scopes.size + 1) { FocusRequester() }
-    }
-    val scopeOptions = remember(state.scopes) { listOf<String?>(null) + state.scopes.map { it.id } }
-    val selectedScopeIndex = scopeOptions.indexOf(state.sourceFilter).coerceAtLeast(0)
     var submitFocusTick: Int by remember { mutableIntStateOf(0) }
 
     val focusInput: () -> Unit = {
         (if (keyInput) inputBoxRequester else inputRequester).focusAfterDispatch()
-    }
-    val focusSelectedScope: () -> Unit = {
-        scopeRequesters.getOrNull(selectedScopeIndex)?.focusAfterDispatch()
     }
     // 搜索后无结果时，错误页「重试」或空态「清除筛选 / 按原话重搜」是否在屏上。
     // 与结果区 when 分支里按钮的有无保持一致：方向键必须能落到它们，不能在空/错态死掉。
@@ -165,24 +152,20 @@ fun SearchScreen(
         (state.blockedByFilter || state.aiIntent != null)
     val hasStateAction = hasErrorAction || hasEmptyAction
 
-    // 从源分段（或单源时从输入框）进入内容区的统一落点：
-    // 常驻筛选行 → 结果墙 → 空/错态主动作 → 未搜索的最近/热搜；都没有就回输入框改词。
+    // 从输入框按「下」进入内容区：有结果先到结果墙，空/错态先到主动作，
+    // 都没有时（如空结果且可排序）落到排序；未搜索则进最近/热搜词区。
     val focusIntoContent: () -> Unit = {
         when {
-            state.searched && state.filterSupported -> filterFirstRequester.focusAfterDispatch()
             state.results.isNotEmpty() -> gridRequester.focusAfterDispatch()
             state.searched && hasStateAction -> stateActionRequester.focusAfterDispatch()
+            state.searched && state.filterSupported -> filterFirstRequester.focusAfterDispatch()
             state.searched -> focusInput()
             state.recent.isNotEmpty() -> recentRequester.focusAfterDispatch()
             else -> hotRequester.focusAfterDispatch()
         }
     }
-    // 输入框按「下」：先进源分段（最外层的范围选择）；只有一个源时直接进内容区。
-    val focusBelowInput: () -> Unit = {
-        if (state.scopes.size > 1) focusSelectedScope() else focusIntoContent()
-    }
-    // 源分段按「下」：进入内容区（筛选行 / 结果墙 / 空错态动作 / 词区）。
-    val focusFromScopeDown: () -> Unit = focusIntoContent
+    // 输入框按「下」直接进内容区：当前站点已在首页最外层选定，搜索页不再放站点切换。
+    val focusBelowInput: () -> Unit = focusIntoContent
     // 筛选行按「下」：有结果进结果墙；空/错态去主动作按钮；没有可去的就回输入框。
     val focusFromFilterDown: () -> Unit = {
         when {
@@ -191,21 +174,15 @@ fun SearchScreen(
             else -> focusInput()
         }
     }
-    // 空/错态动作按钮按「上」：先回筛选行（若有），再回源分段，单源则回输入框。
+    // 空/错态动作按钮按「上」：有排序先回排序，否则回搜索框。
     val focusFromStateAction: () -> Unit = {
-        when {
-            state.filterSupported -> filterFirstRequester.focusAfterDispatch()
-            state.scopes.size > 1 -> focusSelectedScope()
-            else -> focusInput()
-        }
+        if (state.filterSupported) filterFirstRequester.focusAfterDispatch()
+        else focusInput()
     }
-    // 结果墙第一行按「上」：有筛选行（单源可筛选）先回筛选行，否则回源分段；只有一个源时回输入框。
+    // 结果墙第一行按「上」：有排序先回排序（排序再 ↑ 回搜索框），否则直接回搜索框。
     val focusFromGridUp: () -> Unit = {
-        when {
-            state.results.isNotEmpty() && state.filterSupported -> filterFirstRequester.focusAfterDispatch()
-            state.scopes.size > 1 -> focusSelectedScope()
-            else -> focusInput()
-        }
+        if (state.results.isNotEmpty() && state.filterSupported) filterFirstRequester.focusAfterDispatch()
+        else focusInput()
     }
 
     // 进页面不抢输入框：BasicTextField 一拿到焦点就弹软键盘，手机横屏直接吃掉半屏，
@@ -242,8 +219,8 @@ fun SearchScreen(
         if (state.results.isNotEmpty()) {
             submitFocusTick++ // 结果墙换了一批，FocusOnReady 重算落点
         } else {
-            // 空结果 / 失败时墙不存在：焦点别留在已卸载的词区，回到源分段这一可控行。
-            focusSelectedScope()
+            // 空结果 / 失败时墙不存在：焦点别留在已卸载的词区，落到筛选行 / 主动作 / 搜索框。
+            focusIntoContent()
         }
     }
 
@@ -271,9 +248,13 @@ fun SearchScreen(
         val compact = state.results.isNotEmpty()
         Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
 
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
+                .weight(1f)
                 .height(if (state.results.isNotEmpty()) 46.dp else 58.dp)
                 .border(
                     width = if (inputFocused) 2.dp else 1.dp,
@@ -304,6 +285,15 @@ fun SearchScreen(
                                         focusBelowInput()
                                         true
                                     }
+                                    // 排序与搜索框同行：右键直接落到排序首项（仅排序可见时）。
+                                    Key.DirectionRight -> {
+                                        if (state.searched && state.filterSupported) {
+                                            filterFirstRequester.focusAfterDispatch()
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
                                     else -> false
                                 }
                             }
@@ -321,7 +311,8 @@ fun SearchScreen(
                 Box(Modifier.padding(start = 12.dp).weight(1f)) {
                     if (state.query.isEmpty()) {
                         Text(
-                            "输入片名，例如 三体 / big buck",
+                            if (currentSourceName.isBlank()) "搜索片名、UP 主或频道"
+                            else "在$currentSourceName 搜索，例如 三体",
                             style = WeftType.Body.copy(fontSize = 19.sp),
                             color = WeftColors.TextDisabled,
                         )
@@ -348,7 +339,7 @@ fun SearchScreen(
                             .onPreviewKeyEvent { event ->
                                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                 when (event.key) {
-                                    // 输入框 → 筛选条 / 发现区，由我们自己握手，不让焦点跑回导航
+                                    // 输入框 → 结果墙 / 发现区，由我们自己握手，不让焦点跑回导航
                                     Key.DirectionDown -> {
                                         keyboard?.hide()
                                         typing = false
@@ -372,50 +363,67 @@ fun SearchScreen(
                     )
                 }
                 if (state.query.isNotEmpty()) {
-                    // 取消搜索比「删二十个字」便宜得多，必须给一个一按到底的出口
-                    Spacer(Modifier.width(12.dp))
-                    KeywordChip(text = "清除", onClick = vm::clearQuery)
+                    // 取消搜索比「删二十个字」便宜得多，必须给一个一按到底的出口。
+                    // 用 34dp 纯图标圆钮而不是文字胶囊：它在搜索框内部，不能和右侧排序抢宽度。
+                    var clearFocused by remember { mutableStateOf(false) }
+                    Spacer(Modifier.width(8.dp))
+                    FocusableSurface(
+                        onClick = vm::clearQuery,
+                        shape = RoundedCornerShape(50),
+                        focusScale = 1.05f,
+                        glow = false,
+                        chrome = false,
+                        onFocused = { clearFocused = it },
+                        modifier = Modifier
+                            .size(34.dp)
+                            .then(
+                                if (clearFocused) {
+                                    Modifier.border(2.dp, WeftColors.Accent, RoundedCornerShape(50))
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .background(
+                                if (clearFocused) {
+                                    WeftColors.Accent.copy(alpha = 0.16f)
+                                } else {
+                                    WeftColors.TextSecondary.copy(alpha = 0.12f)
+                                },
+                                RoundedCornerShape(50),
+                            ),
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "清除搜索内容",
+                                tint = if (clearFocused) WeftColors.Accent else WeftColors.TextSecondary,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // 搜索范围放在最外层：搜索前就能选「全部 / 某个源」。选单源是该源真搜索、独立分页，
-        // 不是在混合结果里本地过滤。只有一个可搜索源时这行是噪音，隐藏。
-        if (state.scopes.size > 1) {
-            Spacer(Modifier.height(10.dp))
-            ScopeSegmentBar(
-                scopes = state.scopes,
-                selectedId = state.sourceFilter,
-                requesters = scopeRequesters,
-                counts = state.sourceCounts,
-                total = state.results.size,
-                onSelect = vm::setScope,
-                onUp = focusInput,
-                onDown = focusFromScopeDown,
-            )
+            // 排序和搜索框同一行右侧，只在当前源支持服务端排序（如哔哩哔哩）且搜过后出现；
+            // A站这类不支持的源不显示，也不摆点了没反应的选项。
+            if (state.searched && state.filterSupported) {
+                Spacer(Modifier.width(12.dp))
+                SortSegmented(
+                    state = state,
+                    vm = vm,
+                    firstRequester = filterFirstRequester,
+                    onUp = focusInput,
+                    onDown = focusFromFilterDown,
+                    onLeftBoundary = focusInput,
+                )
+            }
         }
 
-        // 排序 / 时长只在「单一可筛选源」（如哔哩哔哩）搜过后常驻一行，改一项立即重搜。
-        // 多源聚合、以及 A站这类不支持服务端筛选的单源不显示：避免同一结果流里只有一个源被筛，
-        // 也避免摆出点了没反应的分区 / 排序。
-        if (state.searched && state.filterSupported) {
-            Spacer(Modifier.height(8.dp))
-            SearchFilterBar(
-                state = state,
-                vm = vm,
-                firstRequester = filterFirstRequester,
-                onUpToScope = {
-                    if (state.scopes.size > 1) focusSelectedScope() else focusInput()
-                },
-                onDown = focusFromFilterDown,
-            )
-        }
-
-        // AI 两个入口只在「还没搜」的空态出现：搜出结果后正文是结果墙，
-        // 这两行会把头部撑掉半屏，卡片标题被挤到屏幕外（真机 6 列时实测）。
-        if (!state.searched) {
-            // 一句话片单：不依赖 AI 也可以进（进去会告诉你去哪配置），
-            // 因为"不知道搜什么"本身就是搜索页最常见的起点。
+        // AI 入口只在「已配置并启用 AI」且「还没搜」的空态出现：未配置时根本用不了，
+        // 不显示按钮，也不让用户点进去再看「去配置」。搜出结果后正文是结果墙，同样不占头部。
+        if (!state.searched && state.aiAvailable) {
+            // 一句话片单：不知道搜什么时，按场景让 AI 拆词。
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 WeftButton(
@@ -426,30 +434,21 @@ fun SearchScreen(
                 )
                 Spacer(Modifier.width(14.dp))
                 Text(
-                    text = "不想打关键词？说个场景，让它拆成几组检索词",
+                    text = "说个场景，自动拆成搜索词",
                     style = WeftType.Body,
                     color = WeftColors.TextDisabled,
                 )
             }
 
-            // AI 入口：配好 AI 且输入框里真的有话才出现。位置紧贴输入框——它是"另一种提交方式"，
-            // 不是另一个页面；输入框空时它按下去什么也不会发生，就不该出现在那儿。
-            if (state.aiAvailable && state.query.isNotBlank()) {
-                Spacer(Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    WeftButton(
-                        text = if (state.aiLoading) "正在理解…" else "AI 理解这句话",
-                        icon = Icons.Rounded.AutoAwesome,
-                        tone = ButtonTone.Ghost,
-                        onClick = vm::submitWithAi,
-                    )
-                    Spacer(Modifier.width(14.dp))
-                    Text(
-                        text = "把「给四岁孩子看二十分钟以内的动画」这类人话翻成检索",
-                        style = WeftType.Body,
-                        color = WeftColors.TextDisabled,
-                    )
-                }
+            // 输入了内容时，额外给出「AI 理解这句话」作为另一种提交方式；输入框为空时不显示。
+            if (state.query.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                WeftButton(
+                    text = if (state.aiLoading) "正在理解…" else "AI 理解这句话",
+                    icon = Icons.Rounded.AutoAwesome,
+                    tone = ButtonTone.Ghost,
+                    onClick = vm::submitWithAi,
+                )
             }
         }
 
@@ -470,13 +469,13 @@ fun SearchScreen(
         if (state.aiFallback) {
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "这次没理解好，已按你原话搜索",
+                text = "AI 没听懂，已按原话搜索",
                 style = WeftType.Body,
                 color = WeftColors.TextSecondary,
             )
         }
 
-        Spacer(Modifier.height(if (state.results.isNotEmpty()) 12.dp else 24.dp))
+        Spacer(Modifier.height(if (state.results.isNotEmpty()) 12.dp else 16.dp))
 
         // 错误 / 空态的主动作按钮按「上」回到筛选行或源分段，避免焦点停在页面中部出不来。
         val actionUpModifier = Modifier.onPreviewKeyEvent { event ->
@@ -488,142 +487,108 @@ fun SearchScreen(
             }
         }
 
-        when {
-            // 失败且没有旧结果：整页错误 + 重试。有旧结果时不进这里，墙上继续看，错误条在筛选行。
-            state.error != null && state.results.isEmpty() ->
-                Box(actionUpModifier) {
-                    ErrorPane(
-                        message = state.error.orEmpty(),
-                        onRetry = vm::submitQuery,
-                        actionFocusRequester = stateActionRequester,
+        // 头部（输入框 / 站点 / 筛选两行 / AI 行）高度固定，结果区吃掉剩余高度。
+        // 错误 / 空 / 加载态在这个有界区域内居中；内容超高时可滚动，绝不把文案和按钮压成一条线。
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                // 失败且没有旧结果：整页错误 + 重试。有旧结果时不进这里，墙上继续看，错误条在筛选行。
+                state.error != null && state.results.isEmpty() ->
+                    StateCenterScroll(actionUpModifier) {
+                        ErrorPane(
+                            message = state.error.orEmpty(),
+                            onRetry = vm::submitQuery,
+                            actionFocusRequester = stateActionRequester,
+                            compact = true,
+                        )
+                    }
+
+                // 首次搜索 / 换词 / 切源：结果已清空，整页加载。改筛选走 refreshing，结果墙不卸载。
+                state.loading && state.results.isEmpty() -> LoadingPane(
+                    label = "正在搜索「${state.scopes.firstOrNull { it.id == state.sourceFilter }?.name.orEmpty()}」…",
+                )
+
+                // 有结果（含改筛选后台刷新中、刷新失败但保留旧结果）：结果墙常驻，焦点不丢。
+                state.results.isNotEmpty() -> ResultsBlock(
+                    vm = vm,
+                    state = state,
+                    onOpen = onOpen,
+                    gridState = gridState,
+                    gridRequester = gridRequester,
+                    onGridUp = focusFromGridUp,
+                )
+
+                state.searched -> StateCenterScroll(actionUpModifier) {
+                    EmptyPane(
+                        // 1080p 上非紧凑版上下留白 52dp + 72dp 图标，带按钮时会把人顶到屏幕外，
+                        // 用户只看到一句"没有找到"、找不到出口。结果区空态一律用紧凑版。
+                        compact = true,
+                        title = "没有找到「${state.effectiveQuery.ifBlank { state.query.trim() }}」",
+                        // 被筛选筛空的时候，让人「换个说法」是在帮倒忙：词没错，条件太紧。
+                        hint = when {
+                            state.blockedByFilter -> "筛选条件太紧，放宽后再试。"
+                            state.aiIntent != null -> "AI 改写的词没搜到，可按原话重搜。"
+                            else -> "换个关键词试试。"
+                        },
+                        // 空态里的动作以前挂在 EmptyPane 外面，被 52dp 的上下留白顶到屏幕外，
+                        // 用户只看到一句话、找不到出口。EmptyPane 自带 action 槽位，用它。
+                        action = when {
+                            state.blockedByFilter -> {
+                                {
+                                    WeftButton(
+                                        text = "清除筛选",
+                                        tone = ButtonTone.Ghost,
+                                        onClick = vm::resetFilters,
+                                        focusRequester = stateActionRequester,
+                                    )
+                                }
+                            }
+                            state.aiIntent != null -> {
+                                {
+                                    WeftButton(
+                                        text = "按我原话重搜",
+                                        tone = ButtonTone.Ghost,
+                                        onClick = vm::retryWithoutAi,
+                                        focusRequester = stateActionRequester,
+                                    )
+                                }
+                            }
+                            else -> null
+                        },
                     )
                 }
 
-            // 首次搜索 / 换词 / 切源：结果已清空，整页加载。改筛选走 refreshing，结果墙不卸载。
-            state.loading && state.results.isEmpty() -> LoadingPane(
-                label = if (state.sourceFilter == null) {
-                    "正在搜索所有源…"
-                } else {
-                    "正在搜索「${state.scopes.firstOrNull { it.id == state.sourceFilter }?.name ?: ""}」…"
-                },
-            )
-
-            // 有结果（含改筛选后台刷新中、刷新失败但保留旧结果）：结果墙常驻，焦点不丢。
-            state.results.isNotEmpty() -> ResultsBlock(
-                vm = vm,
-                state = state,
-                onOpen = onOpen,
-                gridState = gridState,
-                gridRequester = gridRequester,
-                onGridUp = focusFromGridUp,
-            )
-
-            state.searched -> Box(actionUpModifier) {
-                EmptyPane(
-                    // 1080p 上非紧凑版上下留白 52dp + 72dp 图标，带按钮时会把人顶到屏幕外，
-                    // 用户只看到一句"没有找到"、找不到出口。结果区空态一律用紧凑版。
-                    compact = true,
-                    title = "没有找到「${state.effectiveQuery.ifBlank { state.query.trim() }}」",
-                    // 被筛选筛空的时候，让人「换个说法」是在帮倒忙：词没错，条件太紧。
-                    hint = when {
-                        state.blockedByFilter -> "词没错，是「${state.filterSummary}」这个条件太紧——放宽它就能看到结果。"
-                        state.aiIntent != null -> "AI 改写过的词可能搜不到东西：可以按你原话再搜一次。"
-                        else -> "换个说法试试，或到「源管理」多启用几个源——搜索会同时问遍所有已启用的源。"
-                    },
-                    // 空态里的动作以前挂在 EmptyPane 外面，被 52dp 的上下留白顶到屏幕外，
-                    // 用户只看到一句话、找不到出口。EmptyPane 自带 action 槽位，用它。
-                    action = when {
-                        state.blockedByFilter -> {
-                            {
-                                WeftButton(
-                                    text = "清除筛选并重搜",
-                                    tone = ButtonTone.Ghost,
-                                    onClick = vm::resetFilters,
-                                    focusRequester = stateActionRequester,
-                                )
-                            }
-                        }
-                        state.aiIntent != null -> {
-                            {
-                                WeftButton(
-                                    text = "按我原话重搜",
-                                    tone = ButtonTone.Ghost,
-                                    onClick = vm::retryWithoutAi,
-                                    focusRequester = stateActionRequester,
-                                )
-                            }
-                        }
-                        else -> null
-                    },
+                else -> DiscoveryPane(
+                    recent = state.recent,
+                    hot = state.hot,
+                    hotLoading = state.hotLoading,
+                    onPick = vm::useKeyword,
+                    onClearRecent = vm::clearRecent,
+                    recentFocus = recentRequester,
+                    hotFocus = hotRequester,
+                    onUpToInput = focusInput,
                 )
             }
-
-            else -> DiscoveryPane(
-                recent = state.recent,
-                hot = state.hot,
-                hotLoading = state.hotLoading,
-                onPick = vm::useKeyword,
-                onClearRecent = vm::clearRecent,
-                recentFocus = recentRequester,
-                hotFocus = hotRequester,
-            )
         }
     }
 }
 
 /**
- * 搜索框下的常驻范围分段：全部源 + 每个可搜索源。
- *
- * 搜索前就能选；选中单源后走该源独立搜索与分页，而不是在跨源聚合结果里本地过滤。
- * 上下键在分段与输入框、结果墙/词区之间闭环，左右交给 LazyRow 自身的焦点遍历。
+ * 结果区里的错误 / 空态容器：在有界高度内居中；内容（图标 + 文案 + 按钮）超高时整列可滚动，
+ * 而不是被父约束压成 0 高度——横屏电视高度有限，紧凑筛选条出现后剩余空间尤其紧。
+ * [modifier] 用来挂方向键焦点桥（上键回到筛选行 / 搜索框）。
  */
 @Composable
-private fun ScopeSegmentBar(
-    scopes: List<SearchScopeOption>,
-    selectedId: String?,
-    requesters: List<FocusRequester>,
-    /** 当前已加载结果里各源条数；单源模式只有当前源有值。 */
-    counts: Map<String, Int>,
-    /** 全部模式下的结果总数，显示在「全部源」上。 */
-    total: Int,
-    onSelect: (String?) -> Unit,
-    onUp: () -> Unit,
-    onDown: () -> Unit,
+private fun StateCenterScroll(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
 ) {
-    val options = remember(scopes) { listOf<String?>(null) + scopes.map { it.id } }
-    val selectedIndex = options.indexOf(selectedId).coerceAtLeast(0)
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (event.key) {
-                    Key.DirectionUp -> {
-                        onUp()
-                        true
-                    }
-                    Key.DirectionDown -> {
-                        onDown()
-                        true
-                    }
-                    else -> false
-                }
-            },
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        itemsIndexed(options) { index, id ->
-            val base = if (id == null) "全部源" else scopes.first { it.id == id }.name
-            // 全部源只在全部模式标总数；各源标当前已加载条数（0 不显示，避免"0 条"误导）。
-            val count = when {
-                id == null -> if (selectedId == null && total > 0) total else null
-                else -> counts[id]?.takeIf { it > 0 }
-            }
-            KeywordChip(
-                text = if (count != null) "$base $count" else base,
-                forceFocused = index == selectedIndex,
-                focusRequester = requesters.getOrNull(index),
-                onClick = { onSelect(id) },
-            )
-        }
+        content()
     }
 }

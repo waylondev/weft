@@ -28,7 +28,7 @@ object DeepLink {
             "library" -> listOf(Destination.Mine, Destination.Library)
             "sources" -> listOf(Destination.Sources)
             "settings" -> listOf(Destination.Settings)
-            "account", "login" -> listOf(Destination.Settings, Destination.Account)
+            "account", "login" -> listOf(Destination.Settings, Destination.Account())
             "ai" -> listOf(Destination.Settings, Destination.Ai)
             "diagnostics", "diag" -> listOf(Destination.Settings, Destination.Diagnostics)
             "detail" -> listOf(Destination.Home, Destination.Detail(mediaId(arg)))

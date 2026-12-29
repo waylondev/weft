@@ -231,7 +231,9 @@ class AcFunProvider(
     private fun AcFunCard.toItem() = MediaItem(
         id = MediaId(providerId = this@AcFunProvider.id, value = id),
         title = title,
-        subtitle = author?.let { name -> channel?.let { "$name · $it" } ?: name } ?: channel,
+        // 作者 / 播放走结构化字段；频道名已作为封面角标，不再拼进副标题。
+        author = author,
+        views = views,
         posterUrl = cover,
         durationMs = durationMs,
         badge = channel,

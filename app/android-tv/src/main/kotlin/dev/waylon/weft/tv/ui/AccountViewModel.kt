@@ -21,12 +21,17 @@ class AccountViewModel(
     private val store: WeftStore,
     /** 当前支持登录的源；没有这样的源时为 null（界面给一句说明，不是崩溃）。 */
     private val account: AccountProvider?,
+    /** 源展示名（如「哔哩哔哩」）：所有文案按它生成，宿主不写死任何站点。 */
+    val providerName: String,
 ) : ViewModel() {
+
+    /** 源自带的能力 / 限制说明；为空时界面用中立通用文案，不替它承诺功能。 */
+    val loginHint: String? = account?.loginHint
 
     data class UiState(
         val generating: Boolean = true,
         val qrContent: String? = null,
-        val status: String = "正在向哔哩哔哩申请二维码",
+        val status: String = "正在准备二维码…",
         val tone: Tone = Tone.Info,
         val user: AccountProvider.User? = null,
         /** 凭证已经拿到就算登录成功：nav 偶发失败不该把已登录的用户打回扫码页。 */
@@ -87,7 +92,7 @@ class AccountViewModel(
         pollJob?.cancel()
         viewModelScope.launch {
             if (gen != generation) return@launch
-            _state.value = UiState(generating = true, status = "正在向哔哩哔哩申请二维码")
+            _state.value = UiState(generating = true, status = "正在向$providerName 申请二维码")
             val ticket = runCatching { account.qrTicket() }.getOrElse { error ->
                 if (gen != generation) return@launch
                 _state.value = UiState(
@@ -105,7 +110,7 @@ class AccountViewModel(
                 status = if (auto) {
                     "上一张过期了，这是新的一张，请扫这张"
                 } else {
-                    "用哔哩哔哩手机客户端扫左侧二维码"
+                    "打开$providerName 手机客户端，扫描左侧二维码"
                 },
                 tone = Tone.Info,
             )
@@ -131,8 +136,7 @@ class AccountViewModel(
                         val me = account.me()
                         _state.value = UiState(
                             generating = false,
-                            status = me?.let { "已登录为 ${it.name}，可回到「我的库」看稍后再看" }
-                                ?: "登录成功，可在「我的库」查看云端收藏与历史",
+                            status = me?.let { "已登录为 ${it.name}" } ?: "登录成功",
                             tone = Tone.Ok,
                             user = me,
                             loggedIn = true,
@@ -194,7 +198,7 @@ class AccountViewModel(
                     is AccountProvider.QrState.Unknown -> {
                         Diag.log("auth", "poll 返回未知码 ${result.code}")
                         _state.update {
-                            it.copy(status = "哔哩哔哩返回了异常状态（${result.code}），点「重新获取」再试", tone = Tone.Warn)
+                            it.copy(status = "$providerName 返回了异常状态（${result.code}），点「重新获取」再试", tone = Tone.Warn)
                         }
                         return@launch
                     }

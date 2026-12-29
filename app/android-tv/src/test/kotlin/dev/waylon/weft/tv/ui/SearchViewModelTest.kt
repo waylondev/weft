@@ -56,10 +56,14 @@ class SearchViewModelTest {
         private val fail: Boolean = false,
         private val perPage: Int = 2,
         private val totalPages: Int = 1,
+        private val repeatIgnoredPage: Boolean = false,
     ) : VideoProvider, FilterableSearch {
 
         override val displayName: String = "假源"
         override val capabilities: Set<Capability> = setOf(Capability.FEED, Capability.SEARCH)
+
+        /** 非空时，页码达到该值的请求直接失败（模拟首屏成功、翻页失败）。 */
+        var failFromPage: Int? = null
 
         val calls = mutableListOf<Pair<String, SearchFilter>>()
 
@@ -73,15 +77,19 @@ class SearchViewModelTest {
         private fun answer(query: String, page: Int, filter: SearchFilter): FeedPage {
             calls += query to filter
             if (fail) error("上游炸了")
+            if (failFromPage != null && page >= failFromPage!!) error("第 $page 页加载失败")
+            // 模拟上游忽略页码：无论请求第几页都返回同一批 id，却仍声称还有下一页。
+            val effectivePage = if (repeatIgnoredPage) 1 else page
             val items = (1..perPage).map { index ->
                 MediaItem(
-                    id = MediaId(id, "$query-$page-$index"),
-                    title = "$query 第 $page 页第 $index 条",
+                    id = MediaId(id, "$query-$effectivePage-$index"),
+                    title = "$query 第 $effectivePage 页第 $index 条",
                     // 一半十分钟内、一半一小时外，用来验证本地精筛那条
                     durationMs = if (index % 2 == 0) 20 * 60_000L else 90 * 60_000L,
                 )
             }
-            return FeedPage(items, nextPage = if (page < totalPages) page + 1 else null)
+            val hasNext = if (repeatIgnoredPage) true else page < totalPages
+            return FeedPage(items, nextPage = if (hasNext) page + 1 else null)
         }
 
         override suspend fun detail(id: MediaId): MediaDetail = MediaDetail(id = id, title = id.value)
@@ -166,12 +174,11 @@ class SearchViewModelTest {
         assertTrue(vm.state.value.aiIntent != null)
         assertFalse(vm.state.value.aiFallback)
 
-        // 只发一次检索，且带上从人话里抽出来的时长
+        // 只发一次检索；秒级时长只由本地 IntentFilter 精确过滤，不进服务端参数
         assertEquals(1, provider.calls.size)
         assertEquals("喵星人", provider.calls.single().first)
-        assertEquals(1_200, provider.calls.single().second.maxDurationSec)
         assertEquals(2, vm.state.value.results.size, "结果条数不该因为筛选被截断")
-        // 一页两条，一条 20 分钟落在 1200 秒内
+        // 一页两条，一条 20 分钟落在 1200 秒内，本地过滤后只剩它
         assertEquals(1, vm.state.value.visible.size)
     }
 
@@ -214,7 +221,7 @@ class SearchViewModelTest {
         vm.onQueryChange("猫")
         vm.submitWithAi()
         advanceUntilIdle()
-        assertEquals(600, vm.state.value.filter.maxDurationSec)
+        assertEquals(600, vm.state.value.aiIntent?.maxDurationSec)
 
         vm.submitQuery()
         advanceUntilIdle()
@@ -224,7 +231,7 @@ class SearchViewModelTest {
     // --- 筛选 ---------------------------------------------------------------
 
     @Test
-    fun `changing duration refetches instead of filtering locally`() = runTest(dispatcher) {
+    fun `changing sort refetches with the new order`() = runTest(dispatcher) {
         val provider = RecordingProvider(perPage = 2)
         val (vm, _) = viewModel(provider)
         advanceUntilIdle()
@@ -233,17 +240,16 @@ class SearchViewModelTest {
         advanceUntilIdle()
         assertEquals(1, provider.calls.size)
 
-        vm.setDuration(1_200)
+        vm.setSort(dev.waylon.weft.core.provider.SearchSort.Views)
         advanceUntilIdle()
 
-        assertEquals(2, provider.calls.size, "改档位必须重发请求，本地筛不出一整页")
-        assertEquals(1_200, provider.calls.last().second.maxDurationSec)
+        assertEquals(2, provider.calls.size, "改排序必须重发请求，顺序由服务端给出")
+        assertEquals(dev.waylon.weft.core.provider.SearchSort.Views, provider.calls.last().second.sort)
         assertEquals("纪录片", provider.calls.last().first, "重搜用实际检索词，不回退成空")
-        assertEquals(1, vm.state.value.withinDuration, "两条里只有 20 分钟那条满足")
     }
 
     @Test
-    fun `setting the same filter twice does not refetch`() = runTest(dispatcher) {
+    fun `setting the same sort twice does not refetch`() = runTest(dispatcher) {
         val provider = RecordingProvider()
         val (vm, _) = viewModel(provider)
         advanceUntilIdle()
@@ -251,34 +257,43 @@ class SearchViewModelTest {
         advanceUntilIdle()
         val before = provider.calls.size
 
-        vm.setDuration(null)
+        vm.setSort(dev.waylon.weft.core.provider.SearchSort.Relevance)
         advanceUntilIdle()
         assertEquals(before, provider.calls.size, "没变化就别浪费一次请求")
     }
 
     @Test
-    fun `aggregate scope hides filters and never carries a single source filter`() = runTest(dispatcher) {
+    fun `sort row follows the selected source capability`() = runTest(dispatcher) {
         val bili = RecordingProvider(id = "bili")
-        val acfun = RecordingProvider(id = "acfun")
-        val (vm, _) = viewModelWith(listOf(bili, acfun))
+        val acfun = PlainProvider(id = "acfun")
+        val (vm, _) = viewModelWithProviders(listOf(bili, acfun))
         advanceUntilIdle()
 
-        // 先在 B站单源把时长筛上，确认单源下筛选确实下发
-        vm.setScope("bili")
-        advanceUntilIdle()
+        // 默认落在第一个可搜索源 B站：可排序，排序条件真实下发
+        assertEquals("bili", vm.state.value.sourceFilter)
+        assertTrue(vm.state.value.filterSupported)
         vm.useKeyword("猫")
         advanceUntilIdle()
-        vm.setDuration(1_200)
+        vm.setSort(dev.waylon.weft.core.provider.SearchSort.Views)
         advanceUntilIdle()
-        assertEquals(1_200, bili.calls.last().second.maxDurationSec)
-        assertTrue(vm.state.value.filterSupported, "单个可筛选源要显示筛选行")
+        assertEquals(dev.waylon.weft.core.provider.SearchSort.Views, bili.calls.last().second.sort)
 
-        // 回到全部源：多源聚合必须回到默认筛选，不能让 B站的时长条件只作用于其中一个源
-        vm.setScope(null)
+        // 切到不支持服务端筛选的 A站：排序隐藏、条件复位，切站带当前词对 A站走无筛选搜索
+        val biliCallsBeforeSwitch = bili.calls.size
+        vm.setScope("acfun")
         advanceUntilIdle()
-        assertFalse(vm.state.value.filterSupported, "多源聚合不显示 B站专属筛选")
-        assertEquals(SearchFilter.Default, bili.calls.last().second)
+        assertFalse(vm.state.value.filterSupported, "不可筛选源不该显示排序")
+        assertEquals(SearchFilter.Default, vm.state.value.filter, "A站不该继承 B站的排序")
+        assertEquals(1, acfun.calls.size, "切站应带当前词重新搜索 A站")
         assertEquals(SearchFilter.Default, acfun.calls.last().second)
+        assertEquals(biliCallsBeforeSwitch, bili.calls.size, "切到 A站后不再请求 B站")
+
+        // 切回 B站：排序回来，之前的排序条件仍作用于 B站
+        vm.setScope("bili")
+        advanceUntilIdle()
+        assertTrue(vm.state.value.filterSupported)
+        assertEquals(dev.waylon.weft.core.provider.SearchSort.Views, vm.state.value.filter.sort)
+        assertEquals(dev.waylon.weft.core.provider.SearchSort.Views, bili.calls.last().second.sort)
     }
 
     @Test
@@ -290,7 +305,7 @@ class SearchViewModelTest {
         vm.useKeyword("猫")
         advanceUntilIdle()
 
-        assertFalse(vm.state.value.filterSupported, "不支持排序 / 时长的源不该摆出筛选")
+        assertFalse(vm.state.value.filterSupported, "不支持排序的源不该摆出排序控件")
         assertEquals(1, plain.calls.size)
         assertEquals(SearchFilter.Default, plain.calls.single().second)
     }
@@ -338,7 +353,7 @@ class SearchViewModelTest {
     }
 
     @Test
-    fun `changing the duration after an ai search also keeps the rewritten query`() = runTest(dispatcher) {
+    fun `changing the sort after an ai search also keeps the rewritten query`() = runTest(dispatcher) {
         val provider = RecordingProvider()
         val (vm, _) = viewModel(provider, FakeParser(SearchIntent(keywords = "纪录片", maxDurationSec = 1_200)))
         advanceUntilIdle()
@@ -351,7 +366,12 @@ class SearchViewModelTest {
         advanceUntilIdle()
 
         assertEquals("纪录片", provider.calls.last().first, "改排序也不能退回原话")
-        assertEquals(1_200, provider.calls.last().second.maxDurationSec, "AI 抽出来的时长不该被改排序清掉")
+        assertEquals(
+            dev.waylon.weft.core.provider.SearchSort.Latest,
+            provider.calls.last().second.sort,
+            "排序要真的下发到服务端",
+        )
+        assertEquals(1_200, vm.state.value.aiIntent?.maxDurationSec, "AI 的秒级时长由本地持有，改排序不该清掉它")
     }
 
     @Test
@@ -365,6 +385,57 @@ class SearchViewModelTest {
         vm.loadMore()
         advanceUntilIdle()
         assertEquals(before, provider.calls.size)
+    }
+
+    @Test
+    fun `load more stops when upstream keeps returning the same page`() = runTest(dispatcher) {
+        // 上游忽略页码：每一页都返回第 1 页那两条，却一直声称还有下一页。
+        val provider = RecordingProvider(perPage = 2, repeatIgnoredPage = true)
+        val (vm, _) = viewModel(provider)
+        advanceUntilIdle()
+        vm.useKeyword("动画")
+        advanceUntilIdle()
+        assertEquals(2, vm.state.value.results.size)
+        assertTrue(vm.state.value.hasMore)
+
+        vm.loadMore()
+        advanceUntilIdle()
+
+        assertEquals(2, vm.state.value.results.size, "重复页不能追加出重复卡片")
+        assertFalse(
+            vm.state.value.hasMore,
+            "整页没有新 id 必须诚实到底，不能被上游的 hasMore 带着无限翻",
+        )
+        assertFalse(vm.state.value.loadMoreError)
+        val callsAfterStop = provider.calls.size
+        vm.loadMore()
+        advanceUntilIdle()
+        assertEquals(callsAfterStop, provider.calls.size, "到底后不应再发请求")
+    }
+
+    @Test
+    fun `failed load more keeps results and can be retried`() = runTest(dispatcher) {
+        val provider = RecordingProvider(perPage = 2, totalPages = 2)
+        provider.failFromPage = 2
+        val (vm, _) = viewModel(provider)
+        advanceUntilIdle()
+        vm.useKeyword("动画")
+        advanceUntilIdle()
+        assertEquals(2, vm.state.value.results.size)
+        assertTrue(vm.state.value.hasMore)
+
+        vm.loadMore()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.loadMoreError, "分页失败要在列表底部给重试，不能静默吞掉")
+        assertEquals(2, vm.state.value.results.size, "失败不能清空已经加载的结果")
+        assertTrue(vm.state.value.hasMore, "失败后仍可重试同一页，hasMore 不能丢")
+
+        provider.failFromPage = null
+        vm.loadMore()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.loadMoreError)
+        assertEquals(4, vm.state.value.results.size)
+        assertFalse(vm.state.value.hasMore)
     }
 
     // --- 错误与最近搜索 ------------------------------------------------------
@@ -402,6 +473,12 @@ class SearchViewModelTest {
         providers: List<RecordingProvider>,
         store: WeftStore = store(),
         parser: IntentParser? = null,
+    ): Pair<SearchViewModel, WeftStore> = viewModelWithProviders(providers, store, parser)
+
+    private fun viewModelWithProviders(
+        providers: List<VideoProvider>,
+        store: WeftStore = store(),
+        parser: IntentParser? = null,
     ): Pair<SearchViewModel, WeftStore> {
         val hub = ProviderHub(providers, enabledIds = { providers.map { it.id }.toSet() })
         return SearchViewModel(hub, store, parser) to store
@@ -414,27 +491,24 @@ class SearchViewModelTest {
         val (vm, _) = viewModelWith(listOf(bili, acfun))
         advanceUntilIdle()
 
-        // 默认「全部源」：两个源都查，结果合并，hasMore 取各源之或（B站还有第二页）
+        // 默认当前站点是第一个源 B站：只查 B站，不做跨源融合
         vm.useKeyword("猫")
         advanceUntilIdle()
         assertEquals(1, bili.calls.size)
-        assertEquals(1, acfun.calls.size)
-        assertEquals(5, vm.state.value.results.size)
+        assertEquals(0, acfun.calls.size)
+        assertEquals(2, vm.state.value.results.size)
         assertTrue(vm.state.value.hasMore)
-        assertEquals(2, vm.state.value.sourceCounts["bili"], "全部模式要给出各源当前条数")
-        assertEquals(3, vm.state.value.sourceCounts["acfun"])
 
-        // 选 A站：不是本地过滤，而是只对 A站 重新发起一次独立搜索
+        // 切到 A站：不是本地过滤，而是只对 A站 重新发起一次独立搜索，分页游标属于 A站
         vm.setScope("acfun")
         advanceUntilIdle()
         assertEquals(1, bili.calls.size, "切到 A站后不该再请求 B站")
-        assertEquals(2, acfun.calls.size, "A站要按自己的分页重新搜一次")
+        assertEquals(1, acfun.calls.size)
         assertEquals(3, vm.state.value.results.size)
         assertTrue(vm.state.value.results.all { it.id.providerId == "acfun" })
-        assertEquals(mapOf("acfun" to 3), vm.state.value.sourceCounts, "单源模式只统计当前源")
         assertFalse(vm.state.value.hasMore, "A站只有一页，到底就是 false，不能沿用 B站的 hasMore")
 
-        // 切回 B站：拿到 B站第一页，分页游标重新属于 B站
+        // 切回 B站：重新拿 B站第一页，分页游标重新属于 B站
         vm.setScope("bili")
         advanceUntilIdle()
         assertEquals(2, bili.calls.size)
@@ -453,14 +527,6 @@ class SearchViewModelTest {
             "单源翻页同样不能追加重复卡片",
         )
         assertFalse(vm.state.value.hasMore)
-
-        // 回到全部源：两个源重新一起查
-        val biliBeforeAll = bili.calls.size
-        val acfunBeforeAll = acfun.calls.size
-        vm.setScope(null)
-        advanceUntilIdle()
-        assertEquals(biliBeforeAll + 1, bili.calls.size)
-        assertEquals(acfunBeforeAll + 1, acfun.calls.size)
     }
 
     @Test
@@ -489,14 +555,15 @@ class SearchViewModelTest {
         val firstStore = WeftStore(path, nowMs = { 0L })
         val (vm1, _) = viewModelWith(listOf(bili, acfun), store = firstStore)
         advanceUntilIdle()
-        vm1.setScope("bili")
+        // 选一个非默认源：默认源 bili 与初始值相同会被幂等短路，这里要验证的是「用户切换被记住」
+        vm1.setScope("acfun")
         advanceUntilIdle()
-        assertEquals("bili", firstStore.settings.value.searchScopeProvider)
+        assertEquals("acfun", firstStore.settings.value.searchScopeProvider)
 
         // 用同一磁盘目录新建 store + VM，模拟下次进入搜索页
         val secondStore = WeftStore(path, nowMs = { 0L })
         val (vm2, _) = viewModelWith(listOf(bili, acfun), store = secondStore)
         advanceUntilIdle()
-        assertEquals("bili", vm2.state.value.sourceFilter)
+        assertEquals("acfun", vm2.state.value.sourceFilter)
     }
 }

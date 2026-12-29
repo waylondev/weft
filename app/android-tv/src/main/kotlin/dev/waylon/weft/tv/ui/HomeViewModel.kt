@@ -60,6 +60,11 @@ class HomeViewModel(
         val hotKey: String = "",
         /** 源的显示名（源 id → 名字）：分区行按源分组，分组要人话。 */
         val sourceNames: Map<String, String> = emptyMap(),
+        /**
+         * 当前站点（providerId）。首页分区、左上角源切换器与搜索页共用同一个持久化设置
+         * （[WeftStore.searchScopeProvider]）：在首页切站，搜索也按这个站搜；反之亦然。
+         */
+        val activeProvider: String = "",
     )
 
     /**
@@ -72,7 +77,17 @@ class HomeViewModel(
 
     /** 切分区：没取过就现取这一区。 */
     fun selectHotKey(key: String) {
-        _state.update { it.copy(hotKey = key) }
+        val providerId = rawSections.firstOrNull { it.key == key }?.providerId
+        _state.update {
+            it.copy(
+                hotKey = key,
+                // 选了某源的分区，当前站点也跟到该源（分区行本就按源过滤，这里是兜底保持一致）。
+                activeProvider = providerId?.takeIf { pid -> pid.isNotBlank() } ?: it.activeProvider,
+            )
+        }
+        if (!providerId.isNullOrBlank() && providerId != store.settings.value.searchScopeProvider) {
+            viewModelScope.launch { store.setSearchScope(providerId) }
+        }
         ensureSection(key)
     }
 
@@ -144,9 +159,49 @@ class HomeViewModel(
     }
 
     init {
-        // 观看历史变化不再影响首页内容（榜单照实显示，不做摘卡），
-        // 所以这里不再订阅 history——少一条会重排首页的隐式依赖。
+        // 当前站点与搜索页共享、跨会话记忆：搜索页切站写 store，首页这里回灌并切到该源第一区；
+        // 首页切站走 [selectProvider] 写同一个 store，两个常驻 VM 不会各记一套。
+        viewModelScope.launch {
+            store.load()
+            val saved = store.settings.value.searchScopeProvider
+            if (!saved.isNullOrBlank()) _state.update { it.copy(activeProvider = saved) }
+        }
+        viewModelScope.launch {
+            store.settings
+                .map { it.searchScopeProvider }
+                .distinctUntilChanged()
+                .collect { saved ->
+                    val id = saved?.takeIf { pid -> hub.active().any { it.id == pid } } ?: return@collect
+                    if (id != _state.value.activeProvider) applyProvider(id, persist = false)
+                }
+        }
     }
+
+    /**
+     * 首页左上角切换站点：写共享设置（搜索页同步），并落到该源的第一个分区。
+     * 源本身不是一屏内容，选完总得落在某一区上。
+     */
+    fun selectProvider(providerId: String) {
+        if (providerId == _state.value.activeProvider) return
+        viewModelScope.launch { store.setSearchScope(providerId) }
+        applyProvider(providerId, persist = false)
+    }
+
+    /** 切换当前站点的本地状态与选中分区；[persist] 仅用于外部回灌时避免重复写 store。 */
+    private fun applyProvider(providerId: String, persist: Boolean) {
+        if (persist) viewModelScope.launch { store.setSearchScope(providerId) }
+        _state.update { it.copy(activeProvider = providerId) }
+        val first = rawSections.firstOrNull { it.providerId == providerId }
+        if (first != null) {
+            _state.update { it.copy(hotKey = first.key) }
+            ensureSection(first.key)
+        }
+    }
+
+    /**
+     * 观看历史变化不再影响首页内容（榜单照实显示，不做摘卡），
+     * 所以这里不再订阅 history——少一条会重排首页的隐式依赖。
+     */
 
     fun refresh() {
         refreshJob?.cancel()
@@ -179,9 +234,22 @@ class HomeViewModel(
             loadingKeys.clear()
             _state.update { it.copy(loading = false, sections = emptyList()) }
             publish()
-            // 首屏只抓第一区（B 站就是「推荐」这一栏）：一个内容请求，而不是二十个。
-            val first = rawSections.firstOrNull()
-            if (first != null) loadFirstPage(first.key)
+            // 首屏只抓当前站点的第一区（B 站就是「推荐」这一栏）：一个内容请求，而不是二十个。
+            // 当前站点失效（源被关）时回退到第一个可用源，并把共享设置纠正过去。
+            val preferredId = _state.value.activeProvider
+                .ifBlank { store.settings.value.searchScopeProvider.orEmpty() }
+            val first = rawSections.firstOrNull { it.providerId == preferredId }
+                ?: rawSections.firstOrNull()
+            if (first != null) {
+                val current = rawSections.firstOrNull { it.key == _state.value.hotKey }
+                if (current == null || current.providerId != first.providerId) {
+                    _state.update { it.copy(hotKey = first.key, activeProvider = first.providerId) }
+                    if (first.providerId != preferredId) {
+                        viewModelScope.launch { store.setSearchScope(first.providerId) }
+                    }
+                }
+                loadFirstPage(first.key)
+            }
             // 刷新后用户要看的还是他现在这一屏：热门里选着「直播」时刷新，
             // 只补推荐会把热门留在空墙上，文案还是"没取到这个分区"——那不是网络问题。
             selectedKey().takeIf { it.isNotEmpty() && it != first?.key }?.let { loadFirstPage(it) }

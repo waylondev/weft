@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
@@ -46,6 +45,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.composeTitle
 import dev.waylon.weft.core.model.isGenericEpisodeTitle
+import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.tv.di.PlayerEpisode
 import dev.waylon.weft.tv.di.PlayerRequest
 import dev.waylon.weft.tv.di.koinGet
@@ -251,7 +251,6 @@ fun WeftRoot(
         FullBleedPage {
             DetailScreen(
                 vm = vm,
-                onBack = { back() },
                 onOpenComments = { title -> push(Destination.Comments(mediaId, title)) },
                 onOpenRelated = { item ->
                     backStack[backStack.lastIndex] = Destination.Detail(item.id)
@@ -332,6 +331,10 @@ fun WeftRoot(
                             reselectTick = 0,
                             // 首页顶部的「搜索」是入口动作：跳到搜索页（和点导航栏同一个目标）
                             onSearch = {
+                                // 从首页主动进搜索 = 一次新搜索：通知搜索页回到输入/发现态，
+                                // 不把上一轮结果墙直接铺开。从详情返回搜索不走这里，
+                                // 结果与滚动位置由 SearchViewModel/gridState 保留。
+                                searchReselectTick += 1
                                 backStack.clear()
                                 backStack.add(Destination.Search)
                             },
@@ -378,10 +381,15 @@ fun WeftRoot(
                                 initializer { MineViewModel(store = koinGet(), hub = koinGet()) }
                             },
                         )
+                        val cloudHub = koinGet<ProviderHub>()
+                        val cloudSourceName = cloudHub.accounts().firstOrNull()?.let { (id, _) ->
+                            cloudHub.provider(id)?.displayName ?: id
+                        }
                         MineScreen(
                             vm = vm,
                             scrollState = mineScrollState,
                             reselectTick = mineReselectTick,
+                            cloudSourceName = cloudSourceName,
                             onOpenLibrary = { push(Destination.Library) },
                             onOpen = { openDetail(it) },
                             onResume = { item -> play(requestOf(item)) },
@@ -398,7 +406,7 @@ fun WeftRoot(
                             onResume = { item -> play(requestOf(item)) },
                             onLogin = {
                                 // 登录页挂在设置下：这里直接把整条链路压栈，返回时回到库
-                                push(Destination.Account)
+                                push(Destination.Account())
                             },
                         )
                     }
@@ -414,20 +422,37 @@ fun WeftRoot(
     
                     Destination.Settings -> {
                         val vm: SettingsViewModel = viewModel(
-                            factory = viewModelFactory { initializer { SettingsViewModel(store = koinGet()) } },
+                            factory = viewModelFactory {
+                                initializer { SettingsViewModel(store = koinGet(), hub = koinGet()) }
+                            },
                         )
                         SettingsScreen(
                             vm = vm,
-                            onOpenAccount = { push(Destination.Account) },
+                            onOpenAccount = { providerId -> push(Destination.Account(providerId)) },
                             onOpenDiagnostics = { push(Destination.Diagnostics) },
                             onOpenAi = { push(Destination.Ai) },
                         )
                     }
     
-                    Destination.Account -> {
+                    is Destination.Account -> {
+                        val accountHub = koinGet<ProviderHub>()
+                        // 优先打开指定源；旧入口 / 深链没带 id 时回退第一个支持登录的源；都没有则 null（页面给空态）。
+                        val accountPair = accountHub.accounts()
+                            .firstOrNull { (id, _) -> id == dest.providerId }
+                            ?: accountHub.accounts().firstOrNull()
+                        val account = accountPair?.second
+                        val providerName = accountPair?.first?.let { id ->
+                            accountHub.provider(id)?.displayName ?: id
+                        } ?: "视频源"
                         val vm: AccountViewModel = viewModel(
                             factory = viewModelFactory {
-                                initializer { AccountViewModel(store = koinGet(), account = koinGet()) }
+                                initializer {
+                                    AccountViewModel(
+                                        store = koinGet(),
+                                        account = account,
+                                        providerName = providerName,
+                                    )
+                                }
                             },
                         )
                         AccountScreen(vm = vm)
@@ -460,70 +485,9 @@ fun WeftRoot(
                     is Destination.Detail, is Destination.Player -> Unit
                 }
             }
-            // 侧栏已经拆掉，内容区独占整屏。代价是"返回"必须由页面自己给，
-            // 于是二级页额外收一条顶部返回带——只有一条、只占 52dp，不压缩任何内容宽度。
-            if (dest is Destination.Home || dest is Destination.Detail || dest is Destination.Player) {
-                page()
-            } else {
-                Column(Modifier.fillMaxSize()) {
-                    RootBackBar(onBack = { back() })
-                    Box(Modifier.weight(1f)) { page() }
-                }
-            }
-        }
-    }
-}
-
-/**
- * 二级页顶部的返回带。
- *
- * 电视上不能靠"左边那列常驻菜单"回家，所以必须给一个返回。但它是"出口"不是"内容"：
- * 之前用的是一枚标准大按钮（描边胶囊、44dp 高、上下各留 12dp），在搜索页上它一个人
- * 就吃掉近 70dp 的垂直空间——横屏上行就是整整一排卡片。这里收成一条 34dp 的小胶囊：
- * 图标 + 「返回」，只在焦点落在它身上时才有一点底色，其它时候几乎看不见。
- */
-@Composable
-private fun RootBackBar(onBack: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 30.dp, top = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        var focused by remember { mutableStateOf(false) }
-        FocusableSurface(
-            onClick = onBack,
-            shape = RoundedCornerShape(50),
-            focusScale = 1f,
-            focusElevation = 0f,
-            liftDp = 0.dp,
-            glow = false,
-            chrome = false,
-            onFocused = { focused = it },
-            modifier = Modifier
-                .height(34.dp)
-                .clip(RoundedCornerShape(50))
-                .background(
-                    if (focused) WeftColors.Accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.05f),
-                ),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxHeight().padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ArrowBack,
-                    contentDescription = "返回",
-                    tint = if (focused) WeftColors.TextPrimary else WeftColors.TextSecondary,
-                    modifier = Modifier.size(15.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "返回",
-                    style = WeftType.Label.copy(fontSize = 13.sp),
-                    color = if (focused) WeftColors.TextPrimary else WeftColors.TextSecondary,
-                )
-            }
+            // 全站不在屏幕上放返回钮：电视靠遥控器返回键、手机靠系统返回手势，
+            // 返回栈（一级页回首页、二级页退栈、详情回列表）由上方 BackHandler 统一处理。
+            page()
         }
     }
 }
