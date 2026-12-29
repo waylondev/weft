@@ -157,11 +157,27 @@ internal class PlayerController(
         onSwitch(target)
     }
 
+    /** 落盘位置优先取播放器实时值：刚拖动完、500ms 的 tick 还没刷新缓存位置时也准确。 */
+    internal fun positionForSave(): Long =
+        player?.currentPosition?.takeIf { it >= 0 } ?: positionMs
+
+    internal fun durationForSave(): Long =
+        player?.duration?.takeIf { it > 0 } ?: durationMs
+
     fun saveAndExit() {
-        vm.saveProgress(positionMs, durationMs)
+        vm.saveProgress(positionForSave(), durationForSave())
         // 手势调过亮度的话，离开播放页要交还给系统，否则整个 App 都带着手调的亮度
         context.findActivityOrNull()?.restoreSystemBrightness()
         onExit()
+    }
+
+    /**
+     * 按 Home / 切后台（ON_STOP）：立刻落一次进度，就算随后进程被系统杀掉也不丢最后几秒；
+     * 同时重置卡顿看门狗——后台节流或暂停造成的位置不动，不能被误判成播放卡死而去切线路。
+     */
+    fun onBackground() {
+        vm.saveProgress(positionForSave(), durationForSave())
+        stallWatchdog.reset()
     }
 
     /**

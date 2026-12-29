@@ -27,6 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -111,7 +114,18 @@ fun PlayerScreen(
 
     // 离开播放页时把进度再落一次：onTick 每 10 秒才写，退出前那几秒不能丢
     DisposableEffect(Unit) {
-        onDispose { vm.saveProgress(page.positionMs, page.durationMs) }
+        onDispose { vm.saveProgress(page.positionForSave(), page.durationForSave()) }
+    }
+
+    // 按 Home / 切到后台（ON_STOP）立即落盘，避免进程随后被回收丢掉最后几秒；
+    // 同时让看门狗在后台不累计卡顿时间。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) page.onBackground()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // 遥控器统一入口：所有按键先过这里，不依赖任何 Compose 焦点节点
