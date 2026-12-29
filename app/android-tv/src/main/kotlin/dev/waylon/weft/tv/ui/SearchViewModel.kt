@@ -84,19 +84,22 @@ class SearchViewModel(
         val visible: List<MediaItem>
             get() = IntentFilter.apply(results, aiIntent)
 
-        /** 当前范围下，分区/排序/时长这些服务端筛选是否有源支持（目前只有 B站）。 */
+        /**
+         * 排序 / 时长这类服务端筛选只在「当前结果来自单一可筛选源」时出现：
+         * - 明确选中某个源：该源支持才显示（真实的 A站不支持，就不摆点了没反应的选项）；
+         * - 全部源：只有当可搜索源本身就只有一个（聚合即单源）时才显示。
+         *
+         * 多源聚合时不摆 B站专属筛选：同一结果流里只有 B站被排序 / 过滤、其他源原样混入，
+         * 口径不一致，还会让多源应用看起来只围着 B站转。
+         */
         val filterSupported: Boolean
-            get() = if (sourceFilter == null) scopes.any { it.filterable }
-            else scopes.firstOrNull { it.id == sourceFilter }?.filterable == true
-
-        /** 筛选面板顶部的诚实说明：全部模式下约束只对认它的源生效；单源不支持时说明不可用。 */
-        val filterNote: String?
-            get() = when {
-                sourceFilter == null && scopes.any { it.filterable } ->
-                    "分区 / 排序 / 时长仅对哔哩哔哩生效，其他源按关键词返回"
-                sourceFilter != null && !filterSupported ->
-                    "「${scopes.firstOrNull { it.id == sourceFilter }?.name ?: sourceFilter}」仅支持关键词搜索"
-                else -> null
+            get() {
+                val scope = sourceFilter
+                return if (scope != null) {
+                    scopes.firstOrNull { it.id == scope }?.filterable == true
+                } else {
+                    scopes.size == 1 && scopes.first().filterable
+                }
             }
 
         /** 「20 分钟以内 · 动画」这类约束摘要，没有约束时为 null。 */
@@ -108,11 +111,7 @@ class SearchViewModel(
          */
         val filterSummary: String
             get() = buildList {
-                filter.categoryId?.let { id ->
-                    CATEGORY_CHOICES.firstOrNull { it.first == id }?.second?.let(::add)
-                }
-                // 排序不再写进摘要：它已经有自己常驻的一行（结果头上那排 chip），
-                // 再写进「筛选」按钮标题就是同一件事说两遍，按钮还越变越长。
+                // 排序不写进摘要：它有自己常驻的一行 chip，再写进空态文案是同一件事说两遍。
                 filter.maxDurationSec?.let { sec ->
                     DURATION_CHOICES.firstOrNull { it.first == sec }?.second?.let(::add)
                 }
@@ -133,6 +132,14 @@ class SearchViewModel(
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
+
+    /**
+     * 「用户显式发起一次关键词搜索」的序号：回车 / 点最近词 / 点热搜 / AI 搜索时自增。
+     * 搜索页据此在结果落地后把遥控器焦点送到结果墙。输入防抖、切源、改筛选不自增——
+     * 打字中、连续切源、调筛选时不该被抢焦点。
+     */
+    private val _submitSeq = MutableStateFlow(0)
+    val submitSeq: StateFlow<Int> = _submitSeq.asStateFlow()
 
     /** 第一页查询（输入防抖 / 回车 / 切源 / 改筛选 / AI）共用一个 Job，新查询取代旧查询。 */
     private var searchJob: Job? = null
@@ -245,6 +252,7 @@ class SearchViewModel(
         searchJob?.cancel()
         // 手动回车视为「我要按关键词搜」，把上一轮的 AI 约束清掉
         _state.update { it.copy(aiIntent = null, aiFallback = false, aiLoading = false) }
+        _submitSeq.value++
         searchJob = viewModelScope.launch { submit(query) }
     }
 
@@ -261,6 +269,7 @@ class SearchViewModel(
         if (raw.isEmpty()) return
         val parser = ai ?: return
         searchJob?.cancel()
+        _submitSeq.value++
         searchJob = viewModelScope.launch {
             _state.update { it.copy(aiLoading = true, error = null, aiFallback = false) }
             val intent = runCatching { parser.parse(raw) }.getOrNull()?.takeIf { it.isUsable }
@@ -297,17 +306,20 @@ class SearchViewModel(
         resubmit()
     }
 
-    fun setCategory(categoryId: Int?) {
-        Diag.log("search", "setCategory=$categoryId")
-        val next = _state.value.filter.copy(categoryId = categoryId)
+    fun setSort(sort: SearchSort) {
+        Diag.log("search", "setSort=$sort")
+        val next = _state.value.filter.copy(sort = sort)
         if (next == _state.value.filter) return
         _state.update { it.copy(filter = next) }
         resubmit()
     }
 
-    fun setSort(sort: SearchSort) {
-        Diag.log("search", "setSort=$sort")
-        val next = _state.value.filter.copy(sort = sort)
+    /** 空结果页「清除筛选并重搜」：排序 / 时长一次复位，只发一次请求。 */
+    fun resetFilters() {
+        val next = _state.value.filter.copy(
+            sort = SearchSort.Relevance,
+            maxDurationSec = null,
+        )
         if (next == _state.value.filter) return
         _state.update { it.copy(filter = next) }
         resubmit()
@@ -340,6 +352,7 @@ class SearchViewModel(
         if (trimmed.isEmpty()) return
         _state.update { it.copy(query = trimmed) }
         searchJob?.cancel()
+        _submitSeq.value++
         searchJob = viewModelScope.launch { submit(trimmed) }
     }
 
@@ -415,10 +428,19 @@ class SearchViewModel(
         }
     }
 
-    /** 按当前搜索范围取一页：全部源走跨源聚合，单源走该源自己的分页。 */
-    private suspend fun fetchPage(query: String, page: Int, filter: SearchFilter): ProviderHub.SearchPage =
-        _state.value.sourceFilter?.let { scope -> hub.searchIn(scope, query, page, filter) }
-            ?: hub.searchPaged(query, page, filter)
+    /**
+     * 按当前搜索范围取一页：单源走该源自己的分页；全部源走跨源聚合。
+     *
+     * 多源聚合时强制用 [SearchFilter.Default]：排序 / 时长是 B站这类可筛选源的服务端能力，
+     * 把它发给聚合查询只会让其中一个源被筛选、其他源原样返回，同一结果流口径不一致。
+     * 只有「全部源」但实际仅一个可搜索源时，聚合就是单源，筛选照常下发。
+     */
+    private suspend fun fetchPage(query: String, page: Int, filter: SearchFilter): ProviderHub.SearchPage {
+        val scope = _state.value.sourceFilter
+        if (scope != null) return hub.searchIn(scope, query, page, filter)
+        val singleFilterable = _state.value.scopes.size == 1 && _state.value.scopes.first().filterable
+        return hub.searchPaged(query, page, if (singleFilterable) filter else SearchFilter.Default)
+    }
 
     /**
      * 第一页查询。

@@ -201,20 +201,3 @@ internal fun HotKeywordRow(
         }
     }
 }
-
-/**
- * 分区候选：只放最常用的几个，全部走 B 站 tids。
- *
- * 一行排得下就够——多一行就要多 56dp，面板会顶到屏幕边。
- * 见过太多电视应用把筛选项铺成八宫格，结果是"能用但每次都要找"。
- *
- * 不放番剧（rid 13）：番剧走的是 bangumi 那套接口，搜索能给结果，
- * 点进去却没有可播放的地址，等于摆一个点不通的入口。
- */
-internal val CATEGORY_CHOICES: List<Pair<Int?, String>> = listOf(
-    null to "全部分区",
-    1 to "动画",
-    4 to "游戏",
-    36 to "知识",
-    181 to "影视",
-)

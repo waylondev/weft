@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.waylon.weft.ui.tokens.WeftColors
@@ -58,6 +59,8 @@ fun ErrorPane(
     message: String,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 遥控器方向键从上方进入时，把焦点落到「重试」上；不传则由系统默认遍历。 */
+    actionFocusRequester: FocusRequester? = null,
 ) {
     Column(
         modifier = modifier
@@ -79,7 +82,13 @@ fun ErrorPane(
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(20.dp))
-        WeftButton(text = "重试", icon = Icons.Rounded.Refresh, onClick = onRetry, tone = ButtonTone.Ghost)
+        WeftButton(
+            text = "重试",
+            icon = Icons.Rounded.Refresh,
+            onClick = onRetry,
+            tone = ButtonTone.Ghost,
+            focusRequester = actionFocusRequester,
+        )
     }
 }
 

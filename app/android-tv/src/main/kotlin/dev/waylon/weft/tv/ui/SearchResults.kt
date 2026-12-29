@@ -88,6 +88,17 @@ internal fun ResultsBlock(
                 .onFocusChanged { wallActive = it.isFocused }
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    // 上键回筛选行是跨行桥：必须放在 wallActive 短路之前。刚 requestFocus 的同一帧
+                    // 游标可能还没激活，若在这里放行，系统几何导航会把焦点甩到左上角「返回」。
+                    if (event.key == Key.DirectionUp) {
+                        if (wallActive && cur >= wallColumns) {
+                            cur -= wallColumns
+                        } else {
+                            wallActive = false
+                            onGridUp()
+                        }
+                        return@onPreviewKeyEvent true
+                    }
                     if (!wallActive) return@onPreviewKeyEvent false
                     when (event.key) {
                         Key.DirectionLeft -> {
@@ -100,16 +111,6 @@ internal fun ResultsBlock(
                         }
                         Key.DirectionDown -> {
                             if (cur + wallColumns <= last) cur += wallColumns
-                            true
-                        }
-                        // 第一行按「上」回到筛选行；往下翻过之后逐行往回走
-                        Key.DirectionUp -> {
-                            if (cur >= wallColumns) {
-                                cur -= wallColumns
-                            } else {
-                                wallActive = false
-                                onGridUp()
-                            }
                             true
                         }
                         Key.DirectionCenter, Key.Enter -> {

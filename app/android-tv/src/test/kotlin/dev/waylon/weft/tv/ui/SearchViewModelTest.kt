@@ -90,6 +90,36 @@ class SearchViewModelTest {
             PlaybackSpec(listOf(PlaybackCandidate("https://x/y.mp4", Container.PROGRESSIVE)))
     }
 
+    /** 只实现关键词搜索、不实现 [FilterableSearch] 的源（对应真实的 A站）。 */
+    private class PlainProvider(
+        override val id: String = "plain",
+        private val perPage: Int = 2,
+    ) : VideoProvider {
+
+        override val displayName: String = "普通源"
+        override val capabilities: Set<Capability> = setOf(Capability.FEED, Capability.SEARCH)
+
+        val calls = mutableListOf<Pair<String, SearchFilter>>()
+
+        override suspend fun home(): List<FeedSection> = emptyList()
+
+        override suspend fun search(query: String, page: Int): FeedPage {
+            calls += query to SearchFilter.Default
+            val items = (1..perPage).map { index ->
+                MediaItem(
+                    id = MediaId(id, "$query-$page-$index"),
+                    title = "$query 第 $page 页第 $index 条",
+                )
+            }
+            return FeedPage(items, nextPage = null)
+        }
+
+        override suspend fun detail(id: MediaId): MediaDetail = MediaDetail(id = id, title = id.value)
+
+        override suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec =
+            PlaybackSpec(listOf(PlaybackCandidate("https://x/y.mp4", Container.PROGRESSIVE)))
+    }
+
     private class FakeParser(
         private val answer: SearchIntent? = null,
         private val boom: Boolean = false,
@@ -109,7 +139,7 @@ class SearchViewModelTest {
     )
 
     private fun viewModel(
-        provider: RecordingProvider = RecordingProvider(),
+        provider: VideoProvider = RecordingProvider(),
         parser: IntentParser? = null,
         store: WeftStore = store(),
     ): Pair<SearchViewModel, WeftStore> {
@@ -224,6 +254,45 @@ class SearchViewModelTest {
         vm.setDuration(null)
         advanceUntilIdle()
         assertEquals(before, provider.calls.size, "没变化就别浪费一次请求")
+    }
+
+    @Test
+    fun `aggregate scope hides filters and never carries a single source filter`() = runTest(dispatcher) {
+        val bili = RecordingProvider(id = "bili")
+        val acfun = RecordingProvider(id = "acfun")
+        val (vm, _) = viewModelWith(listOf(bili, acfun))
+        advanceUntilIdle()
+
+        // 先在 B站单源把时长筛上，确认单源下筛选确实下发
+        vm.setScope("bili")
+        advanceUntilIdle()
+        vm.useKeyword("猫")
+        advanceUntilIdle()
+        vm.setDuration(1_200)
+        advanceUntilIdle()
+        assertEquals(1_200, bili.calls.last().second.maxDurationSec)
+        assertTrue(vm.state.value.filterSupported, "单个可筛选源要显示筛选行")
+
+        // 回到全部源：多源聚合必须回到默认筛选，不能让 B站的时长条件只作用于其中一个源
+        vm.setScope(null)
+        advanceUntilIdle()
+        assertFalse(vm.state.value.filterSupported, "多源聚合不显示 B站专属筛选")
+        assertEquals(SearchFilter.Default, bili.calls.last().second)
+        assertEquals(SearchFilter.Default, acfun.calls.last().second)
+    }
+
+    @Test
+    fun `a single source without server filters hides the filter row`() = runTest(dispatcher) {
+        val plain = PlainProvider(id = "acfun")
+        val (vm, _) = viewModel(plain)
+        advanceUntilIdle()
+
+        vm.useKeyword("猫")
+        advanceUntilIdle()
+
+        assertFalse(vm.state.value.filterSupported, "不支持排序 / 时长的源不该摆出筛选")
+        assertEquals(1, plain.calls.size)
+        assertEquals(SearchFilter.Default, plain.calls.single().second)
     }
 
     // --- 分页 ---------------------------------------------------------------
