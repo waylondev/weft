@@ -38,21 +38,19 @@ internal fun TopBar(
     title: String,
     qualityLabel: String,
     isLive: Boolean,
-    /** 播放量/弹幕/在线人数：详情页给的那串事实数字，紧跟在清晰度后面。 */
-    stats: List<String> = emptyList(),
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            // 左侧 92dp 是常驻返回胶囊的位置：返回键不再随控制条一起隐藏，
-            // 否则「左上角返回」在收起状态下点不到，用户会以为按钮坏了。
+            // 播放页不设屏幕内返回钮（统一用遥控器/系统 BACK，控制条末格另有「退出」），
+            // 左右边距对称，不再为已删除的返回胶囊预留 92dp 空位。
             .background(
                 Brush.verticalGradient(
                     0f to Color.Black.copy(alpha = 0.55f),
                     1f to Color.Transparent,
                 ),
             )
-            .padding(start = 92.dp, end = 48.dp, top = 26.dp, bottom = 34.dp),
+            .padding(start = 48.dp, end = 48.dp, top = 26.dp, bottom = 34.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(18.dp),
     ) {
@@ -87,20 +85,6 @@ internal fun TopBar(
                     style = WeftType.Mono.copy(fontSize = 12.sp, letterSpacing = 0.8.sp),
                     color = WeftColors.Accent,
                 )
-                stats.forEach { line ->
-                    Box(
-                        Modifier
-                            .size(3.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.28f)),
-                    )
-                    Text(
-                        text = line,
-                        style = WeftType.Mono.copy(fontSize = 12.sp, letterSpacing = 0.4.sp),
-                        color = Color.White.copy(alpha = 0.66f),
-                        maxLines = 1,
-                    )
-                }
                 if (isLive) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

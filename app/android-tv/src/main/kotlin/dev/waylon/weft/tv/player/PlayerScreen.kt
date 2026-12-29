@@ -312,7 +312,6 @@ fun PlayerScreen(
             TopBar(
                 title = page.shownTitle,
                 qualityLabel = page.qualityText(state),
-                stats = request.stats,
                 isLive = state.isLive,
             )
         }

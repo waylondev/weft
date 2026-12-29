@@ -154,7 +154,7 @@ class DetailViewModel(
         }
     }
 
-    fun toggleFavorite() {
+    fun toggleFavorite(source: MediaItem? = null) {
         val detail = _state.value.detail ?: return
         viewModelScope.launch {
             val added = store.toggleFavorite(
@@ -164,6 +164,14 @@ class DetailViewModel(
                     title = detail.title,
                     posterUrl = detail.posterUrl,
                     year = detail.year,
+                    // 作者以详情为准（解析更全），缺失再回退来源卡片。
+                    author = detail.author ?: source?.author,
+                    // MediaDetail 只有格式化的 metrics 字符串，结构化的日期/播放量/时长
+                    // 取进入详情前的列表卡片；拿不到就留空，不解析字符串、不造假。
+                    publishedAt = source?.publishedAt,
+                    views = source?.views,
+                    durationMs = source?.durationMs
+                        ?: detail.episodes.firstOrNull { it.durationMs != null }?.durationMs,
                 ),
             )
             _state.update { it.copy(favorite = added) }

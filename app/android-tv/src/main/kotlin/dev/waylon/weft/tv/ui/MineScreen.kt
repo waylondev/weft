@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.Icon
@@ -41,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import kotlinx.coroutines.delay
@@ -165,7 +167,7 @@ fun MineScreen(
                 Spacer(Modifier.width(10.dp))
                 WeftButton(
                     text = if (managing) "完成" else "管理",
-                    icon = if (managing) Icons.Rounded.Check else Icons.Rounded.Delete,
+                    icon = if (managing) Icons.Rounded.Check else Icons.Rounded.Edit,
                     tone = if (managing) ButtonTone.Primary else ButtonTone.Ghost,
                     onClick = { managing = !managing },
                 )
@@ -216,16 +218,22 @@ fun MineScreen(
                 // 一行一张卡时右侧大片留白，看着像没加载完；按可用宽度铺满成网格。
                 BoxWithConstraints {
                     val gap = WeftDimen.CardGap
-                    val perRow = ((maxWidth + gap) / (WeftDimen.PosterWidth + gap))
-                        .toInt().coerceAtLeast(1)
+                    // 与首页/搜索共用 WallGrid：同列数、同 16:9 封面、同卡片尺度，
+                    // 不再用固定 190dp 竖版位把横图裁成近方形。
+                    val compact = LocalConfiguration.current.screenHeightDp < 500
+                    val columns = WallGrid.columns(maxWidth, compact)
+                    val cellWidth = (maxWidth - gap * (columns - 1)) / columns
+                    val coverHeight = WallGrid.coverHeight(cellWidth)
                     Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-                        visibleFavorites.chunked(perRow).forEach { rowItems ->
+                        visibleFavorites.chunked(columns).forEach { rowItems ->
                             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                                 rowItems.forEach { item ->
                                     PosterCard(
                                         item = if (managing) item.copy(badge = "删除") else item,
                                         badgeDanger = managing,
                                         focusRequester = cardRequesters[item.id.toString()],
+                                        width = cellWidth,
+                                        coverHeight = coverHeight,
                                         onClick = {
                                             if (managing) {
                                                 pendingRestoreIndex =
@@ -269,14 +277,18 @@ fun MineScreen(
         } else {
             BoxWithConstraints {
                 val gap = WeftDimen.CardGap
-                val perRow = ((maxWidth + gap) / (WeftDimen.PosterWidth + gap))
-                    .toInt().coerceAtLeast(1)
+                val compact = LocalConfiguration.current.screenHeightDp < 500
+                val columns = WallGrid.columns(maxWidth, compact)
+                val cellWidth = (maxWidth - gap * (columns - 1)) / columns
+                val coverHeight = WallGrid.coverHeight(cellWidth)
                 Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-                    downloads.chunked(perRow).forEach { rowItems ->
+                    downloads.chunked(columns).forEach { rowItems ->
                         Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                             rowItems.forEach { entry ->
                                 PosterCard(
                                     item = entry.toCardItem(),
+                                    width = cellWidth,
+                                    coverHeight = coverHeight,
                                     onClick = { onResume(entry.toCardItem()) },
                                 )
                             }

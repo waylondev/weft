@@ -56,6 +56,15 @@ data class FavoriteEntry(
     val posterUrl: String? = null,
     val year: Int? = null,
     val addedAt: Long = 0,
+    /**
+     * 收藏时的展示快照：收藏是纯本地标记，不能指望源一直在线或接口字段不变，
+     * 详情页拿到的作者/日期/播放量/时长要一并落库，「我的」卡片离线也能完整显示。
+     * 新增字段都有默认值，旧 favorites.json 反序列化时自动补 null，不丢已有收藏。
+     */
+    val author: String? = null,
+    val publishedAt: String? = null,
+    val views: Long? = null,
+    val durationMs: Long? = null,
 ) {
     val key: String get() = "$providerId:$mediaId"
 }

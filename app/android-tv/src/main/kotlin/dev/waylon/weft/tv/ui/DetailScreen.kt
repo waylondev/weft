@@ -88,6 +88,8 @@ fun DetailScreen(
     onPlay: (Episode?) -> Unit,
     onOpenComments: (String) -> Unit = {},
     onOpenRelated: (MediaItem) -> Unit = {},
+    /** 进入详情前的列表卡片：收藏时用它补全播放量/日期/时长等结构化快照。 */
+    sourceItem: MediaItem? = null,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     // 缓存进度只在这一页显示，直接从仓库订阅，不额外在 ViewModel 里再抄一份状态
@@ -349,7 +351,7 @@ fun DetailScreen(
                             tone = ButtonTone.Ghost,
                             active = state.favorite,
                             modifier = Modifier.crossFocus(Key.DirectionDown) { toRail() },
-                            onClick = vm::toggleFavorite,
+                            onClick = { vm.toggleFavorite(sourceItem) },
                         )
                         // 点赞：只给真正的登录态源出现。动作顺序照"播放 → 点赞 → 收藏 → 评论"，
                         // 点赞是比收藏更轻、更常按的动作，放在最靠近主按钮的位置。

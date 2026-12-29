@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.SnapshotStateList
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.composeTitle
 import dev.waylon.weft.core.model.isGenericEpisodeTitle
@@ -90,6 +92,9 @@ fun WeftRoot(
     // 状态留在页面内部的话，返回后永远回到顶部，看到第 8 行再往回走等于重来一遍。
     // 首页的滚动位置改由 HomeViewModel 按分区持有（首页现在一个分区一片内容墙）。
     val mineScrollState = rememberScrollState()
+    // 进入详情前的来源卡片：收藏要落结构化的播放量/日期/时长，而 MediaDetail 只有格式化 metrics。
+    // 按 MediaId 存；DeepLink 直达的 id 不在表里就降级为仅作者/年份，不会串到上一个视频。
+    val detailSources = remember { mutableStateMapOf<MediaId, MediaItem>() }
     // 再点一次当前导航项 = 回顶（电视与手机端都是肌肉记忆级的期待）
     var mineReselectTick by remember { mutableIntStateOf(0) }
     // 已经在这一页又按了一次导航项：页面不变，但焦点必须交回内容区，
@@ -185,6 +190,7 @@ fun WeftRoot(
     }
 
     fun openDetail(item: MediaItem) {
+        detailSources[item.id] = item
         push(Destination.Detail(item.id))
     }
 
@@ -251,8 +257,10 @@ fun WeftRoot(
         FullBleedPage {
             DetailScreen(
                 vm = vm,
+                sourceItem = detailSources[mediaId],
                 onOpenComments = { title -> push(Destination.Comments(mediaId, title)) },
                 onOpenRelated = { item ->
+                    detailSources[item.id] = item
                     backStack[backStack.lastIndex] = Destination.Detail(item.id)
                 },
                 onPlay = { episode ->
@@ -266,7 +274,6 @@ fun WeftRoot(
                             mediaTitle = detail?.title ?: composeTitle(detail?.title, episode?.title),
                             episodeTitle = episode?.title?.trim()?.takeIf { !isGenericEpisodeTitle(it) },
                             coverUrl = detail?.backdropUrl ?: detail?.posterUrl,
-                            stats = detail?.metrics.orEmpty(),
                             positionMs = vm.state.value.resumeMs,
                             episodes = detail?.episodes.orEmpty().map {
                                 PlayerEpisode(id = it.id, title = it.title)
