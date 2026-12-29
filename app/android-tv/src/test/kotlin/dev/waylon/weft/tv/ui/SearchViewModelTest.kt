@@ -352,6 +352,8 @@ class SearchViewModelTest {
         assertEquals(1, acfun.calls.size)
         assertEquals(5, vm.state.value.results.size)
         assertTrue(vm.state.value.hasMore)
+        assertEquals(2, vm.state.value.sourceCounts["bili"], "全部模式要给出各源当前条数")
+        assertEquals(3, vm.state.value.sourceCounts["acfun"])
 
         // 选 A站：不是本地过滤，而是只对 A站 重新发起一次独立搜索
         vm.setScope("acfun")
@@ -360,6 +362,7 @@ class SearchViewModelTest {
         assertEquals(2, acfun.calls.size, "A站要按自己的分页重新搜一次")
         assertEquals(3, vm.state.value.results.size)
         assertTrue(vm.state.value.results.all { it.id.providerId == "acfun" })
+        assertEquals(mapOf("acfun" to 3), vm.state.value.sourceCounts, "单源模式只统计当前源")
         assertFalse(vm.state.value.hasMore, "A站只有一页，到底就是 false，不能沿用 B站的 hasMore")
 
         // 切回 B站：拿到 B站第一页，分页游标重新属于 B站

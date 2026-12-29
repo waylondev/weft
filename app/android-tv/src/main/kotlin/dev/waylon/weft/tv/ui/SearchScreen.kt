@@ -122,22 +122,9 @@ fun SearchScreen(
     var typing by remember { mutableStateOf(false) }
     val inputBoxRequester = remember { FocusRequester() }
     val inputRequester = remember { FocusRequester() }
-    val catRequester = remember { FocusRequester() }
-    val sortRequester = remember { FocusRequester() }
-    val durationRequester = remember { FocusRequester() }
+    // 筛选行排序第一枚 chip：源分段 ↓、结果墙 ↑ 的共同落点。
+    val filterFirstRequester = remember { FocusRequester() }
     val gridRequester = remember { FocusRequester() }
-    // 「筛选」按钮的 requester 放在这一层：结果区会随 loading 重建，放在里面会连带丢掉焦点恢复。
-    val filterRequester = remember { FocusRequester() }
-    var panelWasOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(state.filterPanelOpen, state.loading) {
-        if (state.filterPanelOpen) {
-            panelWasOpen = true
-        } else if (panelWasOpen && !state.loading) {
-            panelWasOpen = false
-            // 面板收起后把焦点还给「筛选」按钮，别让遥控器落回空处
-            runCatching { filterRequester.requestFocus() }
-        }
-    }
     // 输入框为空时按"下"应该落到发现区第一个词，而不是一个还不存在的筛选条。
     // 最近搜索和热搜是两个不同的词区，必须各用一个 requester：同一个 FocusRequester 不能同时绑两个节点。
     val recentRequester = remember { FocusRequester() }
@@ -151,24 +138,41 @@ fun SearchScreen(
     var focusResultsAfterSubmit by remember { mutableStateOf(false) }
     var submitFocusTick: Int by remember { mutableIntStateOf(0) }
 
-    // 输入框按「下」：先落到源分段（最外层的范围选择），分段隐藏时才直接进结果/词区。
+    val focusInput: () -> Unit = {
+        runCatching { (if (keyInput) inputBoxRequester else inputRequester).requestFocus() }
+    }
+    val focusSelectedScope: () -> Unit = {
+        runCatching { scopeRequesters.getOrNull(selectedScopeIndex)?.requestFocus() }
+    }
+    // 输入框按「下」：先进源分段（最外层的范围选择）；只有一个源时直接进结果/词区。
     val focusBelowInput: () -> Unit = {
         runCatching {
             when {
-                state.scopes.size > 1 -> scopeRequesters.getOrNull(selectedScopeIndex)?.requestFocus()
+                state.scopes.size > 1 -> focusSelectedScope()
                 state.results.isNotEmpty() -> gridRequester.requestFocus()
                 state.recent.isNotEmpty() -> recentRequester.requestFocus()
                 else -> hotRequester.requestFocus()
             }
         }
     }
-    // 结果工具条再按「上」：回到源分段；只有一个源、分段隐藏时回到输入框。
-    val focusScopeOrInput: () -> Unit = {
+    // 源分段按「下」：有结果先到筛选行（支持筛选时）或结果墙，空态落到最近/热搜。
+    val focusFromScopeDown: () -> Unit = {
         runCatching {
-            if (state.scopes.size > 1) {
-                scopeRequesters.getOrNull(selectedScopeIndex)?.requestFocus()
-            } else {
-                (if (keyInput) inputBoxRequester else inputRequester).requestFocus()
+            when {
+                state.results.isNotEmpty() && state.filterSupported -> filterFirstRequester.requestFocus()
+                state.results.isNotEmpty() -> gridRequester.requestFocus()
+                state.recent.isNotEmpty() -> recentRequester.requestFocus()
+                else -> hotRequester.requestFocus()
+            }
+        }
+    }
+    // 结果墙第一行按「上」：有筛选行先回筛选行，否则回源分段；只有一个源时回输入框。
+    val focusFromGridUp: () -> Unit = {
+        runCatching {
+            when {
+                state.results.isNotEmpty() && state.filterSupported -> filterFirstRequester.requestFocus()
+                state.scopes.size > 1 -> focusSelectedScope()
+                else -> focusInput()
             }
         }
     }
@@ -191,8 +195,6 @@ fun SearchScreen(
         key = if (keyInput) state.recent.size * 31 + state.hot.size else null,
         intervalMs = 120,
     )
-    // 筛选面板一打开，焦点直接进入第一组条件：遥控器用户不用再找一次入口。
-    FocusOnReady(requester = catRequester, key = if (state.filterPanelOpen) true else null, intervalMs = 60)
     // 提交过搜索后，焦点交给结果墙的第一张卡；没提交过就别抢。
     val gridFocusKey: Int? = if (submitFocusTick > 0) submitFocusTick else null
     FocusOnReady(requester = gridRequester, key = gridFocusKey, intervalMs = 120)
@@ -341,9 +343,23 @@ fun SearchScreen(
                 scopes = state.scopes,
                 selectedId = state.sourceFilter,
                 requesters = scopeRequesters,
+                counts = state.sourceCounts,
+                total = state.results.size,
                 onSelect = vm::setScope,
-                onUp = focusScopeOrInput,
-                onDown = focusBelowInput,
+                onUp = focusInput,
+                onDown = focusFromScopeDown,
+            )
+        }
+
+        // 排序 / 分区 / 时长常驻平铺（不再收进下拉或弹层），搜过之后一直可见，改一项立即重搜。
+        if (state.searched) {
+            Spacer(Modifier.height(8.dp))
+            SearchFilterBar(
+                state = state,
+                vm = vm,
+                firstRequester = filterFirstRequester,
+                onUpToScope = focusSelectedScope,
+                onDownToGrid = { runCatching { gridRequester.requestFocus() } },
             )
         }
 
@@ -415,15 +431,12 @@ fun SearchScreen(
         Spacer(Modifier.height(if (state.results.isNotEmpty()) 12.dp else 24.dp))
 
         when {
-            // 改筛选后不要把已有结果墙整块换成转圈：整块被替换会把「筛选」按钮的可聚焦节点一起
-            // 销毁，焦点就落到左侧导航上（真机复现：选完分区焦点跑到"首页"图标）。
-            // 有旧结果就留着，标题旁边用一行"正在刷新"提示，焦点始终留在原地。
-            state.loading && state.results.isEmpty() -> LoadingPane(label = "正在搜索所有源…")
-
+            // 失败且没有旧结果：整页错误 + 重试。有旧结果时不进这里，墙上继续看，错误条在筛选行。
             state.error != null && state.results.isEmpty() ->
                 state.error?.let { ErrorPane(message = it, onRetry = vm::submitQuery) }
 
-            state.loading -> LoadingPane(
+            // 首次搜索 / 换词 / 切源：结果已清空，整页加载。改筛选走 refreshing，结果墙不卸载。
+            state.loading && state.results.isEmpty() -> LoadingPane(
                 label = if (state.sourceFilter == null) {
                     "正在搜索所有源…"
                 } else {
@@ -431,17 +444,14 @@ fun SearchScreen(
                 },
             )
 
+            // 有结果（含改筛选后台刷新中、刷新失败但保留旧结果）：结果墙常驻，焦点不丢。
             state.results.isNotEmpty() -> ResultsBlock(
                 vm = vm,
                 state = state,
                 onOpen = onOpen,
                 gridState = gridState,
                 gridRequester = gridRequester,
-                filterRequester = filterRequester,
-                catRequester = catRequester,
-                sortRequester = sortRequester,
-                durationRequester = durationRequester,
-                onToolbarUp = focusScopeOrInput,
+                onGridUp = focusFromGridUp,
             )
 
             state.searched -> EmptyPane(
@@ -504,6 +514,10 @@ private fun ScopeSegmentBar(
     scopes: List<SearchScopeOption>,
     selectedId: String?,
     requesters: List<FocusRequester>,
+    /** 当前已加载结果里各源条数；单源模式只有当前源有值。 */
+    counts: Map<String, Int>,
+    /** 全部模式下的结果总数，显示在「全部源」上。 */
+    total: Int,
     onSelect: (String?) -> Unit,
     onUp: () -> Unit,
     onDown: () -> Unit,
@@ -530,9 +544,14 @@ private fun ScopeSegmentBar(
             },
     ) {
         itemsIndexed(options) { index, id ->
-            val name = if (id == null) "全部源" else scopes.first { it.id == id }.name
+            val base = if (id == null) "全部源" else scopes.first { it.id == id }.name
+            // 全部源只在全部模式标总数；各源标当前已加载条数（0 不显示，避免"0 条"误导）。
+            val count = when {
+                id == null -> if (selectedId == null && total > 0) total else null
+                else -> counts[id]?.takeIf { it > 0 }
+            }
             KeywordChip(
-                text = name,
+                text = if (count != null) "$base $count" else base,
                 forceFocused = index == selectedIndex,
                 focusRequester = requesters.getOrNull(index),
                 onClick = { onSelect(id) },
