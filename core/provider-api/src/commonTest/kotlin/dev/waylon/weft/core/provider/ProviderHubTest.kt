@@ -269,6 +269,56 @@ class ProviderHubTest {
         val hub = ProviderHub(listOf(CancellingProvider("a")), enabledIds = { setOf("a") })
         assertFailsWith<kotlinx.coroutines.CancellationException> { hub.search("x") }
     }
+
+    @Test
+    fun searchIn_queriesOnlyTheNamedSourceAndPassesItsPaging() = runTest {
+        val a = FakeProvider("a", hasNextPage = true)
+        val b = FakeProvider("b")
+        val hub = ProviderHub(listOf(a, b), enabledIds = { setOf("a", "b") })
+
+        val pageA = hub.searchIn("a", "猫")
+        assertEquals(1, pageA.items.size)
+        assertEquals("a", pageA.items.single().id.providerId, "单源搜索不能混进别的源")
+        assertTrue(pageA.hasMore, "该源自己的下一页游标要原样透传，不能被别的源决定")
+
+        val pageB = hub.searchIn("b", "猫")
+        assertEquals("b", pageB.items.single().id.providerId)
+        assertFalse(pageB.hasMore)
+    }
+
+    @Test
+    fun searchIn_returnsEmptyForUnknownDisabledOrNonSearchableSource() = runTest {
+        val a = FakeProvider("a")
+        val disabled = FakeProvider("disabled")
+        val noSearch = FakeProvider("nosearch", capabilities = setOf(Capability.FEED))
+        val hub = ProviderHub(
+            listOf(a, disabled, noSearch),
+            enabledIds = { setOf("a", "nosearch") },
+        )
+
+        assertFalse(hub.searchIn("disabled", "猫").hasMore, "未启用的源不查")
+        assertTrue(hub.searchIn("disabled", "猫").items.isEmpty())
+        assertTrue(hub.searchIn("ghost", "猫").items.isEmpty(), "不存在的源兜底为空页而不是抛错")
+        assertTrue(hub.searchIn("nosearch", "猫").items.isEmpty(), "没声明 SEARCH 的源不查")
+        assertTrue(hub.searchIn("a", "   ").items.isEmpty(), "空关键词直接空页")
+    }
+
+    @Test
+    fun searchIn_passesFilterOnlyToFilterableSource() = runTest {
+        val filterable = FilterableFakeProvider("f")
+        val plain = FakeProvider("p")
+        val hub = ProviderHub(listOf(filterable, plain), enabledIds = { setOf("f", "p") })
+        val filter = SearchFilter(maxDurationSec = 600)
+
+        val filtered = hub.searchIn("f", "猫", filter = filter)
+        assertEquals(filter, filterable.lastFilter)
+        assertEquals(0, filterable.plainCalls)
+        assertEquals("filtered", filtered.items.single().id.value)
+
+        // 不支持筛选的源：带约束也走普通搜索，不能因为多了参数就崩
+        val plainPage = hub.searchIn("p", "猫", filter = filter)
+        assertEquals("p", plainPage.items.single().id.providerId)
+    }
 }
 
 private class CancellingProvider(override val id: String) : VideoProvider {

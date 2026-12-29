@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import dev.waylon.weft.core.provider.SearchSort
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftType
+import dev.waylon.weft.ui.tv.FocusOnReady
 import dev.waylon.weft.ui.tv.GlassPanel
 import dev.waylon.weft.ui.tv.KeywordChip
 
@@ -80,7 +81,7 @@ internal fun FilterPanel(
                     Text("筛选", style = WeftType.Title.copy(fontSize = 20.sp), color = WeftColors.TextPrimary)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        "改一项立刻重搜 · ↓ 收起",
+                        if (state.filterSupported) "改一项立刻重搜 · ↓ 收起" else "这个源只支持关键词搜索",
                         style = WeftType.Body,
                         color = WeftColors.TextDisabled,
                     )
@@ -92,37 +93,50 @@ internal fun FilterPanel(
                     )
                 }
                 Spacer(Modifier.height(8.dp))
-                FilterRow(
-                    label = "分区",
-                    labels = CATEGORY_CHOICES.map { it.second to (state.filter.categoryId == it.first) },
-                    rowRequester = catRequester,
-                    onUp = collapseRequester,
-                    onDown = { runCatching { sortRequester.requestFocus() } },
-                    onPick = { index -> vm.setCategory(CATEGORY_CHOICES[index].first) },
-                )
-                Spacer(Modifier.height(6.dp))
-                FilterRow(
-                    label = "排序",
-                    labels = SearchSort.entries.map { it.label to (state.filter.sort == it) },
-                    rowRequester = sortRequester,
-                    onUp = catRequester,
-                    onDown = { runCatching { durationRequester.requestFocus() } },
-                    onPick = { index -> vm.setSort(SearchSort.entries[index]) },
-                )
-                Spacer(Modifier.height(6.dp))
-                FilterRow(
-                    label = "时长",
-                    labels = buildList {
-                        add("不限" to (state.filter.maxDurationSec == null))
-                        DURATION_CHOICES.forEach { add(it.second to (state.filter.maxDurationSec == it.first)) }
-                    },
-                    rowRequester = durationRequester,
-                    onUp = sortRequester,
-                    onDown = { onClose() },
-                    onPick = { index ->
-                        vm.setDuration(if (index == 0) null else DURATION_CHOICES[index - 1].first)
-                    },
-                )
+                state.filterNote?.let { note ->
+                    Text(
+                        text = note,
+                        style = WeftType.Body,
+                        color = WeftColors.TextDisabled,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (state.filterSupported) {
+                    FilterRow(
+                        label = "分区",
+                        labels = CATEGORY_CHOICES.map { it.second to (state.filter.categoryId == it.first) },
+                        rowRequester = catRequester,
+                        onUp = collapseRequester,
+                        onDown = { runCatching { sortRequester.requestFocus() } },
+                        onPick = { index -> vm.setCategory(CATEGORY_CHOICES[index].first) },
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    FilterRow(
+                        label = "排序",
+                        labels = SearchSort.entries.map { it.label to (state.filter.sort == it) },
+                        rowRequester = sortRequester,
+                        onUp = catRequester,
+                        onDown = { runCatching { durationRequester.requestFocus() } },
+                        onPick = { index -> vm.setSort(SearchSort.entries[index]) },
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    FilterRow(
+                        label = "时长",
+                        labels = buildList {
+                            add("不限" to (state.filter.maxDurationSec == null))
+                            DURATION_CHOICES.forEach { add(it.second to (state.filter.maxDurationSec == it.first)) }
+                        },
+                        rowRequester = durationRequester,
+                        onUp = sortRequester,
+                        onDown = { onClose() },
+                        onPick = { index ->
+                            vm.setDuration(if (index == 0) null else DURATION_CHOICES[index - 1].first)
+                        },
+                    )
+                } else {
+                    // 单源不支持服务端筛选：不摆三个点了没反应的选项，焦点直接给「收起」。
+                    FocusOnReady(requester = collapseRequester, key = Unit)
+                }
             }
         }
     }

@@ -326,4 +326,105 @@ class SearchViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf("三体"), okStore.settings.value.recentSearches)
     }
+
+    // --- 搜索范围：全部聚合 vs 单源独立搜索 ----------------------------------
+
+    private fun viewModelWith(
+        providers: List<RecordingProvider>,
+        store: WeftStore = store(),
+        parser: IntentParser? = null,
+    ): Pair<SearchViewModel, WeftStore> {
+        val hub = ProviderHub(providers, enabledIds = { providers.map { it.id }.toSet() })
+        return SearchViewModel(hub, store, parser) to store
+    }
+
+    @Test
+    fun `single source scope searches only that source with its own paging`() = runTest(dispatcher) {
+        val bili = RecordingProvider(id = "bili", perPage = 2, totalPages = 2)
+        val acfun = RecordingProvider(id = "acfun", perPage = 3, totalPages = 1)
+        val (vm, _) = viewModelWith(listOf(bili, acfun))
+        advanceUntilIdle()
+
+        // 默认「全部源」：两个源都查，结果合并，hasMore 取各源之或（B站还有第二页）
+        vm.useKeyword("猫")
+        advanceUntilIdle()
+        assertEquals(1, bili.calls.size)
+        assertEquals(1, acfun.calls.size)
+        assertEquals(5, vm.state.value.results.size)
+        assertTrue(vm.state.value.hasMore)
+
+        // 选 A站：不是本地过滤，而是只对 A站 重新发起一次独立搜索
+        vm.setScope("acfun")
+        advanceUntilIdle()
+        assertEquals(1, bili.calls.size, "切到 A站后不该再请求 B站")
+        assertEquals(2, acfun.calls.size, "A站要按自己的分页重新搜一次")
+        assertEquals(3, vm.state.value.results.size)
+        assertTrue(vm.state.value.results.all { it.id.providerId == "acfun" })
+        assertFalse(vm.state.value.hasMore, "A站只有一页，到底就是 false，不能沿用 B站的 hasMore")
+
+        // 切回 B站：拿到 B站第一页，分页游标重新属于 B站
+        vm.setScope("bili")
+        advanceUntilIdle()
+        assertEquals(2, bili.calls.size)
+        assertEquals(2, vm.state.value.results.size)
+        assertTrue(vm.state.value.results.all { it.id.providerId == "bili" })
+        assertTrue(vm.state.value.hasMore)
+
+        // 单源翻页只翻 B站，追加去重后 4 条
+        vm.loadMore()
+        advanceUntilIdle()
+        assertEquals(3, bili.calls.size)
+        assertEquals(4, vm.state.value.results.size)
+        assertEquals(
+            4,
+            vm.state.value.results.map { it.id.toString() }.distinct().size,
+            "单源翻页同样不能追加重复卡片",
+        )
+        assertFalse(vm.state.value.hasMore)
+
+        // 回到全部源：两个源重新一起查
+        val biliBeforeAll = bili.calls.size
+        val acfunBeforeAll = acfun.calls.size
+        vm.setScope(null)
+        advanceUntilIdle()
+        assertEquals(biliBeforeAll + 1, bili.calls.size)
+        assertEquals(acfunBeforeAll + 1, acfun.calls.size)
+    }
+
+    @Test
+    fun `changing query keeps the selected source scope`() = runTest(dispatcher) {
+        val bili = RecordingProvider(id = "bili")
+        val acfun = RecordingProvider(id = "acfun")
+        val (vm, _) = viewModelWith(listOf(bili, acfun))
+        advanceUntilIdle()
+
+        vm.setScope("acfun")
+        advanceUntilIdle()
+        vm.useKeyword("狗")
+        advanceUntilIdle()
+
+        assertEquals("acfun", vm.state.value.sourceFilter, "换词不该偷偷把范围重置回全部")
+        assertEquals(1, acfun.calls.size)
+        assertTrue(bili.calls.isEmpty(), "选定 A站后换词也只搜 A站")
+    }
+
+    @Test
+    fun `scope is persisted and restored on a fresh view model`() = runTest(dispatcher) {
+        val path = "/tmp/weft-search-scope-${Random.nextLong()}".toPath()
+        val bili = RecordingProvider(id = "bili")
+        val acfun = RecordingProvider(id = "acfun")
+
+        val firstStore = WeftStore(path, nowMs = { 0L })
+        val (vm1, _) = viewModelWith(listOf(bili, acfun), store = firstStore)
+        advanceUntilIdle()
+        vm1.setScope("bili")
+        advanceUntilIdle()
+        assertEquals("bili", firstStore.settings.value.searchScopeProvider)
+
+        // 用同一磁盘目录新建 store + VM，模拟下次进入搜索页
+        val secondStore = WeftStore(path, nowMs = { 0L })
+        val (vm2, _) = viewModelWith(listOf(bili, acfun), store = secondStore)
+        advanceUntilIdle()
+        assertEquals("bili", vm2.state.value.sourceFilter)
+    }
 }

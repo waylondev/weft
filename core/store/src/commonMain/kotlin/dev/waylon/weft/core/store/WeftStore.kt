@@ -143,6 +143,10 @@ class WeftStore(
 
     suspend fun setPlaybackSpeed(speed: Float) = updateSettings { it.copy(playbackSpeed = speed) }
 
+    /** 记住搜索范围（全部源或某个源）；传 null 回到全部。 */
+    suspend fun setSearchScope(providerId: String?) =
+        updateSettings { it.copy(searchScopeProvider = providerId) }
+
     suspend fun clearHistory() = mutate {
         _history.value = emptyList()
         write(FILE_HISTORY, emptyList<HistoryEntry>())

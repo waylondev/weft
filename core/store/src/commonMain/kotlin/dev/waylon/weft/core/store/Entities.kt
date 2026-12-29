@@ -107,6 +107,8 @@ data class AppSettings(
     val playbackSpeed: Float = 1f,
     /** 最近搜索词，最新在前，最多 [RECENT_SEARCH_LIMIT] 个。电视端打字贵，这个列表是主入口。 */
     val recentSearches: List<String> = emptyList(),
+    /** 搜索范围：null=全部已启用且可搜索的源；否则为单个 providerId。跨会话记住，避免每次重选。 */
+    val searchScopeProvider: String? = null,
     /** AI 入口。关闭时所有相关 UI 都不出现，搜索照旧按关键词工作。 */
     val ai: AiSettings = AiSettings(),
     /** 一次性迁移标记：0.50 之前 demo 源是默认开着的，升级时要主动关掉一次。 */

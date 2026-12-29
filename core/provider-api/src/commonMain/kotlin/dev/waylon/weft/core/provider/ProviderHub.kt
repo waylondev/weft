@@ -255,6 +255,34 @@ class ProviderHub(
     }
 
     /**
+     * 只在指定源内搜索（搜索页选定单个源时走这里）。
+     *
+     * 与 [searchPaged] 的关键差别：分页游标只属于这一个源，结果条数、翻页和服务端筛选
+     * 都与该源一致，不会出现「选了 B站却只看到跨源聚合页里的几条、也翻不到底」。
+     * 源未启用、不存在或不支持搜索时返回空页（UI 只列可搜索源，这里是兜底，不抛错）。
+     */
+    suspend fun searchIn(
+        providerId: String,
+        query: String,
+        page: Int = 1,
+        filter: SearchFilter = SearchFilter.Default,
+    ): SearchPage {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return SearchPage(emptyList(), false)
+        val provider = active().firstOrNull { it.id == providerId }
+            ?.takeIf { Capability.SEARCH in it.capabilities }
+            ?: return SearchPage(emptyList(), false)
+        val result = withProviderTimeout(searchTimeoutMs) {
+            if (filter.isDefault || provider !is FilterableSearch) {
+                provider.search(keyword, page)
+            } else {
+                provider.search(keyword, page, filter)
+            }
+        }
+        return SearchPage(result.items, result.nextPage != null)
+    }
+
+    /**
      * 取某个内容的弹幕。不支持弹幕的源返回空，失败也返回空——
      * 弹幕是叠加层，拿不到不能影响播放。
      */

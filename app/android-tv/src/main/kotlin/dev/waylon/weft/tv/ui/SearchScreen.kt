@@ -2,6 +2,7 @@ package dev.waylon.weft.tv.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -139,8 +142,36 @@ fun SearchScreen(
     // 最近搜索和热搜是两个不同的词区，必须各用一个 requester：同一个 FocusRequester 不能同时绑两个节点。
     val recentRequester = remember { FocusRequester() }
     val hotRequester = remember { FocusRequester() }
+    // 源范围分段：第一个是「全部源」，其后每个可搜索源一枚，requester 与选项一一对齐。
+    val scopeRequesters = remember(state.scopes.size) {
+        List(state.scopes.size + 1) { FocusRequester() }
+    }
+    val scopeOptions = remember(state.scopes) { listOf<String?>(null) + state.scopes.map { it.id } }
+    val selectedScopeIndex = scopeOptions.indexOf(state.sourceFilter).coerceAtLeast(0)
     var focusResultsAfterSubmit by remember { mutableStateOf(false) }
     var submitFocusTick: Int by remember { mutableIntStateOf(0) }
+
+    // 输入框按「下」：先落到源分段（最外层的范围选择），分段隐藏时才直接进结果/词区。
+    val focusBelowInput: () -> Unit = {
+        runCatching {
+            when {
+                state.scopes.size > 1 -> scopeRequesters.getOrNull(selectedScopeIndex)?.requestFocus()
+                state.results.isNotEmpty() -> gridRequester.requestFocus()
+                state.recent.isNotEmpty() -> recentRequester.requestFocus()
+                else -> hotRequester.requestFocus()
+            }
+        }
+    }
+    // 结果工具条再按「上」：回到源分段；只有一个源、分段隐藏时回到输入框。
+    val focusScopeOrInput: () -> Unit = {
+        runCatching {
+            if (state.scopes.size > 1) {
+                scopeRequesters.getOrNull(selectedScopeIndex)?.requestFocus()
+            } else {
+                (if (keyInput) inputBoxRequester else inputRequester).requestFocus()
+            }
+        }
+    }
 
     // 进页面不抢输入框：BasicTextField 一拿到焦点就弹软键盘，手机横屏直接吃掉半屏，
     // 电视上则是"还没想好搜什么，键盘先糊上来"。
@@ -222,15 +253,8 @@ fun SearchScreen(
                                     }
                                     Key.DirectionDown -> {
                                         keyboard?.hide()
-                                        runCatching {
-                                            if (state.results.isNotEmpty()) {
-                                                gridRequester.requestFocus()
-                                            } else if (state.recent.isNotEmpty()) {
-                                                recentRequester.requestFocus()
-                                            } else {
-                                                hotRequester.requestFocus()
-                                            }
-                                        }.isSuccess
+                                        focusBelowInput()
+                                        true
                                     }
                                     else -> false
                                 }
@@ -281,16 +305,8 @@ fun SearchScreen(
                                     Key.DirectionDown -> {
                                         keyboard?.hide()
                                         typing = false
-                                        runCatching {
-                                            // 有结果就直接进结果墙（选片是下一步），没结果才落到热搜/最近搜索
-                                            if (state.results.isNotEmpty()) {
-                                                gridRequester.requestFocus()
-                                            } else if (state.recent.isNotEmpty()) {
-                                                recentRequester.requestFocus()
-                                            } else {
-                                                hotRequester.requestFocus()
-                                            }
-                                        }.isSuccess
+                                        focusBelowInput()
+                                        true
                                     }
                                     // 外接键盘/遥控器确认：文本域的 IME 动作在硬件键上不一定触发，
                                     // 这里直接提交一次，保证"打完字按确认"永远能搜。
@@ -315,6 +331,20 @@ fun SearchScreen(
                     KeywordChip(text = "清除", onClick = vm::clearQuery)
                 }
             }
+        }
+
+        // 搜索范围放在最外层：搜索前就能选「全部 / 某个源」。选单源是该源真搜索、独立分页，
+        // 不是在混合结果里本地过滤。只有一个可搜索源时这行是噪音，隐藏。
+        if (state.scopes.size > 1) {
+            Spacer(Modifier.height(10.dp))
+            ScopeSegmentBar(
+                scopes = state.scopes,
+                selectedId = state.sourceFilter,
+                requesters = scopeRequesters,
+                onSelect = vm::setScope,
+                onUp = focusScopeOrInput,
+                onDown = focusBelowInput,
+            )
         }
 
         // AI 两个入口只在「还没搜」的空态出现：搜出结果后正文是结果墙，
@@ -393,7 +423,13 @@ fun SearchScreen(
             state.error != null && state.results.isEmpty() ->
                 state.error?.let { ErrorPane(message = it, onRetry = vm::submitQuery) }
 
-            state.loading -> LoadingPane(label = "正在搜索所有源…")
+            state.loading -> LoadingPane(
+                label = if (state.sourceFilter == null) {
+                    "正在搜索所有源…"
+                } else {
+                    "正在搜索「${state.scopes.firstOrNull { it.id == state.sourceFilter }?.name ?: ""}」…"
+                },
+            )
 
             state.results.isNotEmpty() -> ResultsBlock(
                 vm = vm,
@@ -405,6 +441,7 @@ fun SearchScreen(
                 catRequester = catRequester,
                 sortRequester = sortRequester,
                 durationRequester = durationRequester,
+                onToolbarUp = focusScopeOrInput,
             )
 
             state.searched -> EmptyPane(
@@ -451,6 +488,54 @@ fun SearchScreen(
                 onClearRecent = vm::clearRecent,
                 recentFocus = recentRequester,
                 hotFocus = hotRequester,
+            )
+        }
+    }
+}
+
+/**
+ * 搜索框下的常驻范围分段：全部源 + 每个可搜索源。
+ *
+ * 搜索前就能选；选中单源后走该源独立搜索与分页，而不是在跨源聚合结果里本地过滤。
+ * 上下键在分段与输入框、结果墙/词区之间闭环，左右交给 LazyRow 自身的焦点遍历。
+ */
+@Composable
+private fun ScopeSegmentBar(
+    scopes: List<SearchScopeOption>,
+    selectedId: String?,
+    requesters: List<FocusRequester>,
+    onSelect: (String?) -> Unit,
+    onUp: () -> Unit,
+    onDown: () -> Unit,
+) {
+    val options = remember(scopes) { listOf<String?>(null) + scopes.map { it.id } }
+    val selectedIndex = options.indexOf(selectedId).coerceAtLeast(0)
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.DirectionUp -> {
+                        onUp()
+                        true
+                    }
+                    Key.DirectionDown -> {
+                        onDown()
+                        true
+                    }
+                    else -> false
+                }
+            },
+    ) {
+        itemsIndexed(options) { index, id ->
+            val name = if (id == null) "全部源" else scopes.first { it.id == id }.name
+            KeywordChip(
+                text = name,
+                forceFocused = index == selectedIndex,
+                focusRequester = requesters.getOrNull(index),
+                onClick = { onSelect(id) },
             )
         }
     }
