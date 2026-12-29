@@ -1,8 +1,16 @@
 <!DOCTYPE html>
+<html lang="zh-CN">
+<head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Weft — 把多个视频源，织进一块屏幕</title>
-<meta name="description" content="Weft 是一个电视优先的 Android 多源播放器：源是插件，遥控器优先，AI 只做人话到检索的翻译，内容一律来自真实搜索。" />
+<meta name="description" content="Weft 是电视优先的 Android 多源播放器：源是插件（一个模块 + 一行注册），遥控器焦点链路显式写死，数据全部留在本机，AI 只把人话翻成检索词。同一份 APK 电视与手机通用。" />
+<meta name="theme-color" content="#06070a" />
+<meta property="og:type" content="website" />
+<meta property="og:title" content="Weft — 把多个视频源，织进一块屏幕" />
+<meta property="og:description" content="电视优先的 Android 多源播放器：源是插件、遥控器优先、本地优先、AI 只做翻译。35 秒看完真实界面。" />
+<meta property="og:image" content="img/home.webp" />
+<meta name="twitter:card" content="summary_large_image" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2306070A'/%3E%3Ctext x='32' y='44' font-size='34' font-family='monospace' fill='%235BE0BE' text-anchor='middle'%3EW%3C/text%3E%3C/svg%3E" />
 
 <style>
@@ -22,7 +30,6 @@
   }
 
   * { box-sizing: border-box; }
-
   html { scroll-behavior: smooth; }
 
   body {
@@ -102,15 +109,15 @@
   .bar nav {
     margin-left: auto;
     display: flex;
-    gap: 6px;
+    gap: 2px;
     flex-wrap: wrap;
   }
 
   .bar nav a {
     color: var(--text-2);
     text-decoration: none;
-    font-size: 14px;
-    padding: 7px 11px;
+    font-size: 13.5px;
+    padding: 7px 10px;
     border-radius: 999px;
     transition: color 0.18s, background 0.18s;
   }
@@ -121,7 +128,7 @@
   .hero {
     padding: 76px 0 20px;
     display: grid;
-    grid-template-columns: 1.05fr 0.95fr;
+    grid-template-columns: 1.02fr 0.98fr;
     gap: 48px;
     align-items: center;
   }
@@ -157,6 +164,8 @@
     max-width: 34em;
     margin: 0 0 30px;
   }
+
+  .lede b { color: var(--text); font-weight: 620; }
 
   .cta { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
 
@@ -200,20 +209,48 @@
   .meta span::before { content: "· "; color: var(--text-3); }
   .meta span:first-child::before { content: ""; }
 
-  /* 电视框 */
+  /* 电视框（演示视频） */
   .tv {
     position: relative;
     border-radius: var(--radius);
     overflow: hidden;
     border: 1px solid rgba(255, 255, 255, 0.1);
+    background: #0b0d12;
     box-shadow: 0 40px 90px -30px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(91, 224, 190, 0.08);
-    transform: perspective(1400px) rotateY(-7deg) rotateX(3deg);
+    transform: perspective(1400px) rotateY(-6deg) rotateX(2.5deg);
     transition: transform 0.5s ease;
   }
 
-  .tv:hover { transform: perspective(1400px) rotateY(-2deg) rotateX(1deg); }
+  .tv:hover { transform: perspective(1400px) rotateY(-1.5deg) rotateX(1deg); }
 
-  .tv img { display: block; width: 100%; height: auto; }
+  /* 显式锁比例：视频未解码时也占住 16:9 的位置，首屏不跳版 */
+  .tv video {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    background: #0b0d12;
+  }
+
+  .tv figcaption {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 16px;
+    font-size: 12.5px;
+    color: var(--text-3);
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    background: rgba(6, 7, 10, 0.6);
+  }
+
+  .tv figcaption .live {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 10px rgba(91, 224, 190, 0.9);
+    flex: none;
+  }
 
   /* ── 通用 section ── */
   section { padding: 76px 0 0; }
@@ -235,11 +272,12 @@
     font-weight: 660;
   }
 
-  .sub { color: var(--text-2); max-width: 40em; margin: 0 0 34px; }
+  .sub { color: var(--text-2); max-width: 42em; margin: 0 0 34px; }
 
   .grid { display: grid; gap: 16px; }
   .g3 { grid-template-columns: repeat(3, 1fr); }
   .g2 { grid-template-columns: repeat(2, 1fr); }
+  .g4 { grid-template-columns: repeat(4, 1fr); }
 
   .card {
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.015));
@@ -270,6 +308,8 @@
   }
 
   .card p { margin: 0; color: var(--text-2); font-size: 14.5px; }
+  .card p + p { margin-top: 10px; }
+  .card p b { color: var(--text); font-weight: 600; }
 
   /* 对比表 */
   .cmp {
@@ -295,8 +335,8 @@
     font-weight: 500;
   }
 
-  .cmp td:first-child { color: var(--text-2); width: 20%; }
-  .cmp td:nth-child(2) { color: var(--text-3); width: 36%; }
+  .cmp td:first-child { color: var(--text-2); width: 19%; }
+  .cmp td:nth-child(2) { color: var(--text-3); width: 35%; }
   .cmp td:last-child { color: var(--text); }
   .cmp tr:last-child td { border-bottom: 0; }
 
@@ -337,6 +377,41 @@
   .step h4 { margin: 8px 0 6px; font-size: 15px; font-weight: 620; }
   .step p { margin: 0; font-size: 13.5px; color: var(--text-2); }
 
+  /* 本地优先：三条原则 */
+  .principles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+
+  .principle {
+    border-radius: 16px;
+    padding: 22px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.025);
+  }
+
+  .principle .tag {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px;
+    letter-spacing: 0.12em;
+    color: var(--accent);
+    border: 1px solid rgba(91, 224, 190, 0.35);
+    border-radius: 999px;
+    padding: 2px 9px;
+    display: inline-block;
+    margin-bottom: 12px;
+  }
+
+  .principle h3 { margin: 0 0 8px; font-size: 16px; font-weight: 620; }
+  .principle p { margin: 0; font-size: 14px; color: var(--text-2); }
+
+  .note {
+    margin-top: 16px;
+    border-left: 2px solid rgba(91, 224, 190, 0.45);
+    padding: 12px 16px;
+    font-size: 13.5px;
+    color: var(--text-2);
+    background: rgba(91, 224, 190, 0.045);
+    border-radius: 0 10px 10px 0;
+  }
+
   /* 截图 */
   .shots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
 
@@ -352,7 +427,7 @@
   .shot img {
     display: block;
     width: 100%;
-    aspect-ratio: 16 / 10;
+    aspect-ratio: 16 / 9;
     object-fit: cover;
     background: #0b0d12;
   }
@@ -378,6 +453,40 @@
   }
 
   pre .c { color: var(--text-3); }
+  pre .k { color: var(--accent); }
+
+  /* 行内代码：只在正文里出现，别把表格撑高 */
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.9em;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 6px;
+    padding: 1px 6px;
+    color: #d9e6ef;
+    white-space: nowrap;
+  }
+
+  /* 统计 */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+
+  .stat {
+    border-radius: 16px;
+    padding: 20px 22px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: linear-gradient(180deg, rgba(91, 224, 190, 0.07), rgba(255, 255, 255, 0.012));
+  }
+
+  .stat b {
+    display: block;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 30px;
+    line-height: 1.2;
+    color: var(--text);
+    letter-spacing: -0.02em;
+  }
+
+  .stat span { font-size: 12.5px; color: var(--text-3); }
 
   /* 源表 */
   .src { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
@@ -427,23 +536,41 @@
   @media (max-width: 900px) {
     .hero { grid-template-columns: 1fr; gap: 34px; padding-top: 48px; }
     .tv { transform: none; }
-    .g3, .ai-steps, .shots, .src, .g2 { grid-template-columns: 1fr; }
+    .g3, .g4, .ai-steps, .shots, .src, .g2, .principles, .stats { grid-template-columns: 1fr; }
     .cmp td:first-child { width: 28%; }
     .cmp td:nth-child(2) { display: none; }
     .cmp th:nth-child(2) { display: none; }
     section { padding-top: 56px; }
     .ai-block { padding: 24px; }
   }
-</style>
 
+  /* 手机：顶栏只留看得出重点的四项，避免两行导航把首屏挤走 */
+  @media (max-width: 760px) {
+    .bar { padding: 12px 16px; gap: 10px; }
+    .bar nav a { font-size: 12.5px; padding: 6px 8px; }
+    .bar nav a[href="#why"],
+    .bar nav a[href="#features"],
+    .bar nav a[href="#local"],
+    .bar nav a[href="#shots"],
+    .bar nav a[href="#eng"] { display: none; }
+    .meta { font-size: 12.5px; gap: 6px 14px; }
+    .meta span::before { content: ""; }
+  }
+</style>
+</head>
+
+<body>
 <header>
   <div class="bar">
     <a class="logo" href="#top"><span class="logo-mark">W</span> weft</a>
     <nav>
-      <a href="#why">为什么</a>
+      <a href="#demo">演示</a>
+      <a href="#why">差异</a>
       <a href="#features">能力</a>
+      <a href="#local">本地优先</a>
       <a href="#ai">AI</a>
       <a href="#shots">界面</a>
+      <a href="#eng">工程</a>
       <a href="#start">安装</a>
       <a href="https://github.com/waylondev/weft">GitHub ↗</a>
     </nav>
@@ -454,36 +581,49 @@
 
   <div class="hero">
     <div>
-      <div class="eyebrow">Android TV · 多源播放器</div>
+      <div class="eyebrow">Android TV · 多源播放器 · Apache-2.0</div>
       <h1>把多个视频源，<br /><em>织进一块屏幕</em></h1>
       <p class="lede">
-        源是插件：接一个新源只加一个模块，首页、搜索、详情、播放全部自动共享。
-        首页只有「推荐 / 热门」两级，热门再按分区挑——不把九个分区各推一遍。
-        遥控器的每一次按键都有确定落点；AI 只负责把人话翻成检索词，屏幕上出现的每个封面都真的能播。
+        源是插件：<b>接一个新源只加一个模块、一行注册</b>，首页、搜索、详情、播放全部自动共享。
+        首页只有「推荐 / 热门」两级，热门再按分区挑——不把十几个分区各推一遍。
+        遥控器的每一次按键都有确定落点；<b>收藏、历史、缓存只留在本机</b>；
+        AI 只负责把人话翻成检索词，屏幕上出现的每个封面都真的能播。
       </p>
       <div class="cta">
         <a class="btn btn-primary" href="https://github.com/waylondev/weft/releases/latest">下载 APK</a>
         <a class="btn btn-ghost" href="https://github.com/waylondev/weft">看源码</a>
+        <a class="btn btn-ghost" href="#demo">▶ 观看演示</a>
       </div>
       <div class="meta">
-        <span>推荐 / 热门 两级首页</span>
-        <span>minSdk 26</span>
-        <span>同一个包手机 / 电视通用</span>
+        <span>16 个 Gradle 模块</span>
+        <span>441 个单测，CI 全绿</span>
+        <span>minSdk 26 · 电视 / 手机同包</span>
         <span>Apache-2.0</span>
-        <span>CI 全绿</span>
       </div>
     </div>
-    <div class="tv">
-      <img src="img/home.webp" alt="Weft 首页：推荐 / 热门 两级 + 继续观看 + 一屏内容墙" loading="eager" />
-    </div>
+
+    <!-- 演示视频：文件固定为 media/weft-demo.mp4，替换同名文件即可更新，无需改本页 -->
+    <figure class="tv" id="demo" style="margin:0">
+      <video
+        id="demoVideo"
+        src="media/weft-demo.mp4"
+        poster="img/home.webp"
+        muted
+        loop
+        playsinline
+        preload="metadata"
+        controls
+        aria-label="Weft 界面演示：首页、详情、播放与弹幕、搜索、我的、评论"></video>
+      <figcaption><span class="live"></span> 35 秒实机界面 · 全部画面来自真实运行，不是效果图</figcaption>
+    </figure>
   </div>
 
   <section id="why">
     <div class="kicker">差异</div>
     <h2>电视应用的老问题，不是"功能不够"</h2>
     <p class="sub">
-      电视端的体验崩坏通常来自三件事：焦点靠几何推导、源各自为政、AI 被塞成一个聊天框。
-      Weft 把这三件事都当成结构问题来解决，而不是加几个按钮。
+      电视端的体验崩坏通常来自四件事：焦点靠几何推导、每个源各自为政、首页把分区各推一遍、AI 被塞成一个聊天框。
+      Weft 把这几件事都当成结构问题来解，而不是加几个按钮。
     </p>
     <div class="table-shell">
       <table class="cmp">
@@ -494,23 +634,28 @@
         </tr>
         <tr>
           <td>多源</td>
-          <td>每个源一套界面，或只做一个源</td>
-          <td>源是插件：一个模块 + 一行注册，全站共享首页 / 搜索 / 详情 / 播放</td>
+          <td>每个源一套界面；或者干脆只做一个源</td>
+          <td>源是插件：一个模块 + <code>di/AppModule.kt</code> 一行注册，首页 / 搜索 / 详情 / 播放全站共享</td>
         </tr>
         <tr>
           <td>遥控器</td>
-          <td>靠系统焦点推导，按几下就跳项、进不去页内按钮</td>
-          <td>焦点链路全部显式写死：导航项、行间、行内、入口落点，逐一在真机验证</td>
+          <td>靠系统焦点几何推导，按几下就跳项、进不去页内按钮</td>
+          <td>焦点链路显式写死：导航、行间、行内、入口落点；浮层自己持有游标，按键统一走 <code>TvKeyBus</code></td>
+        </tr>
+        <tr>
+          <td>首页</td>
+          <td>十几个分区各推一遍，首屏发一串请求</td>
+          <td>只有两级——<b>推荐</b>（真推荐流）/ <b>热门</b>（选分区）；首屏只发一个请求，单源失败不盖整页</td>
         </tr>
         <tr>
           <td>AI</td>
           <td>聊天框，模型直接给片名和封面</td>
-          <td>只做「人话 → 结构化动作」，内容一律来自真实搜索，模型编的标题进不了界面</td>
+          <td>只做「人话 → 结构化动作」，内容一律来自真实搜索；模型编的标题进不了界面</td>
         </tr>
         <tr>
           <td>数据</td>
-          <td>历史与收藏上传云端</td>
-          <td>全部留在本机；AI 只收你当次输入的那一句话（≤200 字）</td>
+          <td>收藏、历史、观看记录上传云端</td>
+          <td>统一留在本机（条目带 <code>providerId</code>）；AI 只收你当次输入的那一句话（≤200 字）</td>
         </tr>
       </table>
     </div>
@@ -519,45 +664,80 @@
   <section id="features">
     <div class="kicker">能力</div>
     <h2>装完之后，遥控器上一路按下去</h2>
-    <p class="sub">从冷启动到播放到连播，中间没有"要回到首页再找一遍"的断点。</p>
+    <p class="sub">从冷启动到播放到连播，中间没有"得回首页再找一遍"的断点。</p>
 
     <div class="grid g3">
       <div class="card">
         <h3><span class="dot"></span>两级首页，一屏内容墙</h3>
-        <p>首页只有两级：<b>推荐</b>（真推荐流）与<b>热门</b>（再选动画 / 影视 / 游戏 / 知识 / 音乐 / 生活 / 全站 / 直播）。首屏只发一个请求；单源失败不盖整页；看完的不再回到列表，「继续观看」接着播。</p>
+        <p>首页只有两级：<b>推荐</b>（真推荐流）与<b>热门</b>（再选动画 / 影视 / 游戏 / 知识 / 音乐 / 生活 / 全站 / 直播）。首屏只发一个请求，单源失败不盖整页。</p>
+        <p>看过的不再回到列表；继续观看与观看记录收在「我的」里，首页专心做内容发现。</p>
       </div>
       <div class="card">
         <h3><span class="dot"></span>跨源搜索</h3>
-        <p>一次输入合并去重，标出每个源的命中数；可按源 / 时长 / 排序筛选，滑到底自动续页；空态直接给热搜与最近搜索。</p>
+        <p>一次输入合并去重，标出每个源的命中数；可按源 / 时长 / 排序筛选，滑到底自动续页——<b>续页按 id 去重，上游忽略页码就立刻给到底提示</b>，不滑出重复卡片。</p>
+        <p>空态直接给热搜与最近搜索，进页就有东西可点。</p>
       </div>
       <div class="card">
         <h3><span class="dot"></span>播放与降级</h3>
         <p>Media3 + 候选地址编排：解码失败换码率、网络抖动重试、DRM 明确拒绝。断点续播、倍速、清晰度、字幕轨。</p>
+        <p>还有卡顿看门狗：<b>缓冲 12 秒没进展自动走候选恢复</b>，切后台或被杀进程时续播进度立即落盘。</p>
       </div>
       <div class="card">
         <h3><span class="dot"></span>弹幕</h3>
-        <p>B 站弹幕自绘，车道防叠字、按帧调度不占 UI 线程；字号 / 不透明度 / 显示区域可调并持久化；长视频分段拉取。</p>
+        <p>自绘弹幕层，车道防叠字、按帧调度不占 UI 线程；字号 / 不透明度 / 显示区域可调并持久化；长视频分段拉取，看完即止。</p>
       </div>
       <div class="card">
         <h3><span class="dot"></span>高能时刻</h3>
-        <p>端侧按弹幕密度算出最热的几段，控制条上一键跳过去——纯本地计算，不需要任何账号或 AI 配置。</p>
+        <p>端侧按弹幕密度算出最热的几段，控制条上一键跳过去——<b>纯本地计算</b>，不需要账号、不需要 AI。</p>
       </div>
       <div class="card">
         <h3><span class="dot"></span>直播与多 P</h3>
-        <p>B 站直播分区进首页，HLS 拉流；未开播 / 无码流 / 网络失败三种情况分开说明，不混成一句"加载失败"。</p>
+        <p>直播分区进首页，HLS 拉流；未开播 / 无码流 / 网络失败三种情况分开说明，不混成一句"加载失败"。多 P 分集各自取地址。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>我的：收藏 / 缓存 / 记录</h3>
+        <p>三样都在本机。缓存显示占用并可一键清空；收藏按最近排序、支持单条删除与批量清空；观看记录是流水，超出上限自动裁剪。</p>
       </div>
       <div class="card">
         <h3><span class="dot"></span>源管理</h3>
-        <p>开关 + 能力标注（首页 / 搜索 / 直播 / 字幕 / 弹幕），M3U 播单自己贴。不内置任何播单，不对内容授权负责。</p>
+        <p>开关 + 能力标注（首页 / 搜索 / 直播 / 字幕 / 弹幕）。M3U 播单自己贴，不内置任何播单，也不对播单内容授权负责。</p>
       </div>
       <div class="card">
         <h3><span class="dot"></span>手机同包</h3>
-        <p>同一个 APK 装到手机：单击显隐控制条、双击播放暂停、横向拖动进度。横屏使用，界面按 TV 尺度设计。</p>
+        <p>同一个 APK 装到手机：单击显隐控制条、双击播放暂停、横向拖动进度。横屏使用，界面按 TV 尺度设计，不为手机另做一套。</p>
       </div>
-      <div class="card">
-        <h3><span class="dot"></span>可验证</h3>
-        <p>不需要设备就能证明的逻辑全部在 CI：聚合的部分失败语义、降级分类、遥控器九键状态机、控制条收起、解析容错。</p>
+    </div>
+  </section>
+
+  <section id="local">
+    <div class="kicker">数据</div>
+    <h2>本地优先：一台电视该有的数据归属</h2>
+    <p class="sub">
+      大多数"聚合播放器"把收藏和历史挂到某个源的账号上，换个源就全丢、断网就全空。
+      Weft 反过来：<b>本地统一层是全源唯一的事实来源</b>，源只是能力提供者。
+    </p>
+
+    <div class="principles">
+      <div class="principle">
+        <span class="tag">唯一事实源</span>
+        <h3>收藏 / 历史 / 下载 / 设置</h3>
+        <p>四条数据全在本地，条目带 <code>providerId</code>；不随某个源的账号状态消失，断网也照样在。</p>
       </div>
+      <div class="principle">
+        <span class="tag">可选适配器</span>
+        <h3>源的能力按声明出现</h3>
+        <p>登录、云端收藏夹、稍后再看、点赞这类东西属于源自己：有就作为可选适配器出现，没有就连入口都不显示，不做本地假动作。</p>
+      </div>
+      <div class="principle">
+        <span class="tag">不做自动换源</span>
+        <h3>换源是用户的选择</h3>
+        <p>不做跨源自动匹配、不偷偷替换播放地址；只提供"在其他源搜索同一条"的手动入口，用户自己决定。</p>
+      </div>
+    </div>
+
+    <div class="note">
+      取舍说明：不做备份 / 恢复，不做弹幕屏蔽词一类的边缘增强。优先级永远给电视端的真痛点——
+      播放稳定、遥控器焦点闭环、续播可靠、多源找内容、本地收藏。不为"竞品有"而堆功能。
     </div>
   </section>
 
@@ -565,7 +745,7 @@
     <div class="kicker">AI</div>
     <h2>AI 不聊天，只做翻译</h2>
     <p class="sub" style="margin-bottom:0">
-      电视没有键盘，用户在三米外看屏，聊天式交互在这个形态下是反的。
+      电视没有键盘，用户在几米外看屏，聊天式交互在这个形态下是反的。
       所以 Weft 的 AI 不聊天：它只把人话翻译成结构化动作，内容全部交回真实搜索。
     </p>
 
@@ -584,12 +764,12 @@
         <div class="step">
           <div class="n">03 / 可测、可关、可退</div>
           <h4>AI 坏了，App 不会坏</h4>
-          <p>设置里「测试一次」是真实连通性探测；任何一步超时或解析失败，立刻退回关键词搜索，链路里没有 AI 也照常用。</p>
+          <p>设置里「测试一次」是真实连通性探测；任何一步超时或解析失败，立刻退回关键词搜索。不配接口，就等于没有这个功能。</p>
         </div>
       </div>
       <p class="sub" style="margin:22px 0 0;font-size:13.5px;color:var(--text-3)">
-        全部可选：不配置任何接口就等于没有这个功能，相关入口不会出现。
-        任何 OpenAI 兼容网关都行（OpenAI / DeepSeek / 通义 / 本地 Ollama），密钥只存本机。
+        任何 OpenAI 兼容网关都行（OpenAI / DeepSeek / 通义 / 本地 Ollama），密钥只存本机，
+        只发送你当次输入的那一句话，历史、收藏、登录态都不外发。
       </p>
     </div>
   </section>
@@ -602,10 +782,6 @@
       <figure class="shot" style="margin:0">
         <img src="img/detail.webp" alt="详情页：元信息、操作按钮与相关推荐" loading="lazy" />
         <figcaption>详情页 · 元信息 → 五个动作 → 相关推荐，一屏到底</figcaption>
-      </figure>
-      <figure class="shot" style="margin:0">
-        <img src="img/player.webp" alt="播放页：单行控制条、清晰度、倍速、弹幕开关" loading="lazy" />
-        <figcaption>播放页 · 控制条收成一行，画面留给内容</figcaption>
       </figure>
       <figure class="shot" style="margin:0">
         <img src="img/player-danmaku.webp" alt="播放页弹幕渲染" loading="lazy" />
@@ -623,16 +799,52 @@
         <img src="img/mine.webp" alt="我的：收藏、离线缓存与本地数据" loading="lazy" />
         <figcaption>我的 · 收藏 / 缓存 / 记录都在本机</figcaption>
       </figure>
+      <figure class="shot" style="margin:0">
+        <img src="img/home.webp" alt="Weft 首页：推荐 / 热门 两级 + 一屏内容墙" loading="lazy" />
+        <figcaption>首页 · 推荐 / 热门 两级，一屏内容墙</figcaption>
+      </figure>
     </div>
+  </section>
+
+  <section id="eng">
+    <div class="kicker">工程</div>
+    <h2>能被证明的部分，不靠截图说话</h2>
+    <p class="sub">
+      遥控器行为、聚合的部分失败语义、候选降级分类、弹幕分段解析、AI 解析容错，都能在没有设备的地方跑测试证明。
+      需要设备的只剩"画面与解码性能"。
+    </p>
+
+    <div class="stats">
+      <div class="stat"><b>16</b><span>Gradle 模块：core / ui / provider / app 分层</span></div>
+      <div class="stat"><b>441</b><span>单元测试，CI 每次 push 全量跑</span></div>
+      <div class="stat"><b>29.3k</b><span>行纯 Kotlin 主代码</span></div>
+      <div class="stat"><b>3</b><span>内置源：哔哩哔哩 / A站 / 我的播单</span></div>
+    </div>
+
+    <div class="grid g2" style="margin-top:16px">
+      <div class="card">
+        <h3><span class="dot"></span>三条铁律</h3>
+        <p><code>core/*</code> 不出现 <code>android.*</code>；<code>provider/*</code> 不依赖 UI 与播放实现；新增源 = 一个模块 + 一行注册。写业务逻辑的地方永远和设备无关。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>界面也能当测试跑</h3>
+        <p><code>WEFT_SCREENSHOT=1</code> 会用 Robolectric + Compose UI Test 把真实组件渲染成 1920×1080 PNG——没设备也能看到改动后的界面。</p>
+      </div>
+    </div>
+
+    <pre style="margin-top:16px"><span class="c"># 全部 KMP 模块单测 / app 层单测 / 出包</span>
+./gradlew allTests
+./gradlew :app:android-tv:testDebugUnitTest
+./gradlew :app:android-tv:assembleRelease   <span class="c"># 需自备 keystore</span></pre>
   </section>
 
   <section id="start">
     <div class="kicker">开始</div>
     <h2>两行命令装到电视上</h2>
 
-    <pre><span class="c"># 从 Releases 下载后</span>
+    <pre><span class="c"># 从 Releases 下载后（版本号以 Releases 里最新那个为准）</span>
 adb connect &lt;电视IP&gt;:5555
-adb install -r weft-0.63.12-release.apk</pre>
+adb install -r weft-0.63.48-release.apk</pre>
 
     <p class="sub" style="margin-top:22px">
       手机直接安装同一个包即可（横屏）。仓库里不放 keystore：私钥入库等于把升级签名的控制权公开，
@@ -641,9 +853,14 @@ adb install -r weft-0.63.12-release.apk</pre>
 
     <h3 style="font-size:16px;margin:34px 0 14px">内置源</h3>
     <div class="src">
-      <div class="src-item"><span class="pill">默认开</span><div><b>哔哩哔哩</b><br /><span>五个分区 + 直播 + 相关推荐、分段弹幕、评论、多 P、扫码登录解锁 1080P</span></div></div>
+      <div class="src-item"><span class="pill">默认开</span><div><b>哔哩哔哩</b><br /><span>推荐 / 热门（22 个可选分区）+ 直播 + 相关推荐、分段弹幕、评论、多 P；扫码登录后可用云端收藏 / 稍后再看 / 历史与点赞（当前播放最高 720P）</span></div></div>
+      <div class="src-item"><span class="pill">默认开</span><div><b>A站</b><br /><span>12 个排行分区 + 搜索；5 档 HLS 直链；弹幕分页拉全量（高级弹幕不渲染）；多 P 分集各取各的地址</span></div></div>
       <div class="src-item"><span class="pill off">默认关</span><div><b>我的播单</b><br /><span>自己贴 M3U；不内置任何播单，不对播单内容授权负责</span></div></div>
     </div>
+    <p class="sub" style="margin-top:16px;font-size:13.5px;color:var(--text-3)">
+      仓库里还有演示源、PeerTube、Internet Archive 的模块，实测不稳定或画质不足，默认不装配；
+      需要时在 <code>di/AppModule.kt</code> 里加回一行即可——这就是"源是插件"的意思。
+    </p>
   </section>
 
   <footer>
@@ -658,3 +875,22 @@ adb install -r weft-0.63.12-release.apk</pre>
     </div>
   </footer>
 </div>
+
+<script>
+  // 演示视频：进入视口才播，离开就暂停（省电、省流量）；自动播放被拦时用 poster 顶着。
+  (function () {
+    var v = document.getElementById('demoVideo');
+    if (!v) return;
+    var play = function () { var p = v.play(); if (p && p.catch) p.catch(function () {}); };
+    if ('IntersectionObserver' in window) {
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) { e.isIntersecting ? play() : v.pause(); });
+      }, { threshold: 0.25 });
+      io.observe(v);
+    } else {
+      play();
+    }
+  })();
+</script>
+</body>
+</html>
