@@ -80,6 +80,11 @@ class SearchViewModel(
         val effectiveQuery: String = "",
         /** 服务端约束：时长区间档与排序。改它等于换一次查询，所以会重新搜。 */
         val filter: SearchFilter = SearchFilter.Default,
+        /**
+         * 一次性轻提示（如改排序后刷新失败）：UI 用系统 Toast 短暂展示后调 [consumeNotice] 清掉。
+         * 不占布局、不抢遥控器焦点、不弹对话框；旧结果继续留在墙上。
+         */
+        val notice: String? = null,
     ) {
         /** 归一到界面上真正要画的那批。范围过滤已在请求层完成（单源独立搜索），这里只落 AI 约束。 */
         val visible: List<MediaItem>
@@ -130,6 +135,12 @@ class SearchViewModel(
      * 切回 B站再恢复它上次选的档位。
      */
     private val filtersBySource = HashMap<String, SearchFilter>()
+
+    /**
+     * 每个源「上一次真正请求成功」的筛选。改排序是先改选中态再发请求，
+     * 一旦失败，高亮必须回退到这里，否则排序条显示的是新排序、墙上却是旧排序的数据。
+     */
+    private val appliedFiltersBySource = HashMap<String, SearchFilter>()
 
     /** 可搜索源：已启用、声明 SEARCH，按源注册顺序。单源搜索、筛选能力与热搜都以它为准。 */
     private val searchableScopes: List<SearchScopeOption> = hub.active()
@@ -477,6 +488,8 @@ class SearchViewModel(
                     effectiveQuery = query,
                 )
             }
+            // 这次筛选真正生效：作为该源失败回退的锚点。
+            appliedFiltersBySource[snapshot.sourceFilter] = filter
             // 只有真搜出东西才记进最近搜索：打错字留下的垃圾词不该反复出现
             if (page.items.isNotEmpty()) {
                 store.pushRecentSearch(recentKeyword ?: query)
@@ -489,12 +502,22 @@ class SearchViewModel(
             throw cancel
         } catch (error: Throwable) {
             // 搜索失败不能变成「没有结果」，否则用户会以为真的没有这部片。
-            // 改筛选失败且墙上还有旧结果：保留旧结果，用顶部错误条提示，别把用户正在看的墙清空。
+            // 改排序/筛选失败且墙上还有旧结果：保留旧结果，排序高亮回退到上一次成功项，
+            // 只用一条瞬时 Toast 说明（不占布局、不弹框、不把用户正在看的墙清空）。
             Diag.log("search", "submit failed: ${error.message}")
+            val message = error.toUserMessage()
             _state.update { current ->
-                val message = error.toUserMessage()
                 if (keep && current.results.isNotEmpty()) {
-                    current.copy(loading = false, refreshing = false, error = message)
+                    val fallback = appliedFiltersBySource[current.sourceFilter]
+                        ?: SearchFilter.Default
+                    filtersBySource[current.sourceFilter] = fallback
+                    current.copy(
+                        loading = false,
+                        refreshing = false,
+                        error = message,
+                        filter = fallback,
+                        notice = message,
+                    )
                 } else {
                     current.copy(
                         loading = false,
@@ -505,5 +528,11 @@ class SearchViewModel(
                 }
             }
         }
+    }
+
+    /** 消费一次性轻提示：Toast 展示后清空，避免重组时重复弹出。 */
+    fun consumeNotice() {
+        if (_state.value.notice == null) return
+        _state.update { it.copy(notice = null) }
     }
 }

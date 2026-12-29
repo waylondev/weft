@@ -59,7 +59,7 @@ fun SettingsScreen(
         Spacer(Modifier.height(40.dp))
         Text("设置", style = WeftType.Display.copy(fontSize = 42.sp), color = WeftColors.TextPrimary)
         Spacer(Modifier.height(6.dp))
-        Text("播放偏好与本地数据", style = WeftType.Body, color = WeftColors.TextSecondary)
+        Text("播放偏好、账号与数据", style = WeftType.Body, color = WeftColors.TextSecondary)
 
         Spacer(Modifier.height(34.dp))
         val firstRow = remember { FocusRequester() }
@@ -119,7 +119,7 @@ fun SettingsScreen(
                 if (index > 0) Spacer(Modifier.height(14.dp))
                 SettingRow(
                     title = "${source.name} · 扫码登录",
-                    description = "电视上没法打字：手机扫一扫把登录态带过来，凭证只存在本机；云端能力以「我的库」为准",
+                    description = "手机扫码登录，凭证只保存在这台设备；云端能力以「我的库」为准",
                     value = if (source.loggedIn) "已登录" else "未登录",
                     onClick = { onOpenAccount(source.id) },
                 )
@@ -166,7 +166,7 @@ fun SettingsScreen(
         )
 
         Spacer(Modifier.height(34.dp))
-        Text("本地数据", style = WeftType.Title, color = WeftColors.TextPrimary)
+        Text("观看记录", style = WeftType.Title, color = WeftColors.TextPrimary)
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             WeftButton(

@@ -63,9 +63,15 @@ interface VideoProvider {
     /**
      * 评论。默认空实现：不是每个源都有评论区，没有的时候详情页自然不显示入口，
      * 而不是让五个 provider 都写一个 `return CommentPage()`。
+     *
+     * [cursor] 是上一页 [CommentPage.nextCursor] 原样回传的不透明令牌，首页传 null；
+     * 不同源的游标形态不同（页码、递减整数都有），接口层不解释它。
      */
-    suspend fun comments(id: MediaId, page: Int = 1, sort: CommentSort = CommentSort.Hot): CommentPage =
-        CommentPage()
+    suspend fun comments(
+        id: MediaId,
+        cursor: String? = null,
+        sort: CommentSort = CommentSort.Hot,
+    ): CommentPage = CommentPage()
 }
 
 /**

@@ -57,12 +57,16 @@ class AcFunParserTest {
             ]}
         """.trimIndent()
 
-        val cards = AcFunParser.parseSearch(body)
+        val result = AcFunParser.parseSearch(body)
+        val cards = result.cards
 
         assertEquals("【AC微科普】A站那些事", cards[0].title)
         assertEquals(128_000L, cards[0].durationMs)
         assertEquals(364L, cards[0].danmaku)
         assertEquals(3_728_000L, cards[1].durationMs)
+        // totalNum=655、每页 30 → 总页数 22。
+        assertEquals(655, result.totalNum)
+        assertEquals(22, result.totalPages)
     }
 
     @Test

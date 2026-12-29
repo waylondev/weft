@@ -15,15 +15,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -47,23 +44,23 @@ fun PosterArt(
     imageUrl: String?,
     modifier: Modifier = Modifier,
 ) {
+    // 字体海报只在「还没有可用封面」时垫底：加载中、加载失败、或本来就没有 url。
+    // 封面一旦成功就把底层整个移除——之前底层常驻、仅靠图片 alpha 淡入覆盖，
+    // 淡入未完成或图片带透明通道时，斜纹和巨大首字会透在官方封面上，显得很脏。
+    var loaded by remember(imageUrl) { mutableStateOf(false) }
+    var failed by remember(imageUrl) { mutableStateOf(false) }
     Box(modifier = modifier) {
-        TypographicArt(title = title, modifier = Modifier.fillMaxSize())
-        if (!imageUrl.isNullOrBlank()) {
-            var landed by remember(imageUrl) { mutableStateOf(false) }
-            val fade by animateFloatAsState(
-                targetValue = if (landed) 1f else 0f,
-                animationSpec = tween(320),
-                label = "posterFade",
-            )
+        if (!loaded) {
+            TypographicArt(title = title, modifier = Modifier.fillMaxSize())
+        }
+        if (!imageUrl.isNullOrBlank() && !failed) {
             AsyncImage(
                 model = imageUrl,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
-                onSuccess = { landed = true },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = fade },
+                onSuccess = { loaded = true },
+                onError = { failed = true },
+                modifier = Modifier.fillMaxSize(),
             )
         }
     }

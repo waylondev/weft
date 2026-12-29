@@ -1,4 +1,5 @@
 package dev.waylon.weft.tv.ui
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -44,6 +45,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
@@ -127,6 +129,16 @@ fun SearchScreen(
     // tvKeyboardGuard 收掉，方向键的几何遍历还会跳过它（真机实测"返回"按↓直接落到
     // 「一句话片单」）。所以键模式下把"搜索框"整体做成一个可聚焦的壳：
     // 焦点停在壳上、由壳自己画高亮；按确认才真的把焦点交给文本域并唤键盘。
+    val context = LocalContext.current
+    // 改排序 / 筛选失败：不占布局、不弹对话框，用系统 Toast 短暂说明；
+    // 排序选中态已在 ViewModel 回退到上一次成功项，避免「高亮新排序、墙上旧数据」。
+    LaunchedEffect(state.notice) {
+        state.notice?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            vm.consumeNotice()
+        }
+    }
+
     val keyInput = LocalInputMode.current == InputMode.Key
     var typing by remember { mutableStateOf(false) }
     val inputBoxRequester = remember { FocusRequester() }

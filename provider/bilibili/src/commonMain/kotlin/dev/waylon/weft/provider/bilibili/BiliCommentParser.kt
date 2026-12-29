@@ -28,10 +28,11 @@ internal object BiliCommentParser {
             }
         }
         val data = root["data"] as? JsonObject ?: return BiliCommentPage(emptyList(), 0, null)
-        val pageNode = data["page"] as? JsonObject
         val cursor = data["cursor"] as? JsonObject
-        // 现在的评论接口只在 cursor.all_count 给总数，老接口才有 page.count
-        val total = cursor?.int("all_count") ?: pageNode?.int("count") ?: 0
+        // 总数只在 cursor.all_count；老端点 page.count 仅作历史夹具兜底。
+        val total = cursor?.int("all_count")
+            ?: (data["page"] as? JsonObject)?.int("count")
+            ?: 0
         val replies = data["replies"] as? JsonArray ?: JsonArray(emptyList())
         val items = replies.mapNotNull { element ->
             val node = element as? JsonObject ?: return@mapNotNull null
@@ -48,17 +49,15 @@ internal object BiliCommentParser {
                 ctimeSec = node.long("ctime") ?: 0L,
             )
         }
-        // 热门评论按游标翻页：cursor.next 每页 +1，cursor.is_end 表示到底。
-        // 老接口的 page.size/num 只在没有 cursor 的响应里兜底，避免两套推进逻辑并存。
-        val nextPage = when {
-            cursor != null -> if (cursor.string("is_end") == "true") null else cursor.int("next")
-            else -> {
-                val size = pageNode?.int("size") ?: items.size
-                val num = pageNode?.int("num") ?: 1
-                if (size > 0 && num * size < total) num + 1 else null
-            }
-        }
-        return BiliCommentPage(items = items, total = total, nextPage = nextPage)
+        // cursor.next 是不透明令牌：热门多为小整数页码，最新是递减的大整数（可能超过 Int），
+        // 必须原样透传，不能自增、也不能转成 Int。
+        // 不能只信 cursor.is_end：游客/风控会话下 B 站会把"热门精选预览"标成 is_end=true，
+        // 但 cursor.next 仍给有效游标（实测 4801 条评论首页仅 3 条、is_end=true、next=3366）。
+        // 因此只在 next 为正整数时继续；next 缺失、为 0 或非数字才是真收口。
+        // 若上游给了游标却整页重复，由 CommentsViewModel 按"零新增"停止，避免自动续页死循环。
+        val nextCursor = cursor?.string("next")
+            ?.takeIf { it.toLongOrNull()?.let { n -> n > 0 } == true }
+        return BiliCommentPage(items = items, total = total, nextCursor = nextCursor)
     }
 
     private fun JsonObject.string(key: String): String? =

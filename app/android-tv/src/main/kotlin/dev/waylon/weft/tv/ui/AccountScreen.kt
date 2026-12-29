@@ -69,7 +69,7 @@ fun AccountScreen(vm: AccountViewModel) {
         Text("账号", style = WeftType.Display.copy(fontSize = 34.sp), color = WeftColors.TextPrimary)
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "扫码登录${vm.providerName} · 登录态只存在本机，可随时退出",
+            text = "扫码登录${vm.providerName} · 登录态只保存在这台设备，可随时退出",
             style = WeftType.Body,
             color = WeftColors.TextSecondary,
         )
@@ -84,7 +84,7 @@ fun AccountScreen(vm: AccountViewModel) {
         Spacer(Modifier.height(16.dp))
         Text(
             text = vm.loginHint
-                ?: "登录凭证只保存在本机，可随时退出；不同站点支持的云端能力以「我的库」为准，不登录也能看全部视频。",
+                ?: "登录凭证只保存在这台设备，可随时退出；不同站点支持的云端能力以「我的库」为准，不登录也能看全部视频。",
             style = WeftType.Mono.copy(fontSize = 13.sp),
             color = WeftColors.TextDisabled,
             maxLines = 2,

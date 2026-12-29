@@ -14,6 +14,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import dev.waylon.weft.core.model.FeedKeys
 import dev.waylon.weft.core.model.FeedSection
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.ui.tv.AmbientBackdrop
@@ -302,11 +303,14 @@ fun HomeScreen(
                 // 第一排再往上：把遥控器交回分区行，并放开游标。
                 onWallExit = { leaveWall() },
                 loadingMore = chosenKey in state.loadingMore,
-                // 分区翻到底要有个交代：B 站排行接口只给一张榜（实测 100 条上限），
-                // 到第 6 屏以后就没有下一批了，静默停住会被当成"翻页坏了"。
+                // 固定榜单/必刷是一次性全量，滚到末尾给一句真实条数；真分页源到底只说一句。
                 endHint = when {
                     chosenKey !in state.endedKeys -> null
-                    chosenKey.contains("rank_") -> "本区排行到底了 · B 站榜单只放前 100 条"
+                    // 界面 key 带源前缀（如 bili/rank_anime），判断分区类型要先还原成源内 key。
+                    FeedKeys.local(chosenKey).startsWith("rank_") ->
+                        "榜单共 ${shownSection?.items?.size ?: 0} 条，已到底"
+                    FeedKeys.local(chosenKey) == "precious" ->
+                        "入站必刷共 ${shownSection?.items?.size ?: 0} 条，已到底"
                     else -> "已经到底了"
                 },
                 loadingSection = sectionLoading,

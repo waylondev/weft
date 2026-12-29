@@ -4,6 +4,7 @@ import dev.waylon.weft.core.model.ProviderError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -27,8 +28,8 @@ class BiliRealResponseTest {
         val page = BiliCommentParser.parse(resource("reply_sample.json").decodeToString())
         assertEquals(3, page.items.size, "夹具里正好 3 条评论（请求 ps=5，上游按热度只给了 3 条）")
         assertEquals(2487, page.total)
-        // 翻页判断依据 page.num / size / count，不能靠"本页返回条数"
-        assertEquals(2, page.nextPage)
+        // 老 /x/v2/reply 格式没有 cursor，新契约不再用 page.num/size 猜页码，游标收口为 null
+        assertNull(page.nextCursor)
 
         val first = page.items.first()
         assertTrue(first.id > 0, "评论 id 必须解析出来，否则列表去重会失效")
@@ -45,13 +46,38 @@ class BiliRealResponseTest {
         val page = BiliCommentParser.parse(resource("reply_main_sample.json").decodeToString())
         assertEquals(2, page.items.size)
         assertEquals(184141, page.total)
-        assertEquals(2, page.nextPage, "cursor.next 就是下一次请求要带的 next")
+        assertEquals("2", page.nextCursor, "cursor.next 原样作为下一次请求的游标")
     }
 
     @Test
     fun `reply page stops when cursor says end`() {
         val page = BiliCommentParser.parse(resource("reply_main_end_sample.json").decodeToString())
-        assertEquals(null, page.nextPage, "is_end=true 时必须收口，不能让「再看一批」点出空页")
+        assertNull(page.nextCursor, "next=0（且 is_end=true）时必须收口，不能让「再看一批」点出空页")
+    }
+
+    @Test
+    fun `hot preview with is_end true but a real next cursor keeps paging`() {
+        // 2026-12-29 真机（移动网络、游客会话）：4801 条评论的视频，热门/最新首页都只回 3 条，
+        // is_end=true，但 cursor.next 仍是有效游标（热门 2、最新 3366）。只信 is_end 会假到底。
+        val body = """
+            {"code":0,"data":{"cursor":{"next":3366,"is_end":true,"all_count":4801,"mode":2},
+            "replies":[{"rpid":1,"member":{"uname":"u"},"content":{"message":"x"}}]}}
+        """.trimIndent()
+        val page = BiliCommentParser.parse(body)
+        assertEquals(1, page.items.size)
+        assertEquals(4801, page.total)
+        assertEquals("3366", page.nextCursor, "is_end 不能覆盖有效的 next 游标")
+    }
+
+    @Test
+    fun `large newest cursor is preserved as a string without overflow`() {
+        // 最新序游标可能是超过 Int 的大整数，必须按原始字符串透传，不能 toInt 后变 null。
+        val body = """
+            {"code":0,"data":{"cursor":{"next":7345678901234,"is_end":false,"all_count":9999},
+            "replies":[{"rpid":2,"member":{"uname":"u"},"content":{"message":"y"}}]}}
+        """.trimIndent()
+        val page = BiliCommentParser.parse(body)
+        assertEquals("7345678901234", page.nextCursor)
     }
 
     @Test

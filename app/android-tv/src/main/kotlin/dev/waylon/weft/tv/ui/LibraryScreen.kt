@@ -111,7 +111,7 @@ fun LibraryScreen(
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "$providerLabel 账号的云端内容：稍后再看、收藏夹、点赞与观看历史，登录后可跨设备查看；本机收藏与缓存仍在「我的」",
+            text = "$providerLabel 账号的云端内容：稍后再看、收藏夹、点赞与观看历史，登录后可跨设备查看；收藏与缓存仍在「我的」",
             style = WeftType.Body,
             color = WeftColors.TextSecondary,
         )

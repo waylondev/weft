@@ -75,7 +75,8 @@ class BiliProvider(
          * true（推荐/热门/直播）：页码是上游认的参数，一页可能只给十几条甚至更少，
          * 但只要这一页不是空的，下一页就还有东西——不能拿"够不够一页"当到底条件，
          * 那会让首页推荐在第一屏就打上"已经到底了"。
-         * false（榜单/入站必刷）：接口给的是整张榜，本地按 offset 切片，切不满一页就是末尾。
+         * false（榜单/入站必刷）：接口一次给整张固定清单、没有页码，一次性全量返回，
+         * 不做本地切片，也不返回下一页。
          */
         val paged: Boolean = false,
     )
@@ -83,8 +84,10 @@ class BiliProvider(
     /**
      * 分区表。**顺序就是「热门」里 chip 的顺序**（推荐是首页第一个页签，单独取）。
      *
-     * 每一项都是"按页取"：推荐用 fresh_idx 当页码，热门用 pn，榜单和入站必刷
-     * 接口本身不给页码、只能本地切片——这些差别写在这里，上游只管"第几页"。
+     * 分页只认真实的上游能力，不自己造页码：
+     * - 推荐 `fresh_idx`、热门 `pn`、直播 `page`：服务端按页返回，[Spec.paged]=true，一页一页接；
+     * - 排行榜 `ranking/v2`、入站必刷 `popular/precious`：服务端一次给整张固定清单、没有页码，
+     *   这里一次性返回全部，网格自然滚动到底，**不做本地切片、不伪造下一页**。
      */
     private val specs: List<Spec> = listOf(
         // 推荐 = B 站自己的首页推荐流，不是热门榜。fresh_idx 0 起，每加一换一批。
@@ -92,7 +95,7 @@ class BiliProvider(
             api.recommend(freshIdx = page - 1, ps = PAGE_SIZE).map(::toItem)
         }, paged = true),
         Spec("popular", "热门", { page -> popularPage(page) }, paged = true),
-        Spec("rank_all", "全站排行", { page -> rankPage(rid = 0, page = page) }),
+        Spec("rank_all", "全站排行", { rankAll(rid = 0) }),
         // 直播紧跟榜单入口：它是这里唯一"非点播"的类型，跟着"全站/必刷"放比塞在一排题材后面好找。
         // （这条不再承担首屏横幅图，位置与封面观感无关了。）
         Spec("live", "正在直播", { page ->
@@ -100,29 +103,29 @@ class BiliProvider(
         }, paged = true),
         // 以下是题材排行：rid 就是 B 站排行榜接口认得的分区号，接口支持多少就开多少。
         // 注意 13（番剧）走的是另一套 bangumi 接口，这里取不到，所以不在表里。
-        Spec("rank_anime", "动画排行", { page -> rankPage(rid = 1, page = page) }),
-        Spec("rank_film", "影视排行", { page -> rankPage(rid = 181, page = page) }),
-        Spec("rank_game", "游戏排行", { page -> rankPage(rid = 4, page = page) }),
-        Spec("rank_knowledge", "知识排行", { page -> rankPage(rid = 36, page = page) }),
+        Spec("rank_anime", "动画排行", { rankAll(rid = 1) }),
+        Spec("rank_film", "影视排行", { rankAll(rid = 181) }),
+        Spec("rank_game", "游戏排行", { rankAll(rid = 4) }),
+        Spec("rank_knowledge", "知识排行", { rankAll(rid = 36) }),
         // 科技区是 B 站 AI / 数码 / 极客内容的实际归属地：B 站没有「AI」分区，
         // 排行接口按 rid 只认 188（科技）/36（知识）——想给"技术前沿"一个入口，只能开这一区。
-        Spec("rank_tech", "科技排行", { page -> rankPage(rid = 188, page = page) }),
-        Spec("rank_doc", "纪录片排行", { page -> rankPage(rid = 177, page = page) }),
-        Spec("rank_music", "音乐排行", { page -> rankPage(rid = 3, page = page) }),
-        Spec("rank_life", "生活排行", { page -> rankPage(rid = 160, page = page) }),
-        Spec("rank_guichu", "鬼畜排行", { page -> rankPage(rid = 119, page = page) }),
-        Spec("rank_dance", "舞蹈排行", { page -> rankPage(rid = 129, page = page) }),
-        Spec("rank_fashion", "时尚排行", { page -> rankPage(rid = 155, page = page) }),
-        Spec("rank_food", "美食排行", { page -> rankPage(rid = 211, page = page) }),
-        Spec("rank_animal", "动物圈排行", { page -> rankPage(rid = 217, page = page) }),
-        Spec("rank_car", "汽车排行", { page -> rankPage(rid = 223, page = page) }),
-        Spec("rank_sport", "运动排行", { page -> rankPage(rid = 234, page = page) }),
-        Spec("rank_ent", "娱乐排行", { page -> rankPage(rid = 5, page = page) }),
-        Spec("rank_movie", "电影排行", { page -> rankPage(rid = 23, page = page) }),
-        Spec("rank_guochuang", "国创排行", { page -> rankPage(rid = 168, page = page) }),
+        Spec("rank_tech", "科技排行", { rankAll(rid = 188) }),
+        Spec("rank_doc", "纪录片排行", { rankAll(rid = 177) }),
+        Spec("rank_music", "音乐排行", { rankAll(rid = 3) }),
+        Spec("rank_life", "生活排行", { rankAll(rid = 160) }),
+        Spec("rank_guichu", "鬼畜排行", { rankAll(rid = 119) }),
+        Spec("rank_dance", "舞蹈排行", { rankAll(rid = 129) }),
+        Spec("rank_fashion", "时尚排行", { rankAll(rid = 155) }),
+        Spec("rank_food", "美食排行", { rankAll(rid = 211) }),
+        Spec("rank_animal", "动物圈排行", { rankAll(rid = 217) }),
+        Spec("rank_car", "汽车排行", { rankAll(rid = 223) }),
+        Spec("rank_sport", "运动排行", { rankAll(rid = 234) }),
+        Spec("rank_ent", "娱乐排行", { rankAll(rid = 5) }),
+        Spec("rank_movie", "电影排行", { rankAll(rid = 23) }),
+        Spec("rank_guochuang", "国创排行", { rankAll(rid = 168) }),
         // 入站必刷是 B 站那份几乎不变的经典清单：不跟热点走，放在题材分区后面，
         // 先让用户看到"今天的动画/影视/游戏在排什么"，想看经典再往右翻一格。
-        Spec("precious", "入站必刷", { page -> preciousPage(page) }),
+        Spec("precious", "入站必刷", { preciousAll() }),
     )
 
     /** 类别列表：不发网络请求，首页可以立刻把 chips 画出来。 */
@@ -133,6 +136,8 @@ class BiliProvider(
      */
     override suspend fun section(key: String, page: Int): FeedPage? {
         val spec = specs.firstOrNull { it.key == key } ?: return null
+        // 固定清单（整榜/必刷）只有一页：第二页起直接结束，不重复请求、也不返回同一批。
+        if (!spec.paged && page > 1) return FeedPage(emptyList(), nextPage = null)
         // 失败要抛给 ProviderHub 判成「没取到」，不能就地吞成空列表：
         // 吞了之后界面分不清「断网」和「这个分区真的没有内容」，断网也只会说"暂时没有内容"。
         val items = try {
@@ -142,14 +147,8 @@ class BiliProvider(
             throw t
         }
         log.v { "$key p$page -> ${items.size}" }
-        // 到底的唯一判据是「这一页真的没有内容」：上游按页码给的（paged）空白即到底；
-        // 本地切片的靠"切不满一页"判断，避免最后一页刚好凑满再要一次空页。
-        val next = when {
-            items.isEmpty() -> null
-            spec.paged -> page + 1
-            items.size >= PAGE_SIZE -> page + 1
-            else -> null
-        }
+        // 只有服务端真按页码给的（paged）才续页；固定清单一次给全，next 恒为 null。
+        val next = if (items.isEmpty() || !spec.paged) null else page + 1
         return FeedPage(items = items, nextPage = next)
     }
 
@@ -166,41 +165,37 @@ class BiliProvider(
             .onFailure { log.w { "popular pn=$page failed: ${it::class.simpleName} ${it.message}" } }
             .getOrDefault(emptyList())
         if (direct.isNotEmpty()) return direct.map(::toItem)
-        log.w { "popular pn=$page 空，回落榜单切片" }
-        val offset = (page - 1) * PAGE_SIZE
-        for (rid in listOf(0, 1, 4, 36)) {
-            val all = runCatching { api.ranking(rid = rid, ps = RANK_DEPTH) }
-                .onSuccess { reachable = true }
-                .onFailure { log.w { "ranking $rid failed: ${it::class.simpleName} ${it.message}" } }
-                .getOrElse { emptyList() }
-            val slice = all.drop(offset).take(PAGE_SIZE)
-            if (slice.isNotEmpty()) return slice.map(::toItem)
+        log.w { "popular pn=$page 空，回落整榜" }
+        // 仅第一页允许用整榜兜底一次；续页失败就停止，不能拿第一页的榜重复凑下一页。
+        if (page == 1) {
+            for (rid in listOf(0, 1, 4, 36)) {
+                val all = runCatching { api.ranking(rid = rid, ps = RANK_DEPTH) }
+                    .onSuccess { reachable = true }
+                    .onFailure { log.w { "ranking $rid failed: ${it::class.simpleName} ${it.message}" } }
+                    .getOrElse { emptyList() }
+                if (all.isNotEmpty()) return all.map(::toItem)
+            }
         }
         if (!reachable) error("popular pn=$page 一个接口都没通")
         return emptyList()
     }
 
-    /** 入站必刷：接口一次给全集，按偏移量本地切。 */
-    private suspend fun preciousPage(page: Int): List<MediaItem> {
-        val all = api.precious(ps = PRECIOUS_DEPTH)
-        val offset = (page - 1) * PAGE_SIZE
-        return all.drop(offset).take(PAGE_SIZE).map(::toItem)
-    }
+    /** 入站必刷：接口一次给固定全集（实测约 98 条），直接全量返回，不做本地分页。 */
+    private suspend fun preciousAll(): List<MediaItem> =
+        api.precious(ps = PRECIOUS_DEPTH).map(::toItem)
 
     /**
-     * 榜单：接口只给一整张榜，本地切片。
+     * 榜单：ranking/v2 没有页码，一次返回整张榜（各分区实测约 90–100 条），
+     * 直接全量交给网格滚动，不做本地切片。
      *
-     * 两张榜之间必须留缓存：续页会一页一页把同一张榜重新拉一遍（100 条一个来回），
-     * 既白费流量，又因为榜单顺序会在前后两次请求之间微调，切片边界跟着漂，
-     * 翻页就会冒出"上一页见过的卡又出现一次"。缓存住一张榜，切片就是稳的。
+     * 十分钟内复用同一张榜：避免重复拉整榜，也避免榜单顺序在两次请求间微调导致内容跳动。
      */
-    private suspend fun rankPage(rid: Int, page: Int): List<MediaItem> {
+    private suspend fun rankAll(rid: Int): List<MediaItem> {
         val now = clock()
         val cached = rankCache[rid]?.takeIf { now - it.first < RANK_TTL_MS }?.second
         val all = cached ?: api.ranking(rid = rid, ps = RANK_DEPTH)
             .also { rankCache[rid] = now to it }
-        val offset = (page - 1) * PAGE_SIZE
-        return all.drop(offset).take(PAGE_SIZE).map(::toItem)
+        return all.map(::toItem)
     }
 
     /**
@@ -329,13 +324,13 @@ class BiliProvider(
      *
      * 契约只有一条：**上游真能往下给，就返回 nextPage；给不出来，就返回 nextPage = null**。
      * 界面只认这一条，不认"第几页"——
-     * - 热门 `popular?pn`、推荐 `fresh_idx`、搜索 `page`：上游真分页，一页一页接；
-     * - 排行榜 `ranking/v2`：一张榜到底（实测 100 条上限，带 pn 无效），本地切片，
-     *   切完自然返回 null；
-     * - 分区投稿流（`newlist` / `dynamic/region`）：实测服务端已忽略 pn（同一批）或直接 -404。
+     * - 热门 `popular?pn`、推荐 `fresh_idx`、直播 `page`：上游真分页，一页一页接；
+     * - 排行榜 `ranking/v2`、入站必刷 `precious`：整榜/全集一次给完，nextPage 恒为 null，
+     *   不会走到这里；
+     * - 分区投稿流（`newlist` / `dynamic/region`）：实测服务端已忽略 pn（同一批）或直接 -404，
+     *   不拿它硬凑分页。
      *
-     * 所以"分区能不能一直往下翻"完全取决于这里：哪天 B 站把分区页码还回来，
-     * 只改 [rankPage] / 各 spec 的取法，界面一行都不用动。
+     * 哪天 B 站把分区页码还回来，只需在对应 spec 接成真分页，界面一行都不用动。
      */
     override suspend fun sectionPage(sectionKey: String, page: Int): FeedPage {
         if (page < 2) return FeedPage(emptyList())
@@ -417,11 +412,11 @@ class BiliProvider(
         return list
     }
 
-    override suspend fun comments(id: MediaId, page: Int, sort: CommentSort): CommentPage {
+    override suspend fun comments(id: MediaId, cursor: String?, sort: CommentSort): CommentPage {
         val bvid = bvidOf(id.value)
         val aid = BvId.toAid(bvid)
             ?: throw ProviderError.Unsupported("无法从 $bvid 解析出 av 号，评论区暂不可用")
-        return api.comments(aid, page, sort).let { raw ->
+        return api.comments(aid, cursor, sort).let { raw ->
             CommentPage(
                 items = raw.items.map {
                     MediaComment(
@@ -435,7 +430,7 @@ class BiliProvider(
                     )
                 },
                 total = raw.total,
-                nextPage = raw.nextPage,
+                nextCursor = raw.nextCursor,
             )
         }
     }
@@ -762,18 +757,18 @@ class BiliProvider(
         // 之前 16s 对 9s，等于弱网下首页永远是空的。
         private const val HOME_BUDGET_MS = 7_000L
 
-        /** 首屏每行条数；续页也从这一页起算，改它就同时改了分页步长。 */
+        /** 真分页源每次向服务端要的条数（电视一屏约 4×4）；只用于 pn/游标请求，不是本地切片大小。 */
         const val PAGE_SIZE = 16
-        /** 入站必刷一次给全集（实测 98 条），取够两页多一点就停，别把整份榜单塞进内存。 */
-        private const val PRECIOUS_DEPTH = 48
+        /** 入站必刷接口一次给固定全集（实测约 98 条）；给足上限，一次性取回。 */
+        private const val PRECIOUS_DEPTH = 100
 
         /**
-         * 排行榜接口（ranking/v2）没有页码，只给一张榜，实测上限 100 条，
-         * 所以在本地切片；取满 100 就够翻 6 屏，再往上是接口本身没有的。
+         * 排行榜接口（ranking/v2）没有页码，一次给整张榜，各分区实测约 90–100 条；
+         * 这是请求条数上限，取回后一次性展示，不做本地翻页。
          */
         const val RANK_DEPTH = 100
 
-        /** 一张榜在十分钟内基本不变；续页切片的稳定性靠这个窗口保证。 */
+        /** 一张榜在十分钟内基本不变；缓存只为避免重复拉整榜、并让同一次浏览内顺序稳定。 */
         private const val RANK_TTL_MS = 10 * 60 * 1000L
 
         val RANK_RIDS = mapOf(

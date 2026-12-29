@@ -23,10 +23,11 @@ import kotlinx.coroutines.coroutineScope
 /**
  * AcFun（A 站）内容源。
  *
- * ## 边界与实测结论（2026-12 预检）
- * - 排行 `/rest/pc-direct/rank/channel`：可用，**每个分区固定 10 条、不支持翻页**。
- * - 搜索 `/rest/pc-direct/search/video`：可用，一页 30 条；`pageNo` 被上游忽略（换页返回同一批），
- *   所以这里如实报告「没有下一页」，不伪造分页。
+ * ## 边界与实测结论（2026-12-29 复测）
+ * - 排行 `/rest/pc-direct/rank/channel`：可用，每个频道日榜/周榜各 10 条（MONTH 不支持），
+ *   无页码；日榜+周榜去重后一次给完，不做本地切片。
+ * - 搜索 `/rest/pc-direct/search/video`：**真分页**，页码参数是 `pCursor`（从 1 起，每页 30），
+ *   totalNum=600、pageNum=20（总页数）；旧的 `pageNo` 会被忽略、永远返回第一页，勿再用。
  * - 详情：视频页 HTML 里的 `window.videoInfo` 含全部信息与播放地址。
  * - 播放：`ksPlayJson` 给 5 档 HLS（1080p+/1080p/720p/540p/360p），地址带 pkey，
  *   **实测不带 Referer 也能取到 m3u8**；这里仍带上 Referer，避免以后收紧防盗链后整源不可播。
@@ -109,11 +110,18 @@ class AcFunProvider(
     override suspend fun search(query: String, page: Int): FeedPage {
         val keyword = query.trim()
         if (keyword.isEmpty()) return FeedPage(emptyList())
-        // 上游忽略页码：第二页起直接说「没有了」，别让界面以为还能往下滑。
-        if (page > 1) return FeedPage(emptyList(), nextPage = null)
-        val body = http.getText(searchUrl(keyword), headers = WEB_HEADERS, timeoutMs = 12_000)
-        val cards = AcFunParser.parseSearch(body)
-        return FeedPage(cards.map { it.toItem() }, nextPage = null)
+        val body = http.getText(searchUrl(keyword, page), headers = WEB_HEADERS, timeoutMs = 12_000)
+        val result = AcFunParser.parseSearch(body)
+        // pCursor 真分页：优先按总页数判断；上游没给总数时，本页满 30 条才认为可能还有下一页。
+        val hasMore = when {
+            result.totalPages > 0 -> page < result.totalPages
+            result.cards.size >= AcFunParser.SEARCH_PAGE_SIZE -> true
+            else -> false
+        }
+        return FeedPage(
+            items = result.cards.map { it.toItem() },
+            nextPage = if (hasMore) page + 1 else null,
+        )
     }
 
     override suspend fun detail(id: MediaId): MediaDetail {
@@ -258,8 +266,9 @@ class AcFunProvider(
     private fun rankUrl(channelId: Int, period: String = "DAY") =
         "https://www.acfun.cn/rest/pc-direct/rank/channel?channelId=$channelId&rankPeriod=$period"
 
-    private fun searchUrl(keyword: String) =
-        "https://www.acfun.cn/rest/pc-direct/search/video?keyword=${percentEncode(keyword)}&pageNo=1&pageSize=30"
+    private fun searchUrl(keyword: String, page: Int) =
+        "https://www.acfun.cn/rest/pc-direct/search/video?keyword=${percentEncode(keyword)}" +
+            "&pCursor=$page&pageSize=${AcFunParser.SEARCH_PAGE_SIZE}&sortType=1&channelId=0&type=video"
 
     /** `resourceType=9` 与 `count` 是必填：少一个上游就回 `result=21 参数格式错误`。 */
     private fun danmakuUrl(resourceId: String, cursor: String): String = buildString {

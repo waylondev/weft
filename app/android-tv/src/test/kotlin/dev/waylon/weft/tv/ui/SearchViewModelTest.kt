@@ -65,6 +65,9 @@ class SearchViewModelTest {
         /** 非空时，页码达到该值的请求直接失败（模拟首屏成功、翻页失败）。 */
         var failFromPage: Int? = null
 
+        /** 大于 0 时，接下来的这么多次检索直接失败（模拟首屏成功、改排序刷新失败），随后恢复。 */
+        var failNextCalls: Int = 0
+
         val calls = mutableListOf<Pair<String, SearchFilter>>()
 
         override suspend fun home(): List<FeedSection> = emptyList()
@@ -78,6 +81,10 @@ class SearchViewModelTest {
             calls += query to filter
             if (fail) error("上游炸了")
             if (failFromPage != null && page >= failFromPage!!) error("第 $page 页加载失败")
+            if (failNextCalls > 0) {
+                failNextCalls--
+                error("模拟排序刷新失败")
+            }
             // 模拟上游忽略页码：无论请求第几页都返回同一批 id，却仍声称还有下一页。
             val effectivePage = if (repeatIgnoredPage) 1 else page
             val items = (1..perPage).map { index ->
@@ -292,6 +299,40 @@ class SearchViewModelTest {
         vm.setScope("bili")
         advanceUntilIdle()
         assertTrue(vm.state.value.filterSupported)
+        assertEquals(dev.waylon.weft.core.provider.SearchSort.Views, vm.state.value.filter.sort)
+        assertEquals(dev.waylon.weft.core.provider.SearchSort.Views, bili.calls.last().second.sort)
+    }
+
+    @Test
+    fun `failed sort refresh keeps old wall, reverts highlight and emits a notice`() = runTest(dispatcher) {
+        val bili = RecordingProvider(id = "bili")
+        val (vm, _) = viewModelWithProviders(listOf(bili))
+        advanceUntilIdle()
+
+        vm.useKeyword("猫")
+        advanceUntilIdle()
+        val oldCount = vm.state.value.results.size
+        assertTrue(oldCount > 0)
+        assertEquals(dev.waylon.weft.core.provider.SearchSort.Relevance, vm.state.value.filter.sort)
+
+        // 改排序的这次刷新失败：旧结果保留、高亮回退到上次成功的「综合」、给一条不占位的轻提示。
+        bili.failNextCalls = 1
+        vm.setSort(dev.waylon.weft.core.provider.SearchSort.Views)
+        advanceUntilIdle()
+
+        assertEquals(oldCount, vm.state.value.results.size, "排序刷新失败不能清空旧结果墙")
+        assertEquals(
+            dev.waylon.weft.core.provider.SearchSort.Relevance,
+            vm.state.value.filter.sort,
+            "失败后排序高亮必须回退到上次成功项，避免高亮与数据不符",
+        )
+        assertTrue(vm.state.value.notice?.isNotBlank() == true, "失败要给一条瞬时提示")
+        vm.consumeNotice()
+        assertEquals(null, vm.state.value.notice)
+
+        // 恢复后再选「最多播放」能成功，且新排序真实下发。
+        vm.setSort(dev.waylon.weft.core.provider.SearchSort.Views)
+        advanceUntilIdle()
         assertEquals(dev.waylon.weft.core.provider.SearchSort.Views, vm.state.value.filter.sort)
         assertEquals(dev.waylon.weft.core.provider.SearchSort.Views, bili.calls.last().second.sort)
     }

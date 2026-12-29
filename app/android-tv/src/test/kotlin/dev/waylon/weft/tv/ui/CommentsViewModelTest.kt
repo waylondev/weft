@@ -33,6 +33,7 @@ import kotlin.test.assertTrue
  *
  * 上游按热度排序，两次请求之间排序会抖：同一条评论可能出现在第 1 页和第 2 页。
  * 这个去重不做的话，用户按三次「再看一批」就会看到同一批评论重复三遍。
+ * 分页游标是不透明字符串（B站最新序是递减大整数），测试用 null 表示首页、"2" 表示第二页。
  */
 class CommentsViewModelTest {
 
@@ -45,14 +46,14 @@ class CommentsViewModelTest {
     fun tearDown() = Dispatchers.resetMain()
 
     private class FakeProvider(
-        private val pages: Map<Int, CommentPage>,
+        private val pages: Map<String?, CommentPage> = emptyMap(),
         /** 「最新」序的页；不传就等于这个源给不出最新序。 */
-        private val newest: Map<Int, CommentPage> = emptyMap(),
+        private val newest: Map<String?, CommentPage> = emptyMap(),
         private val fail: Boolean = false,
     ) : VideoProvider {
 
         /** 依次收到过哪些请求，用来断言"换档会从头重取"。 */
-        val requested = mutableListOf<Pair<CommentSort, Int>>()
+        val requested = mutableListOf<Pair<CommentSort, String?>>()
 
         override val id: String = "fake"
         override val displayName: String = "假源"
@@ -64,11 +65,11 @@ class CommentsViewModelTest {
         override suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec =
             PlaybackSpec(listOf(PlaybackCandidate("https://x/y.mp4", Container.PROGRESSIVE)))
 
-        override suspend fun comments(id: MediaId, page: Int, sort: CommentSort): CommentPage {
-            requested += sort to page
+        override suspend fun comments(id: MediaId, cursor: String?, sort: CommentSort): CommentPage {
+            requested += sort to cursor
             if (fail) error("评论炸了")
             val source = if (sort == CommentSort.Newest) newest else pages
-            return source[page] ?: CommentPage(emptyList(), 0, null)
+            return source[cursor] ?: CommentPage(emptyList(), 0, null)
         }
     }
 
@@ -85,9 +86,9 @@ class CommentsViewModelTest {
     }
 
     @Test
-    fun `first page loads with total and a next page handle`() = runTest(dispatcher) {
+    fun `first page loads with total and a next cursor`() = runTest(dispatcher) {
         val provider = FakeProvider(
-            mapOf(1 to CommentPage(listOf(comment(1), comment(2)), total = 2487, nextPage = 2)),
+            mapOf(null to CommentPage(listOf(comment(1), comment(2)), total = 2487, nextCursor = "2")),
         )
         val viewModel = vm(provider)
         advanceUntilIdle()
@@ -95,7 +96,7 @@ class CommentsViewModelTest {
         val state = viewModel.state.value
         assertEquals(listOf("c1", "c2"), state.items.map { it.id })
         assertEquals(2487, state.total)
-        assertEquals(2, state.nextPage)
+        assertEquals("2", state.nextCursor)
         assertTrue(state.canLoadMore)
     }
 
@@ -104,8 +105,8 @@ class CommentsViewModelTest {
         // 热度排序抖动：第 1 页的第 2 条又出现在第 2 页
         val provider = FakeProvider(
             mapOf(
-                1 to CommentPage(listOf(comment(1), comment(2)), total = 10, nextPage = 2),
-                2 to CommentPage(listOf(comment(2), comment(3)), total = 10, nextPage = 3),
+                null to CommentPage(listOf(comment(1), comment(2)), total = 10, nextCursor = "2"),
+                "2" to CommentPage(listOf(comment(2), comment(3)), total = 10, nextCursor = "3"),
             ),
         )
         val viewModel = vm(provider)
@@ -116,18 +117,40 @@ class CommentsViewModelTest {
 
         val state = viewModel.state.value
         assertEquals(listOf("c1", "c2", "c3"), state.items.map { it.id }, "重复的评论必须被吞掉")
-        assertEquals(3, state.nextPage)
+        assertEquals("3", state.nextCursor)
+    }
+
+    @Test
+    fun `a page that adds nothing stops even if upstream keeps a cursor`() = runTest(dispatcher) {
+        // 假游标 / 精选预览：第二页整页都是首页那两条，且仍给 next。
+        // 不去重收口就会拿着同一个游标无限自动续页。
+        val provider = FakeProvider(
+            mapOf(
+                null to CommentPage(listOf(comment(1), comment(2)), total = 4801, nextCursor = "3366"),
+                "3366" to CommentPage(listOf(comment(1), comment(2)), total = 4801, nextCursor = "3367"),
+            ),
+        )
+        val viewModel = vm(provider)
+        advanceUntilIdle()
+
+        viewModel.loadMore()
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals(listOf("c1", "c2"), state.items.map { it.id })
+        assertNull(state.nextCursor, "整页零新增必须收口，不能继续请求假游标")
+        assertTrue(!state.canLoadMore)
     }
 
     @Test
     fun `a closed comment section shows as empty not as an error`() = runTest(dispatcher) {
-        val viewModel = vm(FakeProvider(mapOf(1 to CommentPage(emptyList(), total = 0, nextPage = null))))
+        val viewModel = vm(FakeProvider(mapOf(null to CommentPage(emptyList(), total = 0, nextCursor = null))))
         advanceUntilIdle()
 
         val state = viewModel.state.value
         assertTrue(state.empty, "没人评论和接口挂了是两回事")
         assertNull(state.error)
-        assertNull(state.nextPage, "没有下一页时不能露出「再看一批」")
+        assertNull(state.nextCursor, "没有下一页时不能露出「再看一批」")
     }
 
     @Test
@@ -137,13 +160,13 @@ class CommentsViewModelTest {
 
         val state = viewModel.state.value
         assertTrue(state.error != null)
-        assertNull(state.nextPage)
+        assertNull(state.nextCursor)
         assertTrue(!state.canLoadMore)
     }
 
     @Test
-    fun `load more is ignored when there is no next page`() = runTest(dispatcher) {
-        val viewModel = vm(FakeProvider(mapOf(1 to CommentPage(listOf(comment(1)), total = 1, nextPage = null))))
+    fun `load more is ignored when there is no next cursor`() = runTest(dispatcher) {
+        val viewModel = vm(FakeProvider(mapOf(null to CommentPage(listOf(comment(1)), total = 1, nextCursor = null))))
         advanceUntilIdle()
 
         viewModel.loadMore()
@@ -154,7 +177,7 @@ class CommentsViewModelTest {
     @Test
     fun `items survive a media id with unusual characters`() = runTest(dispatcher) {
         // 直播/播单的 id 里带冒号与斜杠，最容易在拼 key 时出错
-        val provider = FakeProvider(mapOf(1 to CommentPage(listOf(comment(9)), total = 1, nextPage = null)))
+        val provider = FakeProvider(mapOf(null to CommentPage(listOf(comment(9)), total = 1, nextCursor = null)))
         val hub = ProviderHub(listOf(provider), enabledIds = { setOf(provider.id) })
         val viewModel = CommentsViewModel(hub, MediaId("fake", "live:21654762"))
         advanceUntilIdle()
@@ -163,10 +186,10 @@ class CommentsViewModelTest {
     }
 
     @Test
-    fun `switching to newest refetches from the first page`() = runTest(dispatcher) {
+    fun `switching to newest refetches from the first cursor`() = runTest(dispatcher) {
         val provider = FakeProvider(
-            mapOf(1 to CommentPage(listOf(comment(1), comment(2)), total = 2487, nextPage = 2)),
-            newest = mapOf(1 to CommentPage(listOf(comment(7)), total = 300, nextPage = 2)),
+            mapOf(null to CommentPage(listOf(comment(1), comment(2)), total = 2487, nextCursor = "2")),
+            newest = mapOf(null to CommentPage(listOf(comment(7)), total = 300, nextCursor = "2")),
         )
         val viewModel = vm(provider)
         advanceUntilIdle()
@@ -178,17 +201,21 @@ class CommentsViewModelTest {
         assertEquals(CommentSort.Newest, state.sort)
         assertEquals(listOf("c7"), state.items.map { it.id }, "换档不能把热评那批留在屏幕上")
         assertEquals(1, state.items.size, "换档是从头取，不是往后接")
+        val expectedRequests: List<Pair<CommentSort, String?>> = listOf(
+            CommentSort.Hot to null,
+            CommentSort.Newest to null,
+        )
         assertEquals(
-            listOf(CommentSort.Hot to 1, CommentSort.Newest to 1),
+            expectedRequests,
             provider.requested,
-            "换档只该取新档第 1 页",
+            "换档只该取新档首页（游标 null）",
         )
     }
 
     @Test
     fun `selecting the sort already shown does not refetch`() = runTest(dispatcher) {
         val provider = FakeProvider(
-            mapOf(1 to CommentPage(listOf(comment(1)), total = 1, nextPage = null)),
+            mapOf(null to CommentPage(listOf(comment(1)), total = 1, nextCursor = null)),
         )
         val viewModel = vm(provider)
         advanceUntilIdle()
@@ -200,17 +227,47 @@ class CommentsViewModelTest {
     }
 
     @Test
-    fun `newest list reaching its end says so instead of pretending more hot comments exist`() =
-        runTest(dispatcher) {
-            val provider = FakeProvider(
-                mapOf(1 to CommentPage(listOf(comment(1)), total = 5000, nextPage = null)),
-                newest = mapOf(1 to CommentPage(listOf(comment(7)), total = 3, nextPage = null)),
-            )
-            val viewModel = vm(provider)
-            advanceUntilIdle()
-            viewModel.select(CommentSort.Newest)
-            advanceUntilIdle()
+    fun `early stop copy is honest instead of claiming all comments loaded`() = runTest(dispatcher) {
+        // 真机形态：total 几千条，游客/风控会话首页只给几条且没有下一页游标。
+        val provider = FakeProvider(
+            pages = mapOf(null to CommentPage(listOf(comment(1)), total = 5000, nextCursor = null)),
+            newest = mapOf(null to CommentPage(listOf(comment(7)), total = 3, nextCursor = null)),
+        )
+        val viewModel = vm(provider)
+        advanceUntilIdle()
 
-            assertEquals("已经到底了 · 全部 3 条", viewModel.state.value.listEndLabel)
-        }
+        assertEquals(
+            "热门评论就这些，切到「最新」看更多",
+            viewModel.state.value.listEndLabel,
+            "热门精选提前结束不能写「已经到底了 · 全部 5000 条」",
+        )
+
+        viewModel.select(CommentSort.Newest)
+        advanceUntilIdle()
+
+        assertEquals(
+            "暂时只加载到这些",
+            viewModel.state.value.listEndLabel,
+            "最新序只拿到部分时也不能谎称全部 3 条已看完",
+        )
+    }
+
+    @Test
+    fun `reaching the total says finished`() = runTest(dispatcher) {
+        val provider = FakeProvider(
+            newest = mapOf(
+                null to CommentPage(
+                    listOf(comment(1), comment(2), comment(3)),
+                    total = 3,
+                    nextCursor = null,
+                ),
+            ),
+        )
+        val viewModel = vm(provider)
+        advanceUntilIdle()
+        viewModel.select(CommentSort.Newest)
+        advanceUntilIdle()
+
+        assertEquals("已经到底了", viewModel.state.value.listEndLabel)
+    }
 }

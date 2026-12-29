@@ -62,6 +62,7 @@ import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.decodeHtmlEntities
+import dev.waylon.weft.ui.tv.sanitizeDisplayText
 import dev.waylon.weft.ui.tv.AmbientBackdrop
 import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.EntryFocusWhenReady
@@ -253,7 +254,7 @@ fun DetailScreen(
                     // 会让遥控器的"往下"在两种滚动容器之间打架。
                     Column(Modifier.weight(0.62f)) {
                         Text(
-                            text = detail.title.decodeHtmlEntities(),
+                            text = detail.title.decodeHtmlEntities().sanitizeDisplayText(),
                             style = WeftType.Display.copy(
                                 // 34sp 在 1080p 横屏上会把两行标题顶到封面高度之外，
                                 // 标题和封面就不在同一水平线上了；32sp 两行正好和封面齐高。
@@ -269,7 +270,7 @@ fun DetailScreen(
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             detail.providerLabel?.takeIf { it.isNotBlank() }?.let { MetaChip(it.trim()) }
                             if (detail.isLive) MetaChip("直播")
-                            detail.author?.takeIf { it.isNotBlank() }?.let { MetaChip("UP 主 · ${it.trim()}") }
+                            detail.author?.takeIf { it.isNotBlank() }?.let { MetaChip("UP 主 · ${it.trim().sanitizeDisplayText()}") }
                             detail.genres.filter { it.isNotBlank() }.take(3).forEach { MetaChip(it.trim()) }
                             if (detail.metrics.isEmpty()) {
                                 detail.year?.let { MetaChip(it.toString()) }
@@ -310,7 +311,7 @@ fun DetailScreen(
                             // 既难看又抢了通往相关推荐的唯一一跳。截断交给省略号，仍有疑问的信息
                             // 在评论和相关推荐里能拿到，不必靠这颗按钮换一整行高度。
                             ExpandableText(
-                                text = summary.trim(),
+                                text = summary.trim().sanitizeDisplayText(),
                                 expanded = false,
                                 style = WeftType.Body,
                                 color = WeftColors.TextSecondary.copy(alpha = 0.92f),
@@ -346,7 +347,7 @@ fun DetailScreen(
                             entryPrimary = true,
                         )
                         WeftButton(
-                            text = if (state.favorite) "已收藏" else "本地收藏",
+                            text = if (state.favorite) "已收藏" else "收藏",
                             icon = if (state.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             tone = ButtonTone.Ghost,
                             active = state.favorite,
@@ -512,6 +513,8 @@ fun DetailScreen(
                                         // 这一条是页面最后一段：↓ 到底就是到底，
                                         // 不能让几何最近搜索把焦点横着挪到隔壁卡。
                                         .crossFocus(Key.DirectionDown) { true },
+                                    // 相关推荐与当前详情同源，不重复挂源名角标。
+                                    showBadge = false,
                                 )
                             }
                         }

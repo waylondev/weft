@@ -110,7 +110,7 @@ fun AiScreen(vm: AiViewModel, onBack: () -> Unit = {}) {
         Spacer(Modifier.height(14.dp))
         Field(
             label = "API Key",
-            hint = "只存在本机设置文件里，随请求发给上面这个地址",
+            hint = "只保存在这台设备的设置文件里，随请求发给上面这个地址",
             value = state.ai.apiKey,
             onValueChange = vm::setApiKey,
             secret = true,
@@ -159,7 +159,7 @@ fun AiScreen(vm: AiViewModel, onBack: () -> Unit = {}) {
         Text(
             text = "· 只发送你这一句话（截断到 200 字）；观看历史、收藏、登录态都不外发。\n" +
                 "· 解析超时 1.5 秒即放弃，回退成按原话检索——AI 不在链路上时搜索完全不受影响。\n" +
-                "· 换设备需要重新填：配置只存在本机的设置文件里。",
+                "· 换设备需要重新填：配置只保存在这台设备上。",
             style = WeftType.Body,
             color = WeftColors.TextSecondary,
         )

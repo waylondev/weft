@@ -128,7 +128,7 @@ fun MineScreen(
         Text("我的", style = WeftType.Display.copy(fontSize = 40.sp), color = WeftColors.TextPrimary)
         Spacer(Modifier.height(6.dp))
         Text(
-            "本机收藏、离线缓存与观看记录都保存在这台设备",
+            "收藏、离线缓存与观看记录都保存在这台设备",
             style = WeftType.Body,
             color = WeftColors.TextSecondary,
         )
@@ -156,7 +156,7 @@ fun MineScreen(
         } else {
         Spacer(Modifier.height(26.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("本机收藏 · ${state.favorites.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
+            Text("收藏 · ${state.favorites.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
             Spacer(Modifier.width(20.dp))
             if (state.favorites.isNotEmpty()) {
                 ArmableButton(
@@ -207,7 +207,7 @@ fun MineScreen(
         Spacer(Modifier.height(14.dp))
         when {
             state.favorites.isEmpty() -> InlineHint(
-                text = "还没有本机收藏 · 在详情页按「本地收藏」，这里会按最近收藏排序",
+                text = "还没有收藏 · 在详情页点「收藏」，这里按最近收藏排序",
                 icon = Icons.Rounded.FavoriteBorder,
             )
             visibleFavorites.isEmpty() -> InlineHint(
@@ -455,8 +455,8 @@ private fun CloudLibraryBanner(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = sourceName?.let {
-                        "稍后再看、收藏夹、点赞与观看历史，登录后和 $it 账号同步；本机收藏与缓存始终留在这台设备"
-                    } ?: "各站点支持的云端能力以「我的库」为准；不登录也能看全部视频，本机收藏与缓存不受影响",
+                        "稍后再看、收藏夹、点赞与观看历史，登录后和 $it 账号同步；收藏与缓存始终留在这台设备"
+                    } ?: "各站点支持的云端能力以「我的库」为准；不登录也能看全部视频，收藏与缓存不受影响",
                     style = WeftType.Body.copy(fontSize = 14.sp),
                     color = WeftColors.TextSecondary,
                     maxLines = 2,
@@ -490,7 +490,7 @@ private fun CloudLibraryBanner(
 private fun EmptyOverviewCards() {
     data class Overview(val icon: ImageVector, val title: String, val desc: String)
     val cards = listOf(
-        Overview(Icons.Rounded.FavoriteBorder, "本机收藏", "详情页点「本地收藏」，在这里集中查看"),
+        Overview(Icons.Rounded.FavoriteBorder, "收藏", "详情页点「收藏」，在这里集中查看"),
         Overview(Icons.Rounded.Download, "离线缓存", "详情页点「缓存」，断网也能继续看"),
         Overview(Icons.Rounded.History, "观看记录", "播放后自动记录进度，从这里接着看"),
     )

@@ -153,6 +153,11 @@ internal fun HomeContent(
             mutableIntStateOf(if (HomeSpot.key == section?.key) HomeSpot.cursor else 0)
         }
         val latestCursor by rememberUpdatedState(cursor)
+        // cursor 会随 section.key 变化被 remember 重建（启动时 section 为 null、内容到达后 key 才确定，
+        // 至少重建一次），而按键 handler 常驻在 DisposableEffect(wallActive) 里、不会跟着重注册；
+        // 直接在 handler 里写 cursor 可能写到已废弃的旧 state，UI 仍读新 state，表现为方向键全无反应、
+        // 游标恒为 0（真机复现：推荐页 RIGHT/DOWN 都不动）。用 updatedState 始终调用当前组合的 setter。
+        val latestSetCursor by rememberUpdatedState<(Int) -> Unit> { value -> cursor = value }
         val latestItems by rememberUpdatedState(items)
         val latestColumns by rememberUpdatedState(columns)
         val latestLoadMore by rememberUpdatedState(onLoadMore)
@@ -205,16 +210,27 @@ internal fun HomeContent(
                 val total = latestItems.size
                 if (total == 0) return@handler false
                 val cols = latestColumns.coerceAtLeast(1)
-                val cur = latestCursor.coerceIn(0, total - 1)
+                val rawCur = latestCursor.coerceIn(0, total - 1)
+                // 触摸滑动只滚画面、不移动自持游标：旧游标卡被滚出视口后，若仍按旧值算下一格，
+                // "整排可见"跟随会把画面猛拉回顶部。按键瞬间做一次锚定：旧卡仍可见（遥控器正常
+                // 导航时游标行整排可见）就完全不动；只有它已被滚走，才以当前第一可见卡为起点，
+                // 不监听滚动、也不与跟随 effect 互相改写游标。
+                val visibleCards = gridState.layoutInfo.visibleItemsInfo
+                    .mapNotNull { vi -> (vi.index - headerCount).takeIf { it >= 0 } }
+                val cur = if (rawCur in visibleCards) {
+                    rawCur
+                } else {
+                    (visibleCards.minOrNull() ?: rawCur).coerceIn(0, total - 1)
+                }
                 when (keyCode) {
                     android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
                         if (cur % cols == 0) return@handler true
-                        cursor = cur - 1
+                        latestSetCursor(cur - 1)
                         true
                     }
                     android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
                         if (cur % cols == cols - 1 || cur + 1 >= total) return@handler true
-                        cursor = cur + 1
+                        latestSetCursor(cur + 1)
                         true
                     }
                     android.view.KeyEvent.KEYCODE_DPAD_UP -> {
@@ -227,15 +243,15 @@ internal fun HomeContent(
                             latestWallExit()
                             true
                         } else {
-                            cursor = target
+                            latestSetCursor(target)
                             true
                         }
                     }
                     android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        android.util.Log.i("WeftKey", "wall DOWN cur=$cur total=$total cols=$cols")
+                        android.util.Log.i("WeftKey", "wall DOWN cur=$cur raw=$rawCur vis=${visibleCards.size} total=$total cols=$cols")
                         val target = cur + cols
                         // 已经站在最后一排：这一下 DOWN 就是"我要更多"，直接续页。
-                        if (target >= total) latestLoadMore() else cursor = target
+                        if (target >= total) latestLoadMore() else latestSetCursor(target)
                         true
                     }
                     android.view.KeyEvent.KEYCODE_DPAD_CENTER,
@@ -364,6 +380,9 @@ internal fun HomeContent(
                         entryFocus = isFirst,
                         // 返回还焦点靠它落回"原来的位置"：看过即隐藏的墙里，原卡常常已经不在了。
                         focusIndex = index,
+                        // 整面墙都是当前选中的同一个源，左上角再挂「B站/A站」是重复信息，
+                        // 还压住封面；源标识只在「我的」这类全源混合列表里出现。
+                        showBadge = false,
                 )
             }
 
@@ -390,8 +409,16 @@ internal fun HomeContent(
         // 首屏还停在第一排、卡片正往下铺满屏幕时，这行字横在卡片中间，
         // 既挡内容又让人误以为"这里没东西了"。
         // 判据用游标而不是 canScrollForward：网格底部还有留白，"滚不动"会晚一步才成立。
-        val lastRowStart = ((items.size - 1) / columns.coerceAtLeast(1)) * columns.coerceAtLeast(1)
-        if (endHint != null && items.isNotEmpty() && !loadingMore && cursor >= lastRowStart) {
+        val cols = columns.coerceAtLeast(1)
+        val lastRowStart = ((items.size - 1) / cols) * cols
+        // 焦点到最后一排，或触摸 / 滚动把最后一张卡滚进视口，都给到底提示。
+        // 末行常常只剩 1 张卡：遥控器从倒数第二行按 DOWN 会被「没有下一页」拦住、
+        // 焦点落不到末卡，只看焦点游标会漏提示，因此再用末卡可见性兜底。
+        val lastCardGridIndex = headerCount + items.size - 1
+        val lastCardVisible = gridState.layoutInfo.visibleItemsInfo
+            .any { it.index == lastCardGridIndex }
+        val reachedEnd = cursor >= lastRowStart || lastCardVisible
+        if (endHint != null && items.isNotEmpty() && !loadingMore && reachedEnd) {
             Text(
                 text = endHint,
                 style = WeftType.Mono,

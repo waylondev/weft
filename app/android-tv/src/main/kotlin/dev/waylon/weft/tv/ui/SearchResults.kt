@@ -144,6 +144,8 @@ internal fun ResultsBlock(
                         // 高亮由 cur 决定，不靠系统焦点：系统焦点在这一层只会添乱
                         forcedFocus = wallActive && index == cur,
                         active = wallActive,
+                        // 搜索只读当前源，结果卡不再重复挂源名角标（同首页）。
+                        showBadge = false,
                     )
                 }
             }
@@ -151,11 +153,9 @@ internal fun ResultsBlock(
                 SearchListFooter(
                     loadingMore = state.loadingMore,
                     loadMoreError = state.loadMoreError,
-                    refreshError = state.error != null,
                     hasMore = state.hasMore,
                     page = state.page,
                     onRetryLoadMore = vm::loadMore,
-                    onRetryFilter = vm::retryFilter,
                 )
             }
         }
@@ -163,26 +163,25 @@ internal fun ResultsBlock(
 }
 
 /**
- * 结果墙底部唯一的状态行：加载更多 / 分页失败重试 / 排序刷新失败重试 / 到底提示。
+ * 结果墙底部唯一的状态行：加载更多 / 分页失败重试 / 到底提示。
  *
  * 只在对应状态出现，常态不占位；不弹对话框，也不挤占顶部排序行。
- * 重试只接触摸手势、不进遥控器焦点链：TV 上滚到底会由 loadMoreNearEnd 自动重试，
+ * 排序 / 筛选刷新失败不在此占位：旧结果保留、排序高亮回退，并用瞬时 Toast 说明
+ * （见 SearchScreen 的 notice 副作用），避免在列表末尾常驻一行「刷新失败重试」。
+ * 分页失败的重试只接触摸手势、不进遥控器焦点链：TV 上滚到底会由 loadMoreNearEnd 自动重试，
  * 焦点始终留在卡片游标上，不会被一个底部按钮抢走。
  */
 @Composable
 private fun SearchListFooter(
     loadingMore: Boolean,
     loadMoreError: Boolean,
-    refreshError: Boolean,
     hasMore: Boolean,
     page: Int,
     onRetryLoadMore: () -> Unit,
-    onRetryFilter: () -> Unit,
 ) {
     val footer: Triple<String, Boolean, (() -> Unit)?>? = when {
         loadingMore -> Triple("正在加载更多…", false, null)
         loadMoreError -> Triple("加载失败，点此重试", true, onRetryLoadMore)
-        refreshError -> Triple("刷新失败，点此重试", true, onRetryFilter)
         // 第一页就到底（如 A站单页）不提示，避免多余噪音；翻到第 2 页后到底才明确告知。
         !hasMore && page >= 2 -> Triple("没有更多了", false, null)
         else -> null

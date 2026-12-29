@@ -17,11 +17,11 @@ data class MediaComment(
     val postedAtSec: Long? = null,
 )
 
-/** 一页评论。[nextPage] 为空表示到底了。 */
+/** 一页评论。[nextCursor] 是上游不透明分页游标，为空表示到底了。 */
 data class CommentPage(
     val items: List<MediaComment> = emptyList(),
     val total: Int = 0,
-    val nextPage: Int? = null,
+    val nextCursor: String? = null,
 ) {
     val isEmpty: Boolean get() = items.isEmpty()
 }

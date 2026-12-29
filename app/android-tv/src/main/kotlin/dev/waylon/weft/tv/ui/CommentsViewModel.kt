@@ -32,25 +32,29 @@ class CommentsViewModel(
         val loadingMore: Boolean = false,
         val items: List<MediaComment> = emptyList(),
         val total: Int = 0,
-        val nextPage: Int? = null,
+        /** 不透明分页游标；null 表示上游不再给下一页。 */
+        val nextCursor: String? = null,
         val sort: CommentSort = CommentSort.Hot,
         val error: String? = null,
     ) {
         val empty: Boolean get() = !loading && items.isEmpty() && error == null
-        val canLoadMore: Boolean get() = nextPage != null && !loadingMore
+        val canLoadMore: Boolean get() = nextCursor != null && !loadingMore
 
         /**
-         * 列表末尾的说明。
+         * 列表末尾的说明，只在没有下一页时出现。
          *
-         * 热评只有一小撮（上游 `mode=3` 的第一批常常三五行就到底），此时总数仍有几千条，
-         * 再写「已经到底了」就是骗人；如实说清"只是热评到底了"，用户才知道还有多少没看到。
-         * 最新是按时间倒序的全量，取不到下一批就是真到底。
+         * 不能在只加载了几条时写"已经到底了 · 全部 N 条"：B 站游客/风控会话会把热门
+         * 压缩成几条精选并提前给结束标记，而 total 仍是几千条。按"实际加载数 vs 总数"
+         * 区分三种诚实状态：真到底 / 热门精选结束（引导切最新）/ 最新暂时只给到这些。
          */
         val listEndLabel: String
-            get() = when {
-                sort == CommentSort.Newest -> "已经到底了 · 全部 $total 条"
-                total > items.size -> "热门评论就这些了 · 全部 $total 条"
-                else -> "已经到底了"
+            get() {
+                val reachedTotal = total <= 0 || items.size >= total
+                return when {
+                    reachedTotal -> "已经到底了"
+                    sort == CommentSort.Hot -> "热门评论就这些，切到「最新」看更多"
+                    else -> "暂时只加载到这些"
+                }
             }
     }
 
@@ -62,8 +66,8 @@ class CommentsViewModel(
     }
 
     fun load() {
-        _state.update { it.copy(loading = true, error = null, items = emptyList(), nextPage = null) }
-        fetch(page = 1, append = false)
+        _state.update { it.copy(loading = true, error = null, items = emptyList(), nextCursor = null) }
+        fetch(cursor = null, append = false)
     }
 
     /** 换排序：整条列表从头取，和第一次进页一样。 */
@@ -74,17 +78,17 @@ class CommentsViewModel(
     }
 
     fun loadMore() {
-        val next = _state.value.nextPage ?: return
+        val next = _state.value.nextCursor ?: return
         if (_state.value.loadingMore) return
         _state.update { it.copy(loadingMore = true) }
-        fetch(page = next, append = true)
+        fetch(cursor = next, append = true)
     }
 
-    private fun fetch(page: Int, append: Boolean) {
+    private fun fetch(cursor: String?, append: Boolean) {
         val sort = _state.value.sort
         viewModelScope.launch {
-            runCatching { hub.comments(mediaId, page, sort) }
-                .onSuccess { result -> apply(result, page, append, sort) }
+            runCatching { hub.comments(mediaId, cursor, sort) }
+                .onSuccess { result -> apply(result, append, sort) }
                 .onFailure { error ->
                     _state.update {
                         it.copy(
@@ -97,22 +101,26 @@ class CommentsViewModel(
         }
     }
 
-    private fun apply(result: CommentPage, page: Int, append: Boolean, sort: CommentSort) {
+    private fun apply(result: CommentPage, append: Boolean, sort: CommentSort) {
         _state.update { current ->
             // 换档途中回来的旧档结果直接丢掉，否则「最新」里会混进热评那批。
             if (current.sort != sort) return@update current
+            val merged = if (append) {
+                // 分页去重：同一批在两次请求之间会抖动，重复项直接吞掉。
+                val seen = current.items.mapTo(HashSet()) { it.id }
+                current.items + result.items.filter { seen.add(it.id) }
+            } else {
+                result.items
+            }
+            // 上游给了游标却整页都是重复（假游标 / 精选预览结束）时收口，
+            // 否则自动续页会拿着同一个游标无限请求。
+            val stalePage = append && merged.size == current.items.size
             current.copy(
                 loading = false,
                 loadingMore = false,
-                // 分页去重：同一批在两次请求之间会抖动，重复项直接吞掉
-                items = if (append) {
-                    val seen = current.items.mapTo(HashSet()) { it.id }
-                    current.items + result.items.filter { seen.add(it.id) }
-                } else {
-                    result.items
-                },
+                items = merged,
                 total = result.total,
-                nextPage = result.nextPage,
+                nextCursor = if (stalePage) null else result.nextCursor,
                 error = null,
             )
         }

@@ -93,7 +93,7 @@ internal data class BiliComment(
 internal data class BiliCommentPage(
     val items: List<BiliComment>,
     val total: Int,
-    val nextPage: Int?,
+    val nextCursor: String?,
 )
 
 /** 收藏夹目录项。 */
@@ -267,15 +267,16 @@ internal class BiliApi(private val http: WeftHttp) {
     /**
      * 入站必刷。
      *
-     * 实测这个接口忽略 `page_size`/`page`，一次给全集（98 条左右），
-     * 所以续页只能在上层做本地切片——不要指望它按页给。
+     * 实测这个接口忽略 `page_size`/`page`，一次给固定全集（98 条左右）；
+     * 上层一次性全量展示，不做本地分页。
      */
-    suspend fun precious(ps: Int = 96): List<BiliVideo> {
+    suspend fun precious(ps: Int = 100): List<BiliVideo> {
         val body = getTextNoRisk("$API/x/web-interface/popular/precious?page_size=$ps&page=1", headers())
         return parseVideoList(body, "data.list").take(ps)
     }
 
-    suspend fun ranking(rid: Int, ps: Int = 18): List<BiliVideo> {
+    /** 分区排行榜：无页码，一次返回整张榜（各分区约 90–100 条），ps 只作安全上限。 */
+    suspend fun ranking(rid: Int, ps: Int = 100): List<BiliVideo> {
         val body = getTextNoRisk("$API/x/web-interface/ranking/v2?rid=$rid&type=all", headers())
         return parseVideoList(body, "data.list").take(ps)
     }
@@ -817,14 +818,18 @@ internal class BiliApi(private val http: WeftHttp) {
      * 评论。`mode=3` 热度、`mode=2` 最新（实测同一个 aid 上 mode=3 回点赞最高的一批、
      * mode=2 回 `ctime` 倒序的刚发的几条，参数有效）。
      *
-     * 老端点 `/x/v2/reply` 现在恒定只回 3 条（其余字段还在、内容没了），
-     * 换成 `/x/v2/reply/main`：首页 `next=0`，之后 `next` 直接用上一次返回的 cursor.next（2、3、4…）。
+     * 老端点 `/x/v2/reply` 现在恒定只回 3 条（其余字段还在、内容没了），统一走
+     * `/x/v2/reply/main`：首页 `next=0`，之后把上一次 `cursor.next` 原样回传。
+     * 游标不透明：热门多为 2、3、4 的小整数，最新是递减的大整数，不能自增或转 Int。
+     * 注意 `is_end` 在游客/风控会话里不可信（可能 `is_end=true` 却仍给有效 next），
+     * 是否收口由 [BiliCommentParser] 按 next 是否为正、ViewModel 按是否整页重复共同决定。
      * 缺 `buvid3` cookie 时这个端点在云端 IP 上会 `-352`，登录态/本地 IP 正常。
      */
-    suspend fun comments(aid: Long, page: Int, sort: CommentSort): BiliCommentPage {
+    suspend fun comments(aid: Long, cursor: String?, sort: CommentSort): BiliCommentPage {
         val mode = if (sort == CommentSort.Newest) 2 else 3
+        val next = cursor?.takeIf { it.isNotBlank() } ?: "0"
         val body = http.getText(
-            "$API/x/v2/reply/main?type=1&oid=$aid&mode=$mode&ps=20&next=${if (page <= 1) 0 else page}",
+            "$API/x/v2/reply/main?type=1&oid=$aid&mode=$mode&ps=20&next=$next",
             headers = headers() + mapOf("Referer" to "https://www.bilibili.com/video/av$aid"),
             timeoutMs = 10_000,
         )

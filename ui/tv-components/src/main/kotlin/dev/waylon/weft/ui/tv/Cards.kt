@@ -392,7 +392,7 @@ fun PlayCountBadge(views: Long, modifier: Modifier = Modifier) {
  */
 @Composable
 fun CardMetaLine(item: MediaItem, fontSize: TextUnit, modifier: Modifier = Modifier) {
-    val author = item.author?.trim()?.takeIf { it.isNotEmpty() }
+    val author = item.author?.trim()?.sanitizeDisplayText()?.takeIf { it.isNotEmpty() }
     val date = cardDate(item.publishedAt) ?: item.year?.toString()
     val hasStructured = item.author != null || item.views != null || item.publishedAt != null
 
@@ -400,7 +400,7 @@ fun CardMetaLine(item: MediaItem, fontSize: TextUnit, modifier: Modifier = Modif
         val fallback = listOfNotNull(
             item.year?.toString(),
             item.subtitle?.takeIf { it.isNotBlank() && !it.equals(item.title, ignoreCase = true) },
-        ).joinToString(" · ").takeIf { it.isNotBlank() }
+        ).joinToString(" · ").takeIf { it.isNotBlank() }?.sanitizeDisplayText()
         if (fallback != null) {
             Text(
                 text = fallback,

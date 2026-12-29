@@ -85,6 +85,13 @@ internal data class AcFunDanmakuPage(
     val total: Long? = null,
 )
 
+/** 一页搜索结果 + 服务端总页数；[totalPages] 为 0 表示上游没给，调用方按本页是否满页推断。 */
+internal data class AcFunSearchPage(
+    val cards: List<AcFunCard>,
+    val totalPages: Int = 0,
+    val totalNum: Int = 0,
+)
+
 /**
  * A 站解析。全部是纯函数，不碰网络，测试只喂字符串。
  *
@@ -92,6 +99,9 @@ internal data class AcFunDanmakuPage(
  * 数字与字符串混用），手写取值能在少字段时降级，序列化会在少字段时直接抛异常。
  */
 internal object AcFunParser {
+
+    /** 搜索每页条数（上游固定 30）。 */
+    const val SEARCH_PAGE_SIZE = 30
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -118,13 +128,15 @@ internal object AcFunParser {
     /**
      * 搜索：`/rest/pc-direct/search/video`。
      *
-     * 实测 pageNo 被忽略（换页返回同一批），所以这里只解析第一页，
-     * 分页由 provider 层如实报告「没有下一页」。
+     * 分页参数是 `pCursor`（从 1 开始，每页 30）。响应里的 `pageNum` 实测是**总页数**
+     * （≈ totalNum / pageSize 向上取整），不是当前页。这里把总数/总页数一并解析，
+     * 由 provider 决定下一页；缺字段时退回「本页满 30 条」推断。
      */
-    fun parseSearch(body: String): List<AcFunCard> {
-        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return emptyList()
-        val list = root["videoList"]?.jsonArray ?: return emptyList()
-        return list.mapNotNull { element ->
+    fun parseSearch(body: String): AcFunSearchPage {
+        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+            ?: return AcFunSearchPage(emptyList())
+        val list = root["videoList"]?.jsonArray ?: return AcFunSearchPage(emptyList())
+        val cards = list.mapNotNull { element ->
             val item = runCatching { element.jsonObject }.getOrNull() ?: return@mapNotNull null
             val id = item.str("contentId") ?: item.str("videoId") ?: return@mapNotNull null
             AcFunCard(
@@ -138,6 +150,13 @@ internal object AcFunParser {
                 danmaku = item.long("danmuCount"),
             )
         }
+        val totalNum = root.int("totalNum") ?: 0
+        val pageSize = root.int("pageSize")?.takeIf { it > 0 } ?: SEARCH_PAGE_SIZE
+        val totalPages = when {
+            totalNum > 0 -> (totalNum + pageSize - 1) / pageSize
+            else -> root.int("pageNum") ?: 0
+        }
+        return AcFunSearchPage(cards, totalPages, totalNum)
     }
 
     /**
