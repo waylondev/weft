@@ -28,7 +28,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,8 +41,15 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,24 +66,34 @@ import dev.waylon.weft.ui.tv.HistoryCard
 import dev.waylon.weft.ui.tv.PosterCard
 import dev.waylon.weft.ui.tv.WeftButton
 import dev.waylon.weft.ui.tv.loadMoreNearEnd
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.remember
+import dev.waylon.weft.tv.player.TvKeyBus
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableIntStateOf
 
 @Composable
 internal fun HomeContent(
     section: FeedSection?,
-    continueItems: List<MediaItem>,
-    showContinue: Boolean,
-    onResume: (MediaItem) -> Unit,
     onOpen: (MediaItem) -> Unit,
     gridState: LazyGridState,
-    /** 冷启动焦点落点：有「继续观看」就在它首卡，没有就在内容墙首卡。 */
+    /** 冷启动焦点落点：内容墙首卡。 */
     entryRequester: FocusRequester?,
-    /** 内容墙首卡的焦点入口：分区行往下、以及「继续观看」往下都落到它身上。 */
+    /** 内容墙首卡的焦点入口：分区行往下落到它身上。 */
     wallRequester: FocusRequester,
-    /** 首卡往上：有分区行就回分区行，没有就交给 Compose（推荐页顶部只有页签）。 */
+    /** 首卡往上：有分区行就回分区行，没有就交给 Compose。 */
     headerExitUp: (() -> Boolean)? = null,
+    /** 内容墙是否接管遥控器（自持游标）。由首页在"进内容区/回顶部"时切换。 */
+    wallActive: Boolean = false,
+    /** 光标在第一排再往上：交回上面的分区行/页签。 */
+    onWallExit: () -> Unit = {},
     loadingMore: Boolean,
     /** 这一屏的第一页还在路上。 */
     loadingSection: Boolean = false,
+    /** 这一区已经翻到上游给不出下一页：墙尾如实说一句，别让用户以为翻页坏了。 */
+    endHint: String? = null,
     emptyHint: String = "这个分区暂时没有内容",
     onLoadMore: () -> Unit,
     error: String?,
@@ -83,35 +104,182 @@ internal fun HomeContent(
 ) {
     val pad = if (compact) 30.dp else WeftDimen.ScreenPadding
     val items = section?.items.orEmpty()
-    val hasContinue = showContinue && continueItems.isNotEmpty()
 
     // 续页靠滑到底自动触发，和搜索结果、我的库同一处逻辑；这里不再摆「加载更多」按钮。
     gridState.loadMoreNearEnd(enabled = section != null && section.providerId.isNotBlank(), onLoadMore = onLoadMore)
 
-    // 返回还焦点时，如果离开时那张卡已经不在视口里（看过即隐藏让列表整体前移），
-    // 先把它滚回来再让卡片认领；已经在屏上就什么都不做，免得用户看到画面自己跳一下。
-    LaunchedEffect(FocusMemory.signal, items) {
-        if (!FocusMemory.restorePending) return@LaunchedEffect
-        val spot = FocusMemory.spot ?: return@LaunchedEffect
-        val index = items.indexOfFirst { it.id.toString() == spot.key }
-            .takeIf { it >= 0 }
-            ?: spot.index?.takeIf { it in items.indices }
-            ?: return@LaunchedEffect
-        // 网格里还有"继续观看/错误条"这些整行 item，序号要加上它们再比。
-        val headerCount = (if (error != null) 1 else 0) + (if (hasContinue) 1 else 0)
-        val gridIndex = index + headerCount
-        // 还没量完就先不动：一帧之后再判断，避免把本来就在屏上的位置硬顶到顶部。
-        val laidOut = gridState.layoutInfo.visibleItemsInfo
-        if (laidOut.isNotEmpty() && laidOut.none { it.index == gridIndex }) {
-            runCatching { gridState.scrollToItem(gridIndex) }
-        }
-    }
+    // 从详情/播放返回的落点恢复，放在下面 cursor 声明之后（它只写游标）。
 
     BoxWithConstraints(modifier) {
         // 列数按"这一屏有多宽"算，而不是写死：同一个 APK 要落在 960dp 的盒子和 4K 电视上。
         // 阈值与搜索结果、我的库共用 [WallGrid] 一处，三页才对得齐。
         val columns = WallGrid.columns(maxWidth, compact)
         val gap = WeftDimen.CardGap
+        // 格宽自己算：LazyVerticalGrid 只负责摆格子，卡片要知道自己到底多宽多高。
+        val cellWidth = (maxWidth - pad * 2 - gap * (columns - 1)) / columns
+        // 封面按 16:9 是理想值；但一屏必须完整放下两排，所以还要按**可用高度**反推一次，
+        // 取两者的小值：高屏（85 寸）走 16:9，矮屏（手机横屏）自动收一点高度，
+        // 保证第二排不被切。第三排刻意露出约 40dp，是"下面还有"的提示。
+        val gapV = 18.dp
+        val available = maxHeight - 6.dp - 48.dp
+        val peek = if (available >= 600.dp) 40.dp else 0.dp
+        val maxCoverByHeight = (available - gapV - peek) / 2 - WeftDimen.CardTextBlock
+        val naturalCover = WallGrid.coverHeight(cellWidth = cellWidth)
+        val coverHeight = if (maxCoverByHeight >= naturalCover) {
+            naturalCover
+        } else {
+            // 兜底不让封面缩成一条：至少留理想值的 62%，宁可让第三排放不下。
+            maxCoverByHeight.coerceAtLeast(naturalCover * 0.62f)
+        }
+
+        // ---- 遥控器：内容墙自持游标 ----
+        // 这一版不再跟 Compose 焦点较劲。真机反复验证过两件事：
+        // 1) requestFocus() 会「正常返回却不真的给焦点」，重试多少帧都没用；
+        // 2) 懒网格把走远的卡片连同焦点一起回收，Compose 还不补发失焦回调，
+        //    上层记账会一直以为"光标在那张已经不存在的卡上"——画面没有描边、上下键全无反应。
+        // 所以按电视 App 的成熟做法来：应用自己持一个游标 → forceFocused 画高亮 →
+        // 按键在 Activity 层的 TvKeyBus 先过一遍（与播放页、分区面板同一套）。
+        // 左右在本行内走，上下按列数跨行，到底自动续页，第一排再往上交回分区行。
+        val cardCount = items.size
+        // 「错误条」是整行 item，卡片在网格里的序号要加上它。
+        val headerCount = if (error != null) 1 else 0
+        val rowPx = with(LocalDensity.current) { (coverHeight + WeftDimen.CardTextBlock + gapV).toPx() }
+        // 从详情/播放返回要落回"原来那张卡"：记的是首页自己的游标，不借系统焦点。
+        //
+        // 以前这里靠 FocusMemory 的返回标志，而首页的光标是应用自持的（卡片不再拿系统焦点），
+        // 那个标志既不会写准、也不会被消费——结果是每次从详情回来都落回第一张，
+        // 更糟的是它还拿内容列表当触发条件，续页一次就把画面滚回旧位置（"到底又跳回顶部"）。
+        var cursor by remember(section?.key) {
+            mutableIntStateOf(if (HomeSpot.key == section?.key) HomeSpot.cursor else 0)
+        }
+        val latestCursor by rememberUpdatedState(cursor)
+        val latestItems by rememberUpdatedState(items)
+        val latestColumns by rememberUpdatedState(columns)
+        val latestLoadMore by rememberUpdatedState(onLoadMore)
+        val latestOpen by rememberUpdatedState(onOpen)
+        val latestWallExit by rememberUpdatedState(onWallExit)
+        // 换分区：游标必须回第一张，连滚动位置一起回顶。
+        // 之前这里只做 clamp（游标 >= 条数才夹回），于是从「更多」挑一个新区之后，
+        // 游标还停在上一区的那一排上，新内容直接从中间开始显示——用户原话
+        // "新切换的主题还停留在最下面"。只有"同一区内容变少"才走 clamp，
+        // 换 key 一定回零。
+        var cursorSection by remember { mutableStateOf<String?>(section?.key) }
+        LaunchedEffect(section?.key, cardCount) {
+            val key = section?.key
+            if (key != cursorSection) {
+                cursorSection = key
+                cursor = 0
+                runCatching { gridState.scrollToItem(0) }
+            } else if (cursor >= cardCount) {
+                cursor = (cardCount - 1).coerceAtLeast(0)
+            }
+        }
+
+        // 滚动画面上已经由上面的 cursor 初值 + 下面的"整排可见"跟随逻辑负责，
+        // 这里不再有任何"恢复时把画面顶回去"的代码。
+
+        // 注意：判空只能写在 handler 体内。写成 DisposableEffect 的守卫会让"首帧还没有内容"
+        // 那次组合永远不再注册（key 没变、effect 不重跑），结果就是"内容出来了，方向键还是没人接"。
+        DisposableEffect(wallActive) {
+            if (!wallActive) return@DisposableEffect onDispose { }
+            val handler: (Int, Int) -> Boolean = handler@{ keyCode, action ->
+                if (action != android.view.KeyEvent.ACTION_DOWN) return@handler false
+                android.util.Log.i("WeftKey", "wall key=$keyCode")
+                val total = latestItems.size
+                if (total == 0) return@handler false
+                val cols = latestColumns.coerceAtLeast(1)
+                val cur = latestCursor.coerceIn(0, total - 1)
+                when (keyCode) {
+                    android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        if (cur % cols == 0) return@handler true
+                        cursor = cur - 1
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (cur % cols == cols - 1 || cur + 1 >= total) return@handler true
+                        cursor = cur + 1
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_DPAD_UP -> {
+                        val target = cur - cols
+                        if (target < 0) {
+                            android.util.Log.i("WeftKey", "wall UP at top -> exit")
+                            // 已经在第一排：放开墙，把按键权还给上面那一排。
+                            // 必须**消费**这一下（true）：系统焦点这时候还停在分区行/页签上
+                            // （进墙时故意没清），交回几何导航反而会让它自己再挪一格。
+                            latestWallExit()
+                            true
+                        } else {
+                            cursor = target
+                            true
+                        }
+                    }
+                    android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        android.util.Log.i("WeftKey", "wall DOWN cur=$cur total=$total cols=$cols")
+                        val target = cur + cols
+                        // 已经站在最后一排：这一下 DOWN 就是"我要更多"，直接续页。
+                        if (target >= total) latestLoadMore() else cursor = target
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_DPAD_CENTER,
+                    android.view.KeyEvent.KEYCODE_ENTER,
+                    android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                        // 进详情/播放前先把"哪一区、第几张"记下来：回来时桌面就在这里等着，
+                        // 不依赖系统焦点（真机上它随时会空）。
+                        HomeSpot.key = section?.key
+                        HomeSpot.cursor = cur
+                        latestItems.getOrNull(cur)?.let { latestOpen(it) }
+                        true
+                    }
+                    else -> false
+                }
+            }
+            // 栈式注册：播放页/分区面板盖在上面，它们一退这一层就自动恢复，
+            // 不会再出现"从播放页回到首页，内容墙彻底点不动"。
+            TvKeyBus.push(handler)
+            onDispose { TvKeyBus.remove(handler) }
+        }
+
+        // 游标那一排必须**整排**可见：高亮只要被裁掉一半，电视上看着就等于"高亮没了"。
+        // 用卡片实测几何（offset/size）算精确位移，不再用"行数 × 行高"估——估算会半排半排地偏。
+        LaunchedEffect(cursor, cardCount) {
+            if (cardCount == 0) return@LaunchedEffect
+            val cols = columns.coerceAtLeast(1)
+            val gridIndex = headerCount + cursor
+            // 这里必须有"等布局"的耐心：从详情返回时这一帧网格还没量出任何可见项，
+            // 早先遇到空布局就直接 return，等于永远不滚——用户看到的就是"从深处看完视频回来，
+            // 画面停在第一排，原来那张卡不见了"。空布局要等到有可见项再算，最多等 8 帧。
+            var rounds = 0
+            while (rounds < 8) {
+                rounds++
+                val info = gridState.layoutInfo
+                val visible = info.visibleItemsInfo
+                if (visible.isEmpty()) {
+                    withFrameNanos { }
+                    continue
+                }
+                val target = visible.firstOrNull { it.index == gridIndex }
+                if (target != null) {
+                    val below = target.offset.y + target.size.height - info.viewportEndOffset
+                    val above = target.offset.y - info.viewportStartOffset
+                    val delta = when {
+                        above < 0 -> above
+                        below > 0 -> below
+                        else -> 0
+                    }
+                    if (delta == 0) return@LaunchedEffect
+                    gridState.scrollBy(delta.toFloat())
+                } else {
+                    // 目标卡还没进组合（跳得远）：先按行差滚一次，下一帧再精修。
+                    val firstCard = visible.firstOrNull { it.index >= headerCount }?.index
+                    if (firstCard != null) {
+                        val rows = cursor / cols - (firstCard - headerCount).coerceAtLeast(0) / cols
+                        if (rows != 0) gridState.scrollBy((rows * rowPx).toFloat())
+                    }
+                }
+                withFrameNanos { }
+            }
+        }
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
@@ -119,7 +287,7 @@ internal fun HomeContent(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = pad, end = pad, top = 6.dp, bottom = 48.dp),
             horizontalArrangement = Arrangement.spacedBy(gap),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(gapV),
         ) {
             error?.let { message ->
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -127,21 +295,8 @@ internal fun HomeContent(
                 }
             }
 
-            // 播过的已经从下面这片内容里滤掉了（WatchedFilter.seenKeys），
-            // 那"看到一半的怎么回去"就必须有明确入口，否则藏掉等于丢掉。
-            if (hasContinue) {
-                item(span = { GridItemSpan(maxLineSpan) }, key = "continue-watching") {
-                    ContinueWatchingRow(
-                        items = continueItems,
-                        onResume = onResume,
-                        entryRequester = entryRequester,
-                        // 横向行里的卡片往下一按，焦点要落到内容墙首卡：几何焦点搜索跨不出 LazyRow。
-                        onExitDown = { moveFocusTo(wallRequester) },
-                        // 往上同理：不接的话会越过顶部页签、落到「热门」上。
-                        onExitUp = headerExitUp,
-                    )
-                }
-            }
+            // 这里不摆「继续观看」：首页就是"这个分区现在有什么"，
+            // 续播入口在「我的 · 观看记录」，两者不混在一屏。
 
             if (items.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -173,30 +328,29 @@ internal fun HomeContent(
             itemsIndexed(items, key = { _, item -> item.id.toString() }) { index, item ->
                 // 只有第一张卡承担"冷启动落点"；「继续观看」在的时候它已经接走了。
                 val isFirst = index == 0
-                // 卡宽就吃这一格的实际宽度：列宽由 GridCells 均分，卡片跟着走。
-                BoxWithConstraints {
-                    PosterCard(
+                // 卡宽就吃这一格的实际宽度（上面算好的 cellWidth），封面固定 16:9。
+                PosterCard(
                         item = item,
                         onClick = { onOpen(item) },
-                        width = maxWidth,
+                        width = cellWidth,
+                        coverHeight = coverHeight,
                         modifier = when {
-                            // 反向同理：内容墙首卡往上，先回到「继续观看」首卡。
-                            isFirst && hasContinue && entryRequester != null ->
-                                Modifier.crossFocus(Key.DirectionUp) { moveFocusTo(entryRequester) }
-
-                            // 没有「继续观看」时（热门页）往上就是分区行：几何搜索会一路飞到顶部页签，
-                            // 把中间那一整行分区跳过去——真机上用户按 ↑ 会直接落在「推荐」上。
+                            // 内容墙首卡往上就是分区行：几何搜索会一路飞到顶栏，
+                            // 把中间那一整行分区跳过去——真机上用户按 ↑ 会直接落在源胶囊上。
                             isFirst && headerExitUp != null ->
                                 Modifier.crossFocus(Key.DirectionUp) { headerExitUp() }
 
                             else -> Modifier
                         },
+                        // 第一张卡保留 requester：冷启动落点与"从上面往下"的交接仍走它。
                         focusRequester = if (isFirst) wallRequester else null,
-                        entryFocus = isFirst && !hasContinue,
+                        // 高亮由应用自己的游标决定，不依赖系统焦点（真机上后者随时可能空掉）。
+                        forcedFocus = wallActive && index == cursor,
+                        active = wallActive,
+                        entryFocus = isFirst,
                         // 返回还焦点靠它落回"原来的位置"：看过即隐藏的墙里，原卡常常已经不在了。
                         focusIndex = index,
-                    )
-                }
+                )
             }
 
             if (loadingMore) {
@@ -236,11 +390,43 @@ internal fun HomeContent(
                 }
             }
         }
+
+        // 「到底了」贴在墙的下沿，而不是做成列表最后一项：
+        // 最后一项永远组合不出来，光标也走不进去，写了等于没写。
+        //
+        // 但它只在**光标走到最后一排**时才浮出来：早先只要 hasMore=false 就常驻，
+        // 首屏还停在第一排、卡片正往下铺满屏幕时，这行字横在卡片中间，
+        // 既挡内容又让人误以为"这里没东西了"。
+        // 判据用游标而不是 canScrollForward：网格底部还有留白，"滚不动"会晚一步才成立。
+        val lastRowStart = ((items.size - 1) / columns.coerceAtLeast(1)) * columns.coerceAtLeast(1)
+        if (endHint != null && items.isNotEmpty() && !loadingMore && cursor >= lastRowStart) {
+            Text(
+                text = endHint,
+                style = WeftType.Mono,
+                color = WeftColors.TextDisabled,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 8.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(WeftColors.Void.copy(alpha = 0.72f))
+                    .padding(horizontal = 14.dp, vertical = 5.dp),
+            )
+        }
     }
 }
 
 /**
- * 胶囊：页签、分区 chip、搜索入口共用。
+ * 胶囊的三层视觉语言。
+ *
+ * 一行里混着三类东西——页面（推荐/热门）、内容源（B站/A站）、分区（动画/影视）——
+ * 之前它们尺寸完全一样，用户分不清哪一行是"换页"、哪一行是"换频道"。
+ * 现在字号 24 / 15 / 13、高度 46 / 34 / 30、字重 Bold / Medium / Regular，
+ * 三米外也能一眼分出层级。
+ */
+internal enum class PillTier { Page, Source, Chip }
+
+/**
+ * 胶囊：页签、源、分区 chip 共用。
  *
  * 选中态用底色 + 描边双保险：只描边的话，电视上隔三米看不出哪个是当前分区。
  */
@@ -250,22 +436,68 @@ internal fun Pill(
     selected: Boolean,
     onClick: () -> Unit,
     icon: ImageVector? = null,
+    tier: PillTier = PillTier.Chip,
     small: Boolean = false,
     /** 这一枚的焦点入口：方向键桥要能把焦点直接放到它身上。 */
     focusRequester: FocusRequester? = null,
+    /** 第二入口：同一枚可能被两处（"回到原位"、逐格横滚）分别指向。 */
+    altRequester: FocusRequester? = null,
+    /** 焦点落到这一枚上时回调一次（真）：分区"焦点即切"靠它，不用再按确认键。 */
+    onFocus: (() -> Unit)? = null,
+    /** 这一排是否持有光标：内容墙接管时关掉，系统焦点残留也不会多亮一个框。 */
+    active: Boolean = true,
+    /** 应用游标正停在这一枚上：高亮照游标画，不等系统焦点。 */
+    forceFocused: Boolean = false,
+    /**
+     * 按键桥必须挂在**这一枚**的 modifier 上，不能挂在它们所在的 Row 上。
+     *
+     * Compose 只把按键派发给焦点路径上的节点：Row 自己不可聚焦，就不在路径里，
+     * 挂在它身上的 onPreviewKeyEvent 永远收不到事件（真机表现：分区行按下键，
+     * 几何搜索把光标搬回左上角那枚「推荐」页签）。
+     */
+    keyModifier: Modifier = Modifier,
 ) {
+    val isPage = tier == PillTier.Page
+    val isSource = tier == PillTier.Source
+    // 分区胶囊：未选就是"纯文字"（无底无边），选中是 accent 淡填充。
+    // 以前每枚都描一圈白边，一排十来个看起来像贴了一行标签贴纸，用户原话"这一堆比较丑"。
+    // 分区的语义本来就轻——它只是"换个内容看"，不该和页面级抢视觉重量。
+    var focusedRaw by remember { mutableStateOf(false) }
+    val focused = (focusedRaw || forceFocused) && active
     val bg by animateColorAsState(
-        targetValue = if (selected) WeftColors.Accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.04f),
+        targetValue = when {
+            selected -> WeftColors.Accent.copy(alpha = 0.18f)
+            isPage -> Color.Transparent
+            isSource -> Color.White.copy(alpha = 0.05f)
+            focused -> Color.White.copy(alpha = 0.10f)
+            else -> Color.Transparent
+        },
         label = "pillBg",
     )
     val fg = if (selected) WeftColors.Accent else WeftColors.TextSecondary
+    val height = when (tier) {
+        PillTier.Page -> 46.dp
+        PillTier.Source -> 34.dp
+        PillTier.Chip -> if (small) 30.dp else 32.dp
+    }
+    val fontSize = when (tier) {
+        PillTier.Page -> 24.sp
+        PillTier.Source -> 15.sp
+        PillTier.Chip -> if (small) 12.5.sp else 14.sp
+    }
     FocusableSurface(
         onClick = onClick,
         shape = RoundedCornerShape(50),
         focusScale = 1.04f,
         glow = false,
+        chrome = false,
         focusRequester = focusRequester,
-        modifier = Modifier.height(if (small) 30.dp else 36.dp),
+        altRequester = altRequester,
+        onFocused = { isFocused ->
+            focusedRaw = isFocused
+            if (isFocused) onFocus?.invoke()
+        },
+        modifier = Modifier.height(height).then(keyModifier),
     ) {
         Row(
             modifier = Modifier
@@ -275,12 +507,23 @@ internal fun Pill(
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(50))
                 .background(bg)
+                // 焦点框：电视上"光标在哪"必须一眼可见。以前分区只有一层淡底，
+                // 隔三米根本看不出焦点；现在有焦点就描一圈 accent。
                 .border(
-                    width = 1.dp,
-                    color = if (selected) WeftColors.Accent.copy(alpha = 0.55f) else WeftColors.Outline,
+                    width = when {
+                        focused -> 2.dp
+                        isSource -> 1.dp
+                        else -> 0.dp
+                    },
+                    color = when {
+                        focused -> WeftColors.Accent
+                        !isSource -> Color.Transparent
+                        selected -> WeftColors.Accent.copy(alpha = 0.45f)
+                        else -> WeftColors.Outline.copy(alpha = 0.6f)
+                    },
                     shape = RoundedCornerShape(50),
                 )
-                .padding(horizontal = if (small) 14.dp else 18.dp),
+                .padding(horizontal = when (tier) { PillTier.Page -> 6.dp; PillTier.Source -> 12.dp; else -> 14.dp }),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -294,8 +537,15 @@ internal fun Pill(
             }
             Text(
                 text = text,
-                style = WeftType.Label.copy(fontSize = if (small) 12.5.sp else 14.sp),
-                color = if (selected) WeftColors.TextPrimary else fg,
+                style = WeftType.Label.copy(
+                    fontSize = fontSize,
+                    fontWeight = when (tier) {
+                        PillTier.Page -> FontWeight.Bold
+                        PillTier.Source -> FontWeight.Medium
+                        else -> FontWeight.Normal
+                    },
+                ),
+                color = if (selected) WeftColors.Accent else if (focused) WeftColors.TextPrimary else fg,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -328,12 +578,15 @@ internal fun HomeSkeleton() {
 }
 
 /**
- * 首页顶部的「继续观看」。
+ * 首页上次停在哪一区第几张。
  *
- * 为什么它必须存在：首页已经把播过的内容从内容墙里滤掉了（见 [WatchedFilter]），
- * 如果不给一个续播入口，"看了一半想接着看"就变成要去「我的 · 观看记录」翻——
- * 多两层导航，电视上用遥控器就是很贵的事。云视听、YouTube TV 也都是把续播放在首屏。
+ * 只服务一件事：从详情/播放退回来，光标落在原来那张卡上。
+ * 之所以不放在 Compose 状态里：首页组合在切到详情时会被销毁，`remember` 一并没了；
+ * 也不能交给系统焦点（首页光标是应用自持的，卡片根本不拿走焦点）。
  *
- * 用 HistoryCard 而不是普通海报卡：那张卡自带进度条和"还剩多少"，
- * 用户一眼就能分清哪条是刚看了一半的。
+ * 换分区时不会被误用——读它的时候要带上分区 key 一起比对。
  */
+internal object HomeSpot {
+    var key: String? = null
+    var cursor: Int = 0
+}

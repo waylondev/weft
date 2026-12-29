@@ -24,8 +24,12 @@ class PlayerKeyRouterTest {
         controlCount = 0,
     )
 
-    private val controls = idle.copy(controlsVisible = true, controlIndex = 1, controlCount = 4)
-    private val panel = controls.copy(panelOpen = true, panelIndex = 2, panelCount = 5)
+    /** 控制条亮着但还没进选择态：这是"正看着片、碰了一下遥控器"的常态。 */
+    private val barOnly = idle.copy(controlsVisible = true, controlIndex = 1, controlCount = 4)
+
+    /** 进了控制条选择态：左右键归按钮。 */
+    private val controls = barOnly.copy(onBar = true)
+    private val panel = barOnly.copy(panelOpen = true, panelIndex = 2, panelCount = 5)
 
     private fun route(key: RemoteKey, state: PlayerKeyState, down: Boolean = true) =
         PlayerKeyRouter.route(key, state, actionDown = down)
@@ -66,11 +70,12 @@ class PlayerKeyRouterTest {
     }
 
     @Test
-    fun `horizontal keys walk the control bar while it is visible`() {
-        // 控制条是一排水平按钮，左右键必须在这排按钮里走，否则「弹幕」「清晰度」在电视上按不到
+    fun `horizontal keys walk the control bar only once it is entered`() {
+        // 控制条是一排水平按钮，进了选择态后左右键必须在这排按钮里走，
+        // 否则「弹幕」「清晰度」在电视上按不到
         val right = route(RemoteKey.Right, controls)
         assertEquals(2, right.state.controlIndex)
-        assertNull(right.command, "控制条亮着时右键不该同时快进")
+        assertNull(right.command, "控制条里右键不该同时快进")
         assertTrue(right.interacted)
 
         val left = route(RemoteKey.Left, controls)
@@ -87,9 +92,16 @@ class PlayerKeyRouterTest {
     }
 
     @Test
-    fun `right seeks only when the control bar is hidden`() {
-        val seek = route(RemoteKey.Right, idle)
-        assertEquals(PlayerCommand.Seek(PlayerKeyRouter.SEEK_STEP_MS), seek.command)
+    fun `right seeks whenever the bar is not entered`() {
+        assertEquals(
+            PlayerCommand.Seek(PlayerKeyRouter.SEEK_STEP_MS),
+            route(RemoteKey.Right, idle).command,
+        )
+        // 控制条只是亮着（用户按了确定/上键之前）：左右键照样是快进/快退。
+        // "播了一会儿快进就不灵了"就是这条被写成"亮着就归按钮"造成的。
+        val lit = route(RemoteKey.Right, barOnly)
+        assertEquals(PlayerCommand.Seek(PlayerKeyRouter.SEEK_STEP_MS), lit.command)
+        assertEquals(barOnly.controlIndex, lit.state.controlIndex, "快进不该顺手挪按钮选择")
 
         val panelOpen = route(RemoteKey.Right, panel)
         assertTrue(panelOpen.consumed)
@@ -137,31 +149,43 @@ class PlayerKeyRouterTest {
     }
 
     @Test
-    fun `vertical keys hide the control bar when it is visible`() {
-        val bar = idle.copy(controlsVisible = true, controlCount = 4, controlIndex = 1)
-        val down = route(RemoteKey.Down, bar)
-        assertFalse(down.state.controlsVisible, "控制条亮着时按上下键是收起，回到画面")
+    fun `vertical keys leave the bar down to the picture and up into it`() {
+        // 亮着但没进选择态：↓ 收起回画面，↑ 进选择态（这是个纯"进/出"开关）
+        val down = route(RemoteKey.Down, barOnly)
+        assertFalse(down.state.controlsVisible, "控制条亮着时按下键是收起，回到画面")
         assertNull(down.command, "收起控制条不该顺手切视频")
         assertEquals(1, down.state.controlIndex, "收起来不清空当前按钮，再叫出来还在原处")
 
-        assertFalse(route(RemoteKey.Up, bar).state.controlsVisible)
+        val up = route(RemoteKey.Up, barOnly)
+        assertTrue(up.state.controlsVisible, "↑ 是进控制条，不是收起来")
+        assertTrue(up.state.onBar)
+        assertEquals(0, up.state.controlIndex)
+        assertNull(up.command)
+
+        // 已经进了选择态：↓ 先退回画面（控制条还留着）
+        val out = route(RemoteKey.Down, controls)
+        assertTrue(out.state.controlsVisible)
+        assertFalse(out.state.onBar)
+        assertNull(out.command)
     }
 
     @Test
-    fun `center opens the control bar while it is hidden`() {
-        // 新款遥控器没有菜单键，确认键就是把控制条叫出来的唯一入口
+    fun `center on the picture is play pause in one press`() {
+        // 电视上"确定"就是播放/暂停，肌肉记忆级的一下；旧版要先亮一排按钮、
+        // 让用户再按一次才切，用户的原话是"按了没反应"
         val result = route(RemoteKey.Center, idle)
-        assertTrue(result.state.controlsVisible)
-        assertNull(result.command, "叫出控制条这一下不该顺手播放/暂停")
+        assertEquals(PlayerCommand.TogglePlay, result.command)
+        assertTrue(result.state.controlsVisible, "按了就得给反馈：画面亮起控制条")
+        assertFalse(result.state.onBar, "亮条不等于进选择态，左右键仍是快进")
         assertTrue(result.interacted)
 
-        val mid = idle.copy(controlIndex = 2)
-        assertEquals(0, route(RemoteKey.Center, mid).state.controlIndex, "重新叫出来从第一个按钮开始")
+        assertEquals(PlayerCommand.TogglePlay, route(RemoteKey.Center, barOnly).command)
     }
 
     @Test
     fun `center picks the focused entry of whichever layer is on top`() {
         assertEquals(PlayerCommand.ClickControl(1), route(RemoteKey.Center, controls).command)
+        assertEquals(PlayerCommand.PickPanelItem(2), route(RemoteKey.Center, panel).command)
         assertEquals(PlayerCommand.PickPanelItem(2), route(RemoteKey.Center, panel).command)
     }
 
@@ -178,8 +202,8 @@ class PlayerKeyRouterTest {
 
     @Test
     fun `up from the buttons lands on the hot moments row and center jumps`() {
-        // 电视上唯一能跳到「高能」的路径：控制条亮着时按上键爬到那一行
-        val bar = idle.copy(controlsVisible = true, controlCount = 4, hotCount = 3)
+        // 电视上唯一能跳到「高能」的路径：控制条里再按上键爬到那一行
+        val bar = idle.copy(controlsVisible = true, controlCount = 4, hotCount = 3, onBar = true)
         val up = route(RemoteKey.Up, bar)
         assertTrue(up.state.controlsVisible, "爬到高能行时控制条不能收起来")
         assertTrue(up.state.onHotRow)
@@ -193,7 +217,9 @@ class PlayerKeyRouterTest {
 
     @Test
     fun `down from the hot row goes back to the buttons instead of hiding the bar`() {
-        val onHot = idle.copy(controlsVisible = true, controlCount = 4, hotCount = 3, onHotRow = true)
+        val onHot = idle.copy(
+            controlsVisible = true, controlCount = 4, hotCount = 3, onHotRow = true, onBar = true,
+        )
         val down = route(RemoteKey.Down, onHot)
         assertTrue(down.state.controlsVisible)
         assertFalse(down.state.onHotRow)
@@ -201,16 +227,17 @@ class PlayerKeyRouterTest {
     }
 
     @Test
-    fun `without hot moments up still hides the bar`() {
-        // 短视频、直播没有高能行：上键必须还是"收起控制条"，不能多出一次空按
-        val bar = idle.copy(controlsVisible = true, controlCount = 4, hotCount = 0)
+    fun `without hot moments up from the buttons leaves the bar`() {
+        // 短视频、直播没有高能行：在控制条里按上键必须还是"收起控制条"，不能多出一次空按
+        val bar = idle.copy(controlsVisible = true, controlCount = 4, hotCount = 0, onBar = true)
         assertFalse(route(RemoteKey.Up, bar).state.controlsVisible)
     }
 
     @Test
     fun `hot row index stays inside its bounds`() {
         val onHot = idle.copy(
-            controlsVisible = true, controlCount = 4, hotCount = 3, onHotRow = true, hotIndex = 2,
+            controlsVisible = true, controlCount = 4, hotCount = 3, onHotRow = true,
+            hotIndex = 2, onBar = true,
         )
         assertEquals(2, route(RemoteKey.Right, onHot).state.hotIndex)
         assertEquals(0, route(RemoteKey.Left, onHot.copy(hotIndex = 0)).state.hotIndex)

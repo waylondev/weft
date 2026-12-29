@@ -57,7 +57,8 @@ class BiliProvider(
      * 首页分区。
      *
      * 顺序就是首页从上到下的顺序：**热门在最前**（它最像"今天有什么好看"），
-     * 之后按题材排（动画/影视/游戏/知识/音乐/生活/全站），直播放最后——
+     * 之后按题材排（动画/影视/游戏/知识/音乐/生活/全站），直播紧随其后，
+     * 几乎不变的「入站必刷」压在最末——
      * 直播封面是塞满弹幕截图和贴纸的图，拉成首屏横幅既糊又乱（见 HomeOrdering 注释）。
      *
      * 行数给到 8 行：云视听那类应用首页之所以"有东西可看"，靠的就是行数够，
@@ -68,6 +69,15 @@ class BiliProvider(
         val title: String,
         /** page 从 1 开始。 */
         val load: suspend (Int) -> List<MediaItem>,
+        /**
+         * 上游是否真的按页码翻页。
+         *
+         * true（推荐/热门/直播）：页码是上游认的参数，一页可能只给十几条甚至更少，
+         * 但只要这一页不是空的，下一页就还有东西——不能拿"够不够一页"当到底条件，
+         * 那会让首页推荐在第一屏就打上"已经到底了"。
+         * false（榜单/入站必刷）：接口给的是整张榜，本地按 offset 切片，切不满一页就是末尾。
+         */
+        val paged: Boolean = false,
     )
 
     /**
@@ -80,15 +90,14 @@ class BiliProvider(
         // 推荐 = B 站自己的首页推荐流，不是热门榜。fresh_idx 0 起，每加一换一批。
         Spec("recommend", "推荐", { page ->
             api.recommend(freshIdx = page - 1, ps = PAGE_SIZE).map(::toItem)
-        }),
-        Spec("popular", "热门", { page -> popularPage(page) }),
+        }, paged = true),
+        Spec("popular", "热门", { page -> popularPage(page) }, paged = true),
         Spec("rank_all", "全站排行", { page -> rankPage(rid = 0, page = page) }),
-        Spec("precious", "入站必刷", { page -> preciousPage(page) }),
         // 直播紧跟榜单入口：它是这里唯一"非点播"的类型，跟着"全站/必刷"放比塞在一排题材后面好找。
         // （这条不再承担首屏横幅图，位置与封面观感无关了。）
         Spec("live", "正在直播", { page ->
             api.liveRooms(limit = PAGE_SIZE, page = page).map(::toLiveItem)
-        }),
+        }, paged = true),
         // 以下是题材排行：rid 就是 B 站排行榜接口认得的分区号，接口支持多少就开多少。
         // 注意 13（番剧）走的是另一套 bangumi 接口，这里取不到，所以不在表里。
         Spec("rank_anime", "动画排行", { page -> rankPage(rid = 1, page = page) }),
@@ -111,6 +120,9 @@ class BiliProvider(
         Spec("rank_ent", "娱乐排行", { page -> rankPage(rid = 5, page = page) }),
         Spec("rank_movie", "电影排行", { page -> rankPage(rid = 23, page = page) }),
         Spec("rank_guochuang", "国创排行", { page -> rankPage(rid = 168, page = page) }),
+        // 入站必刷是 B 站那份几乎不变的经典清单：不跟热点走，放在题材分区后面，
+        // 先让用户看到"今天的动画/影视/游戏在排什么"，想看经典再往右翻一格。
+        Spec("precious", "入站必刷", { page -> preciousPage(page) }),
     )
 
     /** 类别列表：不发网络请求，首页可以立刻把 chips 画出来。 */
@@ -130,7 +142,15 @@ class BiliProvider(
             throw t
         }
         log.v { "$key p$page -> ${items.size}" }
-        return FeedPage(items = items, nextPage = if (items.size >= PAGE_SIZE) page + 1 else null)
+        // 到底的唯一判据是「这一页真的没有内容」：上游按页码给的（paged）空白即到底；
+        // 本地切片的靠"切不满一页"判断，避免最后一页刚好凑满再要一次空页。
+        val next = when {
+            items.isEmpty() -> null
+            spec.paged -> page + 1
+            items.size >= PAGE_SIZE -> page + 1
+            else -> null
+        }
+        return FeedPage(items = items, nextPage = next)
     }
 
     /**
@@ -167,9 +187,18 @@ class BiliProvider(
         return all.drop(offset).take(PAGE_SIZE).map(::toItem)
     }
 
-    /** 榜单：接口只给一整张榜，本地切片。 */
+    /**
+     * 榜单：接口只给一整张榜，本地切片。
+     *
+     * 两张榜之间必须留缓存：续页会一页一页把同一张榜重新拉一遍（100 条一个来回），
+     * 既白费流量，又因为榜单顺序会在前后两次请求之间微调，切片边界跟着漂，
+     * 翻页就会冒出"上一页见过的卡又出现一次"。缓存住一张榜，切片就是稳的。
+     */
     private suspend fun rankPage(rid: Int, page: Int): List<MediaItem> {
-        val all = api.ranking(rid = rid, ps = RANK_DEPTH)
+        val now = clock()
+        val cached = rankCache[rid]?.takeIf { now - it.first < RANK_TTL_MS }?.second
+        val all = cached ?: api.ranking(rid = rid, ps = RANK_DEPTH)
+            .also { rankCache[rid] = now to it }
         val offset = (page - 1) * PAGE_SIZE
         return all.drop(offset).take(PAGE_SIZE).map(::toItem)
     }
@@ -188,6 +217,9 @@ class BiliProvider(
 
     /** 分区级缓存：命中的分区直接返回，只补抓缺失的分区，供上层渐进式刷新。 */
     private val sectionCache = LinkedHashMap<String, Pair<Long, FeedSection>>()
+
+    /** 榜单缓存：rid -> (抓取时刻, 整张榜)。续页反复切片同一张榜，没必要每页重拉。 */
+    private val rankCache = HashMap<Int, Pair<Long, List<BiliVideo>>>()
 
     private val log = Logger.withTag("WeftBili")
 
@@ -291,8 +323,15 @@ class BiliProvider(
     /**
      * 首页分区续页。
      *
-     * 热门接口天生带 pn，直接按页要；排行接口一次只能给一整张榜（没有页码），
-     * 所以把它当成一个固定长度的榜，用本地切片翻页——榜本身也就几十条，够了。
+     * 契约只有一条：**上游真能往下给，就返回 nextPage；给不出来，就返回 nextPage = null**。
+     * 界面只认这一条，不认"第几页"——
+     * - 热门 `popular?pn`、推荐 `fresh_idx`、搜索 `page`：上游真分页，一页一页接；
+     * - 排行榜 `ranking/v2`：一张榜到底（实测 100 条上限，带 pn 无效），本地切片，
+     *   切完自然返回 null；
+     * - 分区投稿流（`newlist` / `dynamic/region`）：实测服务端已忽略 pn（同一批）或直接 -404。
+     *
+     * 所以"分区能不能一直往下翻"完全取决于这里：哪天 B 站把分区页码还回来，
+     * 只改 [rankPage] / 各 spec 的取法，界面一行都不用动。
      */
     override suspend fun sectionPage(sectionKey: String, page: Int): FeedPage {
         if (page < 2) return FeedPage(emptyList())
@@ -723,8 +762,14 @@ class BiliProvider(
         /** 入站必刷一次给全集（实测 98 条），取够两页多一点就停，别把整份榜单塞进内存。 */
         private const val PRECIOUS_DEPTH = 48
 
-        /** 排行榜接口没有页码，只能在本地切片，所以先要一份够长的榜。 */
-        const val RANK_DEPTH = 64
+        /**
+         * 排行榜接口（ranking/v2）没有页码，只给一张榜，实测上限 100 条，
+         * 所以在本地切片；取满 100 就够翻 6 屏，再往上是接口本身没有的。
+         */
+        const val RANK_DEPTH = 100
+
+        /** 一张榜在十分钟内基本不变；续页切片的稳定性靠这个窗口保证。 */
+        private const val RANK_TTL_MS = 10 * 60 * 1000L
 
         val RANK_RIDS = mapOf(
             "rank_all" to 0,

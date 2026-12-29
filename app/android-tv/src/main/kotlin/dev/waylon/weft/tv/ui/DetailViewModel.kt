@@ -86,13 +86,9 @@ class DetailViewModel(
             // 相关推荐独立加载：它是"锦上添花"，慢或失败都不能拖住详情页主体
             runCatching { hub.related(mediaId, limit = 30) }
                 .onSuccess { items ->
-                    // 已经看完的不再推荐（同首页口径），否则"接着看"里全是刚看过的
-                    val watched = WatchedFilter.seenKeys(store.history.value)
+                    // 不做"看过就摘"的过滤：上游给什么就是什么，只把"当前这条自己"剔掉。
                     _state.update {
-                        it.copy(
-                            related = WatchedFilter.visible(items, watched)
-                                .filterNot { item -> item.id == mediaId },
-                        )
+                        it.copy(related = items.filterNot { item -> item.id == mediaId })
                     }
                 }
         }
@@ -177,10 +173,10 @@ class DetailViewModel(
 
 /** 错误按类型给话术，不把上游原文丢给用户。 */
 fun Throwable.toUserMessage(): String = when (this) {
-    is ProviderError.AuthRequired -> "这个源需要登录，暂时不支持。"
+    is ProviderError.AuthRequired -> message?.takeIf { it.isNotBlank() } ?: "这个源需要登录，暂时不支持。"
     is ProviderError.RegionBlocked -> "该内容在当前网络下不可访问。"
     is ProviderError.RateLimited -> "请求太频繁，稍后再试。"
-    is ProviderError.NotFound -> "内容不存在或已被移除。"
+    is ProviderError.NotFound -> message?.takeIf { it.isNotBlank() } ?: "内容不存在或已被移除。"
     is ProviderError.UpstreamChanged -> "上游接口有变化，这个源可能需要更新。"
     is ProviderError.Timeout -> "请求超时，检查网络后重试。"
     is ProviderError.Network -> "网络不可用，检查网络后重试。"

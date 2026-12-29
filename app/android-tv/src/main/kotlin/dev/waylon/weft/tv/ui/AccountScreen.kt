@@ -54,7 +54,7 @@ import dev.waylon.weft.ui.tv.WeftButton
  * 手机上已经登录哔哩哔哩的人，扫一下即可把登录态带到电视上。
  */
 @Composable
-fun AccountScreen(vm: AccountViewModel, onBack: () -> Unit = {}) {
+fun AccountScreen(vm: AccountViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
 
     Column(
@@ -77,7 +77,7 @@ fun AccountScreen(vm: AccountViewModel, onBack: () -> Unit = {}) {
         if (state.loggedIn) {
             LoggedInPanel(state, onLogout = vm::logout)
         } else {
-            ScanPanel(state, onRefresh = vm::requestQr, onBack = onBack)
+            ScanPanel(state, onRefresh = vm::requestQr)
         }
 
         Spacer(Modifier.height(28.dp))
@@ -95,7 +95,6 @@ fun AccountScreen(vm: AccountViewModel, onBack: () -> Unit = {}) {
 private fun ScanPanel(
     state: AccountViewModel.UiState,
     onRefresh: () -> Unit,
-    onBack: () -> Unit,
 ) {
     // 二维码尺寸跟着可用宽度走：1080p 上是 340dp，640x360dp 的盒子上自动缩到 ~210dp，
     // 右侧说明列也保留最小可读宽度，不再被挤成单字一行。
@@ -145,7 +144,6 @@ private fun ScanPanel(
                     onClick = onRefresh,
                     focusRequester = compactFocus,
                 )
-                WeftButton(text = "返回", tone = ButtonTone.Ghost, onClick = onBack)
             }
         }
         return@BoxWithConstraints
@@ -206,7 +204,6 @@ private fun ScanPanel(
                     onClick = onRefresh,
                     focusRequester = primaryFocus,
                 )
-                WeftButton(text = "返回", tone = ButtonTone.Ghost, onClick = onBack)
             }
         }
     }

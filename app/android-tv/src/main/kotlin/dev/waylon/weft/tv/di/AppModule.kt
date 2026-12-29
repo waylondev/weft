@@ -129,6 +129,13 @@ data class PlayerRequest(
     val episodeTitle: String? = null,
     /** 落库用的封面：没有它，「继续观看」卡片只能退回程序化海报。 */
     val coverUrl: String? = null,
+    /**
+     * 顶栏第二行的事实数字（播放量/弹幕数/在线人数），来自详情页。
+     *
+     * 上游没有"此刻多少人在看"这种实时数据：点播只有累计播放量，只有直播间才有在线人数。
+     * 这里老老实实显示能拿到的那个，不编一个假的"正在观看"。
+     */
+    val stats: List<String> = emptyList(),
 ) {
     fun next(): PlayerRequest? {
         if (episodes.size < 2) return null

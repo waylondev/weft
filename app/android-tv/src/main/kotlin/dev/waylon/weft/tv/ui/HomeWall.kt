@@ -32,65 +32,8 @@ import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.ButtonTone
-import dev.waylon.weft.ui.tv.HistoryCard
 import dev.waylon.weft.ui.tv.WeftButton
 import dev.waylon.weft.ui.tv.edgeFadeRight
-
-@Composable
-internal fun ContinueWatchingRow(
-    items: List<MediaItem>,
-    onResume: (MediaItem) -> Unit,
-    entryRequester: FocusRequester? = null,
-    /** 往下一按要走哪：这行是横向列表，焦点搜索自己下不去。返回 false 表示没接住。 */
-    onExitDown: (() -> Boolean)? = null,
-    /** 往上一按要走哪：几何搜索会越过顶部页签直接落到「热门」，所以这里显式接住。 */
-    onExitUp: (() -> Boolean)? = null,
-) {
-    val listState = rememberLazyListState()
-    Column {
-        Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "继续观看",
-                style = WeftType.Title,
-                color = WeftColors.TextPrimary,
-                maxLines = 1,
-                softWrap = false,
-            )
-            Spacer(Modifier.width(14.dp))
-            Text(
-                text = "${items.size} 条",
-                style = WeftType.Mono.copy(fontSize = 12.sp, letterSpacing = 1.sp),
-                color = WeftColors.TextSecondary,
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        LazyRow(
-            state = listState,
-            horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 1200.dp)
-                .edgeFadeRight()
-                .then(bridges(onExitUp, onExitDown)),
-        ) {
-            items(items.size, key = { items[it].id.toString() }) { index ->
-                val item = items[index]
-                val modifier = if (index == 0 && entryRequester != null) {
-                    Modifier.focusRequester(entryRequester)
-                } else {
-                    Modifier
-                }
-                HistoryCard(
-                    item = item,
-                    onClick = { onResume(item) },
-                    modifier = modifier,
-                )
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-    }
-}
 
 /**
  * 源级健康提示。

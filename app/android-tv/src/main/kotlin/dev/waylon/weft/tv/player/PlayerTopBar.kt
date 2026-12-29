@@ -38,6 +38,8 @@ internal fun TopBar(
     title: String,
     qualityLabel: String,
     isLive: Boolean,
+    /** 播放量/弹幕/在线人数：详情页给的那串事实数字，紧跟在清晰度后面。 */
+    stats: List<String> = emptyList(),
 ) {
     Row(
         modifier = Modifier
@@ -85,6 +87,20 @@ internal fun TopBar(
                     style = WeftType.Mono.copy(fontSize = 12.sp, letterSpacing = 0.8.sp),
                     color = WeftColors.Accent,
                 )
+                stats.forEach { line ->
+                    Box(
+                        Modifier
+                            .size(3.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.28f)),
+                    )
+                    Text(
+                        text = line,
+                        style = WeftType.Mono.copy(fontSize = 12.sp, letterSpacing = 0.4.sp),
+                        color = Color.White.copy(alpha = 0.66f),
+                        maxLines = 1,
+                    )
+                }
                 if (isLive) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

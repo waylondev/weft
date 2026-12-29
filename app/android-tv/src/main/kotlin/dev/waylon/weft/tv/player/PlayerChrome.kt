@@ -183,6 +183,53 @@ internal fun BottomBar(
     }
 }
 
+/**
+ * 贴屏幕最底的那条细线进度。
+ *
+ * 控制条一收起，用户就彻底不知道"放到哪儿了、还剩多少"——只能靠再按一次遥控器把
+ * 整块控制条叫出来，看片时很打断。这条线一直贴着底边（不挡画面、不参与焦点），
+ * 控制条亮起来时它自动让位，因为那时下面已经有一条可拖的大进度条了。
+ */
+@Composable
+internal fun SeekHairline(
+    positionMs: Long,
+    durationMs: Long,
+    bufferedMs: Long,
+    accent: Color,
+) {
+    if (durationMs <= 0L) return
+    val fraction by animateFloatAsState(
+        targetValue = (positionMs.toFloat() / durationMs).coerceIn(0f, 1f),
+        animationSpec = tween(400),
+        label = "hairline",
+    )
+    val buffered by animateFloatAsState(
+        targetValue = (bufferedMs.toFloat() / durationMs).coerceIn(0f, 1f),
+        animationSpec = tween(400),
+        label = "hairlineBuffered",
+    )
+    val h = 3.dp
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(h)
+            .background(Color.White.copy(alpha = 0.14f)),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(buffered)
+                .fillMaxHeight()
+                .background(Color.White.copy(alpha = 0.3f)),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(fraction)
+                .fillMaxHeight()
+                .background(accent),
+        )
+    }
+}
+
 @Composable
 internal fun ProgressBar(
     positionMs: Long,

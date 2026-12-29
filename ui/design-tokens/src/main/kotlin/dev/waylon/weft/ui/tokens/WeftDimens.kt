@@ -16,6 +16,13 @@ object WeftDimen {
     /** 窄卡默认宽度（手机/小屏兜底）。电视上一行放几张由 SectionRow 按实际宽度算，不再写死。 */
     val PosterWidth = 190.dp
     val PosterHeight = 285.dp
+    /**
+     * 海报卡文字区高度（两行标题 + 一行副标题）。
+     *
+     * 卡片总高 = 封面高 + 这一块，所以它必须是公开常量：内容墙要按可用高度
+     * 反推「一屏放几排」，外部必须算得出一张卡到底多高。
+     */
+    val CardTextBlock = 76.dp
     val WideCardWidth = 292.dp
     val WideCardHeight = 164.dp
 

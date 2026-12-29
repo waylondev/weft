@@ -63,7 +63,7 @@ internal class OsdAction(
 
 internal val DANMAKU_FONT_OPTIONS = listOf("小" to 0.8f, "标准" to 1f, "大" to 1.3f)
 internal val DANMAKU_OPACITY_OPTIONS = listOf("100%" to 1f, "70%" to 0.7f, "40%" to 0.4f)
-internal val DANMAKU_AREA_OPTIONS = listOf("半屏" to 0.35f, "标准" to 0.62f, "全屏" to 1f)
+internal val DANMAKU_AREA_OPTIONS = listOf("靠上" to 0.32f, "标准" to 0.45f, "大" to 0.62f, "全屏" to 1f)
 
 internal class PanelEntry(
     val label: String,

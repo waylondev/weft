@@ -75,7 +75,6 @@ fun LibraryScreen(
      */
     onResume: (MediaItem) -> Unit,
     onLogin: () -> Unit,
-    onBack: () -> Unit,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.onEnter() }
@@ -98,14 +97,8 @@ fun LibraryScreen(
             .padding(horizontal = WeftDimen.ScreenPadding),
     ) {
         Spacer(Modifier.height(36.dp))
+        // 「返回」统一由外壳的 RootBackBar 给，这一页只放标题。
         Row(verticalAlignment = Alignment.CenterVertically) {
-            WeftButton(
-                text = "返回",
-                icon = Icons.Rounded.ArrowBack,
-                tone = ButtonTone.Ghost,
-                onClick = onBack,
-            )
-            Spacer(Modifier.width(18.dp))
             Text(
                 text = if (inFolder) state.openFolder?.title.orEmpty() else "我的库",
                 style = WeftType.Display.copy(fontSize = 38.sp),

@@ -11,9 +11,13 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
@@ -35,6 +39,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -47,21 +52,26 @@ import dev.waylon.weft.tv.di.koinGet
 import dev.waylon.weft.tv.nav.Destination
 import dev.waylon.weft.tv.player.PlayerScreen
 import dev.waylon.weft.ui.tokens.WeftColors
+import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.FocusMemory
+import dev.waylon.weft.ui.tv.WeftButton
 import dev.waylon.weft.ui.tv.FocusRecovery
-import dev.waylon.weft.ui.tv.NavFocusState
-import dev.waylon.weft.ui.tv.NavItem
-import dev.waylon.weft.ui.tv.NavRail
 import kotlinx.coroutines.delay
 import dev.waylon.weft.tv.diag.Diag
-
-private val NAV_ITEMS = listOf(
-    NavItem("home", "首页", Icons.Rounded.Home),
-    NavItem("search", "搜索", Icons.Rounded.Search),
-    NavItem("mine", "我的", Icons.Rounded.Favorite),
-    NavItem("sources", "源管理", Icons.Rounded.Tune),
-    NavItem("settings", "设置", Icons.Rounded.Settings),
-)
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import dev.waylon.weft.ui.tokens.WeftType
+import dev.waylon.weft.ui.tv.FocusableSurface
 
 @Composable
 fun WeftRoot(
@@ -81,7 +91,6 @@ fun WeftRoot(
     // 首页的滚动位置改由 HomeViewModel 按分区持有（首页现在一个分区一片内容墙）。
     val mineScrollState = rememberScrollState()
     // 再点一次当前导航项 = 回顶（电视与手机端都是肌肉记忆级的期待）
-    var homeReselectTick by remember { mutableIntStateOf(0) }
     var mineReselectTick by remember { mutableIntStateOf(0) }
     // 已经在这一页又按了一次导航项：页面不变，但焦点必须交回内容区，
     // 否则确认键只是在反复"重选导航项"，页内按钮永远按不动。
@@ -93,15 +102,6 @@ fun WeftRoot(
     var restoreTick by remember { mutableIntStateOf(0) }
     /** 换页时要把焦点从导航栏收回来，这里需要独立的 FocusManager。 */
     val focusManager = LocalFocusManager.current
-    // 导航栏焦点通道：左键从哪里进、进来落在哪一项，全部显式指定，不交给几何推导
-    val navFocus = remember { NavFocusState(NAV_ITEMS.size) }
-
-    // 内容区一旦真的拿到焦点，菜单就退出"焦点态"：导航项重新变成不可聚焦，
-    // 后面换页清焦点时 Compose 也就没处可以回填了。
-    LaunchedEffect(FocusMemory.contentCount) {
-        if (FocusMemory.contentCount > 0) navFocus.deactivate()
-    }
-
     fun push(destination: Destination) {
         backStack.add(destination)
         Diag.log("nav", "push ${destination::class.simpleName} -> stack=${backStack.size}")
@@ -123,7 +123,6 @@ fun WeftRoot(
         // 先快后稳：动画一开始就给一次落点（页面内容可能是本地缓存，立刻可见），
         // 动画结束再检查一次——页面切换时 Compose 会把入场前的焦点清掉，
         // 只发一次的话高亮会"闪一下又消失"，下一按确认键又石沉大海。
-        navFocus.deactivate()
         // 导航栏是常驻的：从导航栏按确认键换页后，焦点还挂在那个导航项上，
         // 新页面的入口就永远认领不到焦点——按确认键等于把导航项又点了一次
         // （同页=回顶、别的页=再跳一次），用户看到的就是"菜单在乱跳、页内按钮点不动"。
@@ -160,20 +159,6 @@ fun WeftRoot(
         }
     }
 
-    LaunchedEffect(navReselectTick) {
-        if (navReselectTick == 0) return@LaunchedEffect
-        navFocus.deactivate()
-        FocusRecovery.NavReselect.recover(
-            pause = { delay(it) },
-            demand = {
-                focusManager.clearFocus(force = true)
-                FocusMemory.requestEntry(force = true)
-            },
-            hasContentFocus = { FocusMemory.hasContentFocus() },
-            hasEntry = { FocusMemory.hasEntry() },
-        )
-    }
-
     fun back() {
         if (backStack.size > 1) {
             // 返回时焦点由 FocusMemory 还给"刚才那张卡"，这里不要再发入口落点去抢它
@@ -188,6 +173,14 @@ fun WeftRoot(
             // FocusRecovery.Restore 在预算内追问几次，落到就停。
             FocusMemory.requestRestore()
             restoreTick += 1
+        } else if (backStack.lastOrNull() !is Destination.Home) {
+            // 一级页（搜索/我的/设置）是"清栈进页"的，栈里只剩它自己。
+            // 以前这里什么都不做 → 页面左上那枚「返回」按下去没反应，用户以为按钮坏了。
+            // 一级页的返回就是回首页，跟遥控器返回键一致。
+            skipEntryOnce = false
+            backStack.clear()
+            backStack.add(Destination.Home)
+            Diag.log("nav", "back to home from single-page stack")
         }
     }
 
@@ -274,6 +267,7 @@ fun WeftRoot(
                             mediaTitle = detail?.title ?: composeTitle(detail?.title, episode?.title),
                             episodeTitle = episode?.title?.trim()?.takeIf { !isGenericEpisodeTitle(it) },
                             coverUrl = detail?.backdropUrl ?: detail?.posterUrl,
+                            stats = detail?.metrics.orEmpty(),
                             positionMs = vm.state.value.resumeMs,
                             episodes = detail?.episodes.orEmpty().map {
                                 PlayerEpisode(id = it.id, title = it.title)
@@ -286,254 +280,254 @@ fun WeftRoot(
         return
     }
 
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(WeftColors.Void)
-            // 根上的两个兜底，都不依赖 Compose 焦点：
+            // 根上的兜底不依赖 Compose 焦点：
             //
             // 1) 页面里一个焦点都没有时，确认键直接交给「本页入口」（进「我的」= 打开我的库、
             //    进「设置」= 第一项）。FocusRequester 在真机上对这种"刚进页面的节点"
-            //    会成功返回却不给焦点，之前四版都在这一层反复失败。
-            // 2) 左键不再无条件抢走（那会让行内根本没法往左移、看起来"一跳一跳"）：
-            //    先让 Compose 正常做二维移动，只有在焦点确实没动过时，才把焦点送进导航栏，
-            //    并且落在「当前所在页」那一项上——几何距离推导会直接跳到最下面的「设置」。
+            //    会成功返回却不给焦点，所以这里不用 FocusRequester 而用 FocusMemory 的入口约定。
+            // 2) 主操作页在拿住焦点之前，上下键先吃掉：否则几何推导会把人送到屏幕外面的空处，
+            //    用户看到的是"第一下没反应"。吃掉之后同帧补发落点。
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter ->
                         !FocusMemory.hasFocus() && FocusMemory.invokeEntry()
 
-                    // 主操作页（我的/我的库/设置/搜索）在拿住焦点前，上下键先吃掉：
-                    // 否则几何推导会把人送进左边菜单，而且还是随机一格。
-                    // 首页那种"入口=第一张卡"的页面不在此列，方向键照常浏览。
                     Key.DirectionUp, Key.DirectionDown ->
                         if (!FocusMemory.hasFocus() && FocusMemory.hasPrimaryEntry) {
-                            // 这一下方向键被吃掉是为了不让几何推导把人送进左侧菜单，
-                            // 但吃掉之后必须先立刻把真正焦点补上：否则用户看到的是
-                            // "第一下没反应、第二下才开始动"。补落点与吞键同帧发起。
                             FocusMemory.requestEntry(force = true)
                             true
                         } else {
                             false
                         }
-
-                    Key.DirectionLeft -> {
-                        if (navFocus.focusedIndex >= 0) return@onPreviewKeyEvent false
-                        val before = FocusMemory.focusedContentId
-                        android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            if (FocusMemory.focusedContentId === before && navFocus.focusedIndex < 0) {
-                                // 先打开菜单的"可聚焦"，下一帧再把焦点送进当前页那一项：
-                                // 同一帧里改 canFocus 再 requestFocus，节点还没重建，请求会落空。
-                                navFocus.active = true
-                                android.os.Handler(android.os.Looper.getMainLooper())
-                                    .postDelayed({ navFocus.requestSelected() }, 32L)
-                            }
-                        }
-                        false
-                    }
-
-                    // 右键只有两种含义，写在一个分支里：
-                    // 焦点在菜单上 → 回内容区（先退出菜单焦点态，再让页面给个落点）；
-                    // 焦点不在菜单上 → 和上下键一样，主操作页在落点之前先吃掉，别让几何推导
-                    // 把人送进左边菜单。
-                    Key.DirectionRight -> {
-                        if (navFocus.focusedIndex >= 0) {
-                            navFocus.deactivate()
-                            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                                FocusMemory.requestEntry(force = true)
-                            }, 32L)
-                            true
-                        } else if (!FocusMemory.hasFocus() && FocusMemory.hasPrimaryEntry) {
-                            FocusMemory.requestEntry(force = true)
-                            true
-                        } else {
-                            false
-                        }
-                    }
 
                     else -> false
                 }
             },
     ) {
-        val selectedRailKey = when {
-            current.dimsRail -> null
-            current.railKey != null -> current.railKey
-            else -> backStack.dropLast(1).lastOrNull()?.railKey
-        }
-        NavRail(
-            items = NAV_ITEMS,
-            selected = selectedRailKey,
-            focusState = navFocus,
-            onSelect = { key ->
-                val root = destinationOf(key)
-                if (current != root) {
-                    // 在二级页点导航 = 回该段首页（不是再压一层）
-                    backStack.clear()
-                    backStack.add(root)
-                } else {
-                    // 已经在这一段首页：再点一次回顶，而不是什么都不发生
-                    when (key) {
-                        "home" -> homeReselectTick += 1
-                        "mine" -> mineReselectTick += 1
-                        "search" -> searchReselectTick += 1
-                    }
-                    navReselectTick += 1
-                }
+        // 页面切换：淡入 + 极轻的缩放，让「换页」有连贯感而不是硬切
+        AnimatedContent(
+            targetState = current,
+            transitionSpec = {
+                (fadeIn(tween(240)) + scaleIn(tween(240), initialScale = 0.985f)) togetherWith
+                    (fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 1.01f))
             },
-        )
-
-        Box(Modifier.weight(1f)) {
-            // 页面切换：淡入 + 极轻的缩放，让「换页」有连贯感而不是硬切
-            AnimatedContent(
-                targetState = current,
-                transitionSpec = {
-                    (fadeIn(tween(240)) + scaleIn(tween(240), initialScale = 0.985f)) togetherWith
-                        (fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 1.01f))
-                },
-                label = "destination",
-            ) { dest ->
-            when (dest) {
-                Destination.Home -> {
-                    val vm: HomeViewModel = viewModel(
-                        factory = viewModelFactory {
-                            initializer { HomeViewModel(hub = koinGet(), store = koinGet()) }
-                        },
-                    )
-                    LaunchedEffect(Unit) { vm.ensureHome() }
-                    HomeScreen(
-                        vm = vm,
-                        reselectTick = homeReselectTick,
-                        // 首页顶部的「搜索」是入口动作：跳到搜索页（和点导航栏同一个目标）
-                        onSearch = {
-                            backStack.clear()
-                            backStack.add(Destination.Search)
-                        },
-                        onOpen = { openDetail(it) },
-                        onResume = { item -> play(requestOf(item)) },
-                    )
+            label = "destination",
+        ) { dest ->
+            val page: @Composable () -> Unit = {
+                when (dest) {
+                    Destination.Home -> {
+                        val vm: HomeViewModel = viewModel(
+                            factory = viewModelFactory {
+                                initializer { HomeViewModel(hub = koinGet(), store = koinGet()) }
+                            },
+                        )
+                        LaunchedEffect(Unit) { vm.ensureHome() }
+                        HomeScreen(
+                            vm = vm,
+                            reselectTick = 0,
+                            // 首页顶部的「搜索」是入口动作：跳到搜索页（和点导航栏同一个目标）
+                            onSearch = {
+                                backStack.clear()
+                                backStack.add(Destination.Search)
+                            },
+                            // 「我的」「设置」是入口动作，必须真的接上导航。
+                            // 之前只传了 onSearch，另两个参数用的是默认空实现：
+                            // 遥控器能把焦点移到那两枚图标上、按确认却什么都不发生——
+                            // 用户看到的就是"右上角用户、设置点不动"。
+                            onMine = { push(Destination.Mine) },
+                            onSettings = { push(Destination.Settings) },
+                            onOpen = { openDetail(it) },
+                            onResume = { item -> play(requestOf(item)) },
+                        )
+                    }
+    
+                    Destination.Search -> {
+                        val vm: SearchViewModel = viewModel(
+                            factory = viewModelFactory { initializer {
+                                SearchViewModel(hub = koinGet(), store = koinGet(), ai = koinGet())
+                            } },
+                        )
+                        SearchScreen(
+                            vm = vm,
+                            onOpen = { openDetail(it) },
+                            onOpenPlan = { push(Destination.Plan) },
+                            reselectTick = searchReselectTick,
+                        )
+                    }
+    
+                    Destination.Plan -> {
+                        val vm: PlanViewModel = viewModel(
+                            factory = viewModelFactory {
+                                initializer { PlanViewModel(hub = koinGet(), curator = koinGet()) }
+                            },
+                        )
+                        PlanScreen(
+                            vm = vm,
+                            onOpen = { openDetail(it) },
+                        )
+                    }
+    
+                    Destination.Mine -> {
+                        val vm: MineViewModel = viewModel(
+                            factory = viewModelFactory { initializer { MineViewModel(store = koinGet()) } },
+                        )
+                        MineScreen(
+                            vm = vm,
+                            scrollState = mineScrollState,
+                            reselectTick = mineReselectTick,
+                            onOpenLibrary = { push(Destination.Library) },
+                            onOpen = { openDetail(it) },
+                            onResume = { item -> play(requestOf(item)) },
+                        )
+                    }
+    
+                    Destination.Library -> {
+                        val vm: LibraryViewModel = viewModel(
+                            factory = viewModelFactory { initializer { LibraryViewModel(hub = koinGet()) } },
+                        )
+                        LibraryScreen(
+                            vm = vm,
+                            onOpen = { openDetail(it) },
+                            onResume = { item -> play(requestOf(item)) },
+                            onLogin = {
+                                // 登录页挂在设置下：这里直接把整条链路压栈，返回时回到库
+                                push(Destination.Account)
+                            },
+                        )
+                    }
+    
+                    Destination.Sources -> {
+                        val vm: SourcesViewModel = viewModel(
+                            factory = viewModelFactory {
+                                initializer { SourcesViewModel(hub = koinGet(), store = koinGet()) }
+                            },
+                        )
+                        SourcesScreen(vm = vm)
+                    }
+    
+                    Destination.Settings -> {
+                        val vm: SettingsViewModel = viewModel(
+                            factory = viewModelFactory { initializer { SettingsViewModel(store = koinGet()) } },
+                        )
+                        SettingsScreen(
+                            vm = vm,
+                            onOpenAccount = { push(Destination.Account) },
+                            onOpenDiagnostics = { push(Destination.Diagnostics) },
+                            onOpenAi = { push(Destination.Ai) },
+                        )
+                    }
+    
+                    Destination.Account -> {
+                        val vm: AccountViewModel = viewModel(
+                            factory = viewModelFactory {
+                                initializer { AccountViewModel(store = koinGet(), account = koinGet()) }
+                            },
+                        )
+                        AccountScreen(vm = vm)
+                    }
+    
+                    Destination.Ai -> {
+                        val vm: AiViewModel = viewModel(
+                            factory = viewModelFactory {
+                                initializer { AiViewModel(store = koinGet(), parser = koinGet()) }
+                            },
+                        )
+                        AiScreen(vm = vm, onBack = { back() })
+                    }
+    
+                    Destination.Diagnostics -> DiagnosticsScreen()
+    
+                    is Destination.Comments -> {
+                        val mediaId = dest.mediaId
+                        val vm: CommentsViewModel = viewModel(
+                            key = "comments-$mediaId",
+                            factory = viewModelFactory {
+                                initializer { CommentsViewModel(hub = koinGet(), mediaId = mediaId) }
+                            },
+                        )
+                        CommentsScreen(vm = vm, title = dest.title)
+                    }
+    
+                    // 详情与播放是全屏页，在这之前就已经整块返回并交给 FullBleedPage，
+                    // 永远不会走到这里——分支只为穷尽性存在，不在这里再写一份。
+                    is Destination.Detail, is Destination.Player -> Unit
                 }
-
-                Destination.Search -> {
-                    val vm: SearchViewModel = viewModel(
-                        factory = viewModelFactory { initializer {
-                            SearchViewModel(hub = koinGet(), store = koinGet(), ai = koinGet())
-                        } },
-                    )
-                    SearchScreen(
-                        vm = vm,
-                        onOpen = { openDetail(it) },
-                        onOpenPlan = { push(Destination.Plan) },
-                        reselectTick = searchReselectTick,
-                    )
-                }
-
-                Destination.Plan -> {
-                    val vm: PlanViewModel = viewModel(
-                        factory = viewModelFactory {
-                            initializer { PlanViewModel(hub = koinGet(), curator = koinGet()) }
-                        },
-                    )
-                    PlanScreen(
-                        vm = vm,
-                        onOpen = { openDetail(it) },
-                        onBack = { back() },
-                    )
-                }
-
-                Destination.Mine -> {
-                    val vm: MineViewModel = viewModel(
-                        factory = viewModelFactory { initializer { MineViewModel(store = koinGet()) } },
-                    )
-                    MineScreen(
-                        vm = vm,
-                        scrollState = mineScrollState,
-                        reselectTick = mineReselectTick,
-                        onOpenLibrary = { push(Destination.Library) },
-                        onOpen = { openDetail(it) },
-                        onResume = { item -> play(requestOf(item)) },
-                    )
-                }
-
-                Destination.Library -> {
-                    val vm: LibraryViewModel = viewModel(
-                        factory = viewModelFactory { initializer { LibraryViewModel(hub = koinGet()) } },
-                    )
-                    LibraryScreen(
-                        vm = vm,
-                        onOpen = { openDetail(it) },
-                        onResume = { item -> play(requestOf(item)) },
-                        onLogin = {
-                            // 登录页挂在设置下：这里直接把整条链路压栈，返回时回到库
-                            push(Destination.Account)
-                        },
-                        onBack = { back() },
-                    )
-                }
-
-                Destination.Sources -> {
-                    val vm: SourcesViewModel = viewModel(
-                        factory = viewModelFactory {
-                            initializer { SourcesViewModel(hub = koinGet(), store = koinGet()) }
-                        },
-                    )
-                    SourcesScreen(vm = vm)
-                }
-
-                Destination.Settings -> {
-                    val vm: SettingsViewModel = viewModel(
-                        factory = viewModelFactory { initializer { SettingsViewModel(store = koinGet()) } },
-                    )
-                    SettingsScreen(
-                        vm = vm,
-                        onOpenAccount = { push(Destination.Account) },
-                        onOpenDiagnostics = { push(Destination.Diagnostics) },
-                        onOpenAi = { push(Destination.Ai) },
-                    )
-                }
-
-                Destination.Account -> {
-                    val vm: AccountViewModel = viewModel(
-                        factory = viewModelFactory {
-                            initializer { AccountViewModel(store = koinGet(), account = koinGet()) }
-                        },
-                    )
-                    AccountScreen(vm = vm, onBack = { back() })
-                }
-
-                Destination.Ai -> {
-                    val vm: AiViewModel = viewModel(
-                        factory = viewModelFactory {
-                            initializer { AiViewModel(store = koinGet(), parser = koinGet()) }
-                        },
-                    )
-                    AiScreen(vm = vm, onBack = { back() })
-                }
-
-                Destination.Diagnostics -> DiagnosticsScreen()
-
-                is Destination.Comments -> {
-                    val mediaId = dest.mediaId
-                    val vm: CommentsViewModel = viewModel(
-                        key = "comments-$mediaId",
-                        factory = viewModelFactory {
-                            initializer { CommentsViewModel(hub = koinGet(), mediaId = mediaId) }
-                        },
-                    )
-                    CommentsScreen(vm = vm, title = dest.title, onBack = { back() })
-                }
-
-                // 详情与播放是全屏页，在这之前就已经整块返回并交给 FullBleedPage，
-                // 永远不会走到这里——分支只为穷尽性存在，不在这里再写一份。
-                is Destination.Detail, is Destination.Player -> Unit
             }
+            // 侧栏已经拆掉，内容区独占整屏。代价是"返回"必须由页面自己给，
+            // 于是二级页额外收一条顶部返回带——只有一条、只占 52dp，不压缩任何内容宽度。
+            if (dest is Destination.Home || dest is Destination.Detail || dest is Destination.Player) {
+                page()
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    RootBackBar(onBack = { back() })
+                    Box(Modifier.weight(1f)) { page() }
+                }
             }
         }
     }
 }
 
 /**
- * 全屏页（详情、播放）的容器：没有侧栏，整块盖住内容区。
+ * 二级页顶部的返回带。
+ *
+ * 电视上不能靠"左边那列常驻菜单"回家，所以必须给一个返回。但它是"出口"不是"内容"：
+ * 之前用的是一枚标准大按钮（描边胶囊、44dp 高、上下各留 12dp），在搜索页上它一个人
+ * 就吃掉近 70dp 的垂直空间——横屏上行就是整整一排卡片。这里收成一条 34dp 的小胶囊：
+ * 图标 + 「返回」，只在焦点落在它身上时才有一点底色，其它时候几乎看不见。
+ */
+@Composable
+private fun RootBackBar(onBack: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 30.dp, top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        var focused by remember { mutableStateOf(false) }
+        FocusableSurface(
+            onClick = onBack,
+            shape = RoundedCornerShape(50),
+            focusScale = 1f,
+            focusElevation = 0f,
+            liftDp = 0.dp,
+            glow = false,
+            chrome = false,
+            onFocused = { focused = it },
+            modifier = Modifier
+                .height(34.dp)
+                .clip(RoundedCornerShape(50))
+                .background(
+                    if (focused) WeftColors.Accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.05f),
+                ),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxHeight().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowBack,
+                    contentDescription = "返回",
+                    tint = if (focused) WeftColors.TextPrimary else WeftColors.TextSecondary,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "返回",
+                    style = WeftType.Label.copy(fontSize = 13.sp),
+                    color = if (focused) WeftColors.TextPrimary else WeftColors.TextSecondary,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 全屏页（详情、播放）的容器：整块盖住内容区。
  *
  * 存在的理由只有一个：这两页以前各自 return、各自裸渲染，背景和尺寸全靠页面自己保证；
  * 收成一处以后，"全屏页长什么样"只有一个答案。
@@ -551,12 +545,4 @@ private fun FullBleedPage(content: @Composable () -> Unit) {
     ) {
         content()
     }
-}
-
-private fun destinationOf(key: String): Destination = when (key) {
-    "search" -> Destination.Search
-    "mine" -> Destination.Mine
-    "sources" -> Destination.Sources
-    "settings" -> Destination.Settings
-    else -> Destination.Home
 }

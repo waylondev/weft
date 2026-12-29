@@ -1005,32 +1005,49 @@ internal class BiliApi(private val http: WeftHttp) {
         }
     }
 
-    /** 取流：先按 1080P 试，再按平台实际允许的最高档补一条降级候选。 */
+    /** 取流：按"能播就行"的阶梯试，别因为一次空 durl 就让用户看到"内容不存在"。 */
     suspend fun stream(bvid: String, cid: Long): BiliStream {
-        val high = playurl(bvid, cid, qn = 80)
-        val quality = high.int("quality") ?: 0
-        val durl = high["durl"] as? JsonArray ?: throw ProviderError.NotFound("该视频没有可播放地址")
+        // 同一个 cid，接口可能这次给 durl、下次只给 dash；qn 80/32 与 html5 通道是四张能出流的牌。
+        // 以前只打 qn=80、失败再打一次 qn=32，两把都不给 durl 就抛 NotFound——那是把"换条路就能播"
+        // 说成了"这个视频没了"。
+        val ladder = listOf(
+            StreamTry(qn = 80),
+            StreamTry(qn = 32),
+            StreamTry(qn = 80, extra = HTML5_CHANNEL),
+            StreamTry(qn = 32, extra = HTML5_CHANNEL),
+        )
+        val found = mutableListOf<Pair<Int, PlaybackCandidate>>()
+        var durationMs = 0L
+        var firstError: Throwable? = null
 
-        val primary = toCandidate(durl, quality)
-        val fallback = if (quality > 32) {
-            runCatching { playurl(bvid, cid, qn = 32) }
-                .getOrNull()
-                ?.let { low ->
-                    val lowQuality = low.int("quality") ?: 0
-                    if (lowQuality in 1 until quality) toCandidate(low["durl"] as? JsonArray ?: JsonArray(emptyList()), lowQuality)
-                    else null
-                }
-        } else {
-            null
+        for (attempt in ladder) {
+            val data = try {
+                playurl(bvid, cid, attempt.qn, attempt.extra)
+            } catch (e: Throwable) {
+                if (firstError == null) firstError = e
+                continue
+            }
+            durationMs = maxOf(durationMs, data.long("timelength") ?: 0L)
+            val durl = data["durl"] as? JsonArray ?: continue
+            if (durl.isEmpty()) continue
+            val quality = data.int("quality") ?: 0
+            val candidate = runCatching { toCandidate(durl, quality) }.getOrNull() ?: continue
+            found += quality to candidate
+            // 拿到 1080P 就够；否则最多留两档（高档 + 一条降级），别把阶梯全塞进播放器。
+            if (quality >= 80 || found.size >= 2) break
         }
 
-        val candidates = listOfNotNull(primary, fallback)
-        if (candidates.isEmpty()) throw ProviderError.NotFound("没有可播放地址")
-        return BiliStream(candidates = candidates, durationMs = high.long("timelength") ?: 0L)
+        if (found.isEmpty()) {
+            // 阶梯全空：优先报上游的真实原因（-404 / -2 / 付费），说不清才退成"没有可播放地址"。
+            throw firstError ?: ProviderError.NotFound("该视频没有可播放地址")
+        }
+        return BiliStream(candidates = found.map { it.second }, durationMs = durationMs)
     }
 
-    private suspend fun playurl(bvid: String, cid: Long, qn: Int): JsonObject {
-        val url = "$API/x/player/playurl?bvid=$bvid&cid=$cid&qn=$qn&fnval=1&fourk=1"
+    private data class StreamTry(val qn: Int, val extra: String = "")
+
+    private suspend fun playurl(bvid: String, cid: Long, qn: Int, extra: String = ""): JsonObject {
+        val url = "$API/x/player/playurl?bvid=$bvid&cid=$cid&qn=$qn&fnval=1&fourk=1$extra"
         val body = http.getText(url, headers())
         val root = root(body)
         val code = root.int("code") ?: -1
@@ -1038,8 +1055,11 @@ internal class BiliApi(private val http: WeftHttp) {
             val message = root.string("message").orEmpty()
             throw when (code) {
                 -403 -> ProviderError.RegionBlocked("该视频仅限特定地区播放")
-                -404 -> ProviderError.NotFound("视频不存在或已下架")
+                -404, -2 -> ProviderError.NotFound("视频不存在或已下架")
                 -10403 -> ProviderError.RegionBlocked("该视频在当前地区不可用")
+                // 付费/大会员/番剧版权：这三种不是"坏了"，是"没权限"，得分开说。
+                87007, 87008, 6001, 71000 -> ProviderError.AuthRequired("该视频需要大会员或付费后才能播放")
+                -412, -509 -> ProviderError.RateLimited(message = "请求太频繁")
                 else -> ProviderError.UpstreamChanged("playurl 返回 $code $message")
             }
         }
@@ -1341,6 +1361,9 @@ internal class BiliApi(private val http: WeftHttp) {
         const val RANK_SAFE_REFERER = "https://www.bilibili.com/v/popular/all"
 
         /** 取流地址必须带 Referer，否则 CDN 直接 403。 */
+        /** html5 通道：很多权限受限的稿件只在这条道上给 durl。 */
+        const val HTML5_CHANNEL = "&platform=html5&high_quality=1"
+
         val STREAM_HEADERS = mapOf(
             "Referer" to "https://www.bilibili.com/",
             // 取流和接口必须是同一个 UA，否则站点会把播放请求当成另一个客户端

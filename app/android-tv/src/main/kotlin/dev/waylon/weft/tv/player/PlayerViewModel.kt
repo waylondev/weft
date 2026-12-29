@@ -79,7 +79,7 @@ class PlayerViewModel(
         val danmakuEnabled: Boolean = true,
         val danmakuFontScale: Float = 1f,
         val danmakuOpacity: Float = 1f,
-        val danmakuAreaRatio: Float = 0.62f,
+        val danmakuAreaRatio: Float = 0.45f,
         /** 设置里的"自动播放下一集"，播放结束时用它决定要不要切。 */
         val autoplayNext: Boolean = true,
         val hasNext: Boolean = false,

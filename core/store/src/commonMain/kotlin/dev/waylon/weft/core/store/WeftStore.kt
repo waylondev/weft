@@ -78,11 +78,19 @@ class WeftStore(
      * 这里一次性把它关掉；用户若真要用（断网查播放链路），在源管理里一键再开。
      */
     private fun migrate(settings: AppSettings): AppSettings {
-        if (settings.demoSourcePurged) return settings
-        return settings.copy(
-            providerEnabled = settings.providerEnabled + ("demo" to false),
-            demoSourcePurged = true,
-        )
+        var next = settings
+        // 弹幕区默认从 62% 屏高收到 45%：旧默认值会把字幕和正文压掉半屏，
+        // 老用户存的是 0.62，不迁移的话装上新版看到的还是老样子。
+        if (!next.danmakuAreaTuned) {
+            next = next.copy(danmakuAreaRatio = 0.45f, danmakuAreaTuned = true)
+        }
+        if (!next.demoSourcePurged) {
+            next = next.copy(
+                providerEnabled = next.providerEnabled + ("demo" to false),
+                demoSourcePurged = true,
+            )
+        }
+        return next
     }
 
     /** 记录进度；同一内容的旧记录会被覆盖并顶到最前。 */

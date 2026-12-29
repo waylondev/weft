@@ -59,7 +59,6 @@ import dev.waylon.weft.ui.tv.tvKeyboardGuard
 fun PlanScreen(
     vm: PlanViewModel,
     onOpen: (MediaItem) -> Unit,
-    onBack: () -> Unit,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     var inputFocused by remember { mutableStateOf(false) }
@@ -75,14 +74,9 @@ fun PlanScreen(
             .fillMaxSize()
             .padding(horizontal = 56.dp, vertical = 34.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            WeftButton(
-                text = "返回",
-                icon = Icons.Rounded.ArrowBack,
-                tone = ButtonTone.Ghost,
-                onClick = onBack,
-            )
-            Spacer(Modifier.width(22.dp))
+        // 「返回」由外壳的 RootBackBar 统一提供，页内不再自己画一枚大按钮：
+        // 两个返回同时出现在屏幕上，用户不知道该按哪个。
+        Column {
             Column {
                 Text("一句话片单", style = WeftType.Title, color = WeftColors.TextPrimary)
                 Text(

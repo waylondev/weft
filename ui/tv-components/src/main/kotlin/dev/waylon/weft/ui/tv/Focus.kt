@@ -52,7 +52,17 @@ fun FocusableSurface(
     liftDp: Dp = 4.dp,
     glow: Boolean = true,
     onFocused: (Boolean) -> Unit = {},
+    /**
+     * 节点被移出组合时回调一次。
+     *
+     * 列表回收一张被聚焦的卡时，Compose **不会**补发 onFocusChanged(false)：
+     * 上层若只靠 onFocused 记账，会一直以为"光标还在这张已经不存在的卡上"，
+     * 于是下一次方向键算出的落点是个空节点——真机上就是"画面没有高亮、上下键全无反应"。
+     */
+    onReleased: () -> Unit = {},
     focusRequester: FocusRequester? = null,
+    /** 第二入口：同一节点可能被两处逻辑（回到原位、逐格横滚）分别指向。 */
+    altRequester: FocusRequester? = null,
     /** 稳定标识（一般是卡片 id）：用于从详情页返回时把焦点放回这张卡。 */
     focusKey: String? = null,
     /**
@@ -70,8 +80,31 @@ fun FocusableSurface(
      * 用户看到的就是"明明高亮在这儿，一按就跳走"。所以这类页面在拿住焦点前先把方向键吃掉。
      */
     entryPrimary: Boolean = false,
+    /**
+     * 静止态那圈极淡描边的不透明度。
+     *
+     * 卡片需要它（否则一堆同色卡片没有边界）；但"文字页签 / 纯文字胶囊"不需要——
+     * 一圈 10% 白边会把纯文字又包成一个小方块，用户看到的就是"还是那堆白描边按钮"。给 0 就是彻底去掉。
+     */
+    restBorderAlpha: Float = 0.10f,
+    /**
+     * 是否画"容器"（Surface 底、静止描边、焦点描边环）。
+     *
+     * 卡片、按钮需要它；纯文字页签 / 只放图标的小圆点不需要——一层 Surface 底加一圈 1dp 边，
+     * 就把文字又包成了一个小方块，用户看到的还是"一堆描边按钮"。给 false 之后只留内容，
+     * 高亮/底色由调用方自己画（它们本来就知道自己要什么样）。
+     */
+    chrome: Boolean = true,
     focusBorderColor: Color = WeftColors.Accent,
     forceFocused: Boolean = false,
+    /**
+     * 这一层现在是不是"持有光标"的那一层。
+     *
+     * 首页有三层（顶栏 / 分区行 / 内容墙）轮着接遥控器。系统焦点不会跟着游标走，
+     * 它可能还停在下面那一层的某张卡上；不关掉这一项，就会出现"上面一个框、下面一个框"
+     * 同时亮——用户根本不知道按确定会触发哪一个。
+     */
+    active: Boolean = true,
     /**
      * 这个控件在所在列表里的位置（可选）。
      *
@@ -88,8 +121,12 @@ fun FocusableSurface(
     // 节点被移出组合时（换页、列表回收）Compose 不会补发 onFocusChanged(false)，
     // 靠计数器记账就会漏减、永远大于 0 —— 补落点逻辑从此全部失效。
     val focusNodeId = remember { Any() }
+    val onReleasedLatest = rememberUpdatedState(onReleased)
     DisposableEffect(focusNodeId) {
-        onDispose { FocusMemory.release(focusNodeId) }
+        onDispose {
+            FocusMemory.release(focusNodeId)
+            onReleasedLatest.value()
+        }
     }
     // 入口动作登记。
     // 真机上 FocusRequester.requestFocus() 对"刚进页面的节点"会正常返回、却不真的给焦点
@@ -140,7 +177,7 @@ fun FocusableSurface(
     // forceFocused：电视端由应用自己的「选中索引」驱动高亮，不依赖系统焦点
     // 触摸态下系统焦点仍会停在最后一个点过的控件上，但那块描边+外扩光晕对拇指没有意义，
     // 反而像"这个按钮当前被选中了"。所以焦点视觉只在 keyInput 时生效。
-    val focused = forceFocused || (focusedState && keyInput) || entryHighlight
+    val focused = active && (forceFocused || (focusedState && keyInput) || entryHighlight)
     // 视觉与"能不能按"必须同一个来源：入口高亮也算"被选中"，按钮的底色/反白跟着它走。
     LaunchedEffect(focused) { onFocused(focused) }
     val scale by animateFloatAsState(
@@ -154,7 +191,7 @@ fun FocusableSurface(
         label = "focusRing",
     )
     val restBorder by animateColorAsState(
-        targetValue = if (focused) Color.Transparent else WeftColors.OutlineSoft.copy(alpha = 0.10f),
+        targetValue = if (focused) Color.Transparent else WeftColors.OutlineSoft.copy(alpha = restBorderAlpha),
         animationSpec = WeftMotion.enter(),
         label = "restBorder",
     )
@@ -201,10 +238,11 @@ fun FocusableSurface(
                 }
             }
             .clip(shape)
-            .background(WeftColors.Surface, shape)
+            .then(if (chrome) Modifier.background(WeftColors.Surface, shape) else Modifier)
             .then(
-                if (focused) {
-                    Modifier.border(
+                when {
+                    !chrome -> Modifier
+                    focused -> Modifier.border(
                         BorderStroke(
                             width = WeftDimen.FocusBorder,
                             brush = Brush.linearGradient(
@@ -217,15 +255,18 @@ fun FocusableSurface(
                         ),
                         shape = shape,
                     )
-                } else {
-                    Modifier.border(BorderStroke(1.dp, restBorder), shape)
+                    else -> Modifier.border(BorderStroke(1.dp, restBorder), shape)
                 },
             )
             .then(
-                if (focusRequester != null || focusKey != null || entryFocus) {
-                    Modifier.focusRequester(effectiveRequester)
-                } else {
-                    Modifier
+                when {
+                    // 两个入口都挂上：任何一方 requestFocus 都能落到这一枚上。
+                    altRequester != null -> Modifier
+                        .focusRequester(effectiveRequester)
+                        .focusRequester(altRequester)
+                    focusRequester != null || focusKey != null || entryFocus ->
+                        Modifier.focusRequester(effectiveRequester)
+                    else -> Modifier
                 },
             )
             .onFocusChanged {

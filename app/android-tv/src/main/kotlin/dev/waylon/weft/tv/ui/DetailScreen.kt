@@ -72,11 +72,11 @@ import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.LoadingPane
 import dev.waylon.weft.ui.tv.MetaChip
 import dev.waylon.weft.ui.tv.PosterArt
+import dev.waylon.weft.ui.tv.PosterCard
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyRow
 import dev.waylon.weft.tv.download.DownloadEntry
 import dev.waylon.weft.ui.tv.WeftButton
-import dev.waylon.weft.ui.tv.WideCard
 
 /** 动作回话显示多久。跟播放页 HUD 用同一档节奏（1.4s 太短，读不完一行话）。 */
 private const val NOTICE_MS = 2600L
@@ -130,41 +130,28 @@ fun DetailScreen(
             }
 
             else -> {
-                // 背景铺满整屏、在 60% 高度处就压到纯底色：
-                // 之前只在顶部 360dp 铺图、到底部戛然而止，滚到正文时会出现一条明显的色阶横线。
-                // 背景用磨砂而不是原图：很多投稿封面本身就是一张带大字的海报，
-                // 原图铺满时那些大字会和真正的标题叠在一起，第一眼像排版崩了。
+                // 背景只留一层"氛围"，不再把封面原图铺满整屏。
+                // 上一版 blur(38dp) + 0.90 遮罩，真机上封面里的大字还是透出来，
+                // 和前景标题叠在一起（用户原话"详情页怎么改成这么丑了"）：
+                // 投稿封面本身就常是一张带标题字的海报，任何"能认出来"的底图都会抢正文。
+                // 现在模糊拉到 64dp、遮罩直接压到 0.94 再沉进底色，只保留一点色温，
+                // 正文区永远是干净的深色，字怎么排都读得清。
                 PosterArt(
                     title = detail.title,
                     imageUrl = detail.backdropUrl ?: detail.posterUrl,
                     modifier = Modifier
                         .fillMaxSize()
-                        .blur(38.dp),
+                        .blur(64.dp),
                 )
                 Box(
                     Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.90f),
-                                0.30f to Color.Black.copy(alpha = 0.84f),
-                                0.55f to WeftColors.Void,
+                                0f to Color.Black.copy(alpha = 0.965f),
+                                0.45f to Color.Black.copy(alpha = 0.97f),
+                                0.70f to WeftColors.Void,
                                 1f to WeftColors.Void,
-                            ),
-                        ),
-                )
-                // 左侧横向压暗：封面可能很花，标题必须永远读得清
-                Box(
-                    Modifier
-                        .fillMaxWidth(0.72f)
-                        .fillMaxHeight()
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(
-                                    Color.Black.copy(alpha = 0.88f),
-                                    Color.Black.copy(alpha = 0.55f),
-                                    Color.Transparent,
-                                ),
                             ),
                         ),
                 )
@@ -194,12 +181,25 @@ fun DetailScreen(
                             else -> moveFocusTo(railRequester)
                         }
                     }
-                    val railCover = (maxHeight * 0.14f).coerceIn(56.dp, 96.dp)
+                    // 相关推荐和首页内容墙共用同一套卡片尺度：同宽、16:9 封面、两行标题。
+                    // 以前这里是小一号的 292×164 宽卡 + 单行小字，3 米外读不清，
+                    // 也和首页形成了两种"卡片语言"。侧栏拆掉后整行可用的宽度变宽，
+                    // 所以这里按"一行几张算得出来"来定，而不是按屏高拍一个封面高度。
+                    val railColumns = 5
+                    val railCellWidth = ((maxWidth - WeftDimen.ScreenPadding * 2 - WeftDimen.CardGap * (railColumns - 1)) / railColumns)
+                        .coerceAtLeast(150.dp)
+                    val railCover = (railCellWidth * 9f / 16f)
+                // 整页纵向滚动，而不是"一屏硬塞三段"。
+                // 手机横屏只有 ~390dp 高、而一段"封面 + 标题 + 动作 + 选集 + 相关推荐"
+                // 最少要 540dp：之前用 weight 硬压上段，结果封面被顶出屏幕、标题只剩一行
+                // （用户实拍："详情页怎么改成这么丑了"）。现在每段按自然高度排，
+                // 装不下就往下滚——电视上 540dp 仍是一屏到底，手机上按 ↓ 顺着看下去。
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = WeftDimen.ScreenPadding)
-                        .padding(top = if (compactPage) 56.dp else 70.dp, bottom = if (compactPage) 16.dp else 26.dp),
+                        .padding(top = if (compactPage) 40.dp else 52.dp, bottom = if (compactPage) 14.dp else 20.dp),
                 ) {
                   // 封面位固定 16:9，按权重分栏（不写死 dp、也不跟着封面比例伸缩）。
                   //
@@ -210,11 +210,11 @@ fun DetailScreen(
                     // 有相关推荐时这一块吃满剩余高度，把动作条和底栏压到屏幕下方；
                     // 上游没给相关推荐（有些投稿没有）时不能再吃高度，否则中间留出一大片空白，
                     // 标题、简介孤零零悬在顶上，动作条却贴在最底——看起来像页面塌了一半。
-                    modifier = if (hasRail) Modifier.weight(1f) else Modifier,
-                    horizontalArrangement = Arrangement.spacedBy(36.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(32.dp),
                     verticalAlignment = Alignment.Top,
                   ) {
-                    Column(Modifier.weight(0.36f)) {
+                    Column(Modifier.weight(0.38f)) {
                         // 海报同样只吃触摸：遥控器上"播放"就是海报的等价物，
                         // 多一个可聚焦节点只会让方向键多绕一步。
                         Box(
@@ -248,19 +248,16 @@ fun DetailScreen(
                         }
                     }
 
-                    Column(
-                        Modifier
-                            .weight(0.66f)
-                            // 只有真的有底栏（相关推荐）时才让右列吃满剩余高度并在内部滚动；
-                            // 没有底栏时它必须按内容高度收敛，否则会把动作条顶出屏幕。
-                            .then(if (hasRail) Modifier.fillMaxHeight() else Modifier)
-                            .verticalScroll(rememberScrollState()),
-                    ) {
+                    // 右列只按内容高度收敛：整页已经在滚了，这里再套一层内部滚动
+                    // 会让遥控器的"往下"在两种滚动容器之间打架。
+                    Column(Modifier.weight(0.62f)) {
                         Text(
                             text = detail.title,
                             style = WeftType.Display.copy(
-                                fontSize = if (compactPage) 28.sp else 34.sp,
-                                lineHeight = if (compactPage) 33.sp else 40.sp,
+                                // 34sp 在 1080p 横屏上会把两行标题顶到封面高度之外，
+                                // 标题和封面就不在同一水平线上了；32sp 两行正好和封面齐高。
+                                fontSize = if (compactPage) 26.sp else 32.sp,
+                                lineHeight = if (compactPage) 31.sp else 38.sp,
                             ),
                             color = WeftColors.TextPrimary,
                             maxLines = 2,
@@ -316,21 +313,22 @@ fun DetailScreen(
                                 expanded = false,
                                 style = WeftType.Body,
                                 color = WeftColors.TextSecondary.copy(alpha = 0.92f),
-                                collapsedLines = if (compactPage) 2 else 3,
-                                modifier = Modifier.fillMaxWidth(0.78f),
+                                // 右列只有两行的高度余量：三行会把动作条挤出可视区（真机上"按钮没了"）。
+                                collapsedLines = 2,
+                                modifier = Modifier.fillMaxWidth(0.94f),
                             )
                         }
 
                     }
                     }
 
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(14.dp))
                     // 动作条横向占满整屏宽，而不是缩在右列里。
                     // 缩在右列（约 620dp）时五枚按钮必然换行，第二行的「缓存」被挤出可视区，
                     // 用户看不到也按不到；整宽之后一行放得下，也和下面相关推荐条对齐。
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         val resume = state.resumeMs
                         WeftButton(
@@ -437,41 +435,40 @@ fun DetailScreen(
                         }
                     }
 
-                    // 选集从右列挪到动作条下方一行：分 P 胶囊在可视区内、也能按到，
-                    // 不再和简介抢那点纵向空间。条目多时只列前 6 集，其余用文字交代总数。
+                    // 选集：标签固定、分 P 胶囊横向自己滚。
+                    // 之前把它们全塞进一个 Row：27 集的剧只有前 3 枚看得见，第 6 枚之后
+                    // 直接顶出屏幕右缘（真机截图里"共 27 集"被竖着切成两半）。
+                    // 横向列表 + weight 之后，无论多少集都只在可视区内滚，永远不会溢出页面。
                     if (detail.episodes.size > 1 && !detail.isLive) {
                         Spacer(Modifier.height(if (compactPage) 10.dp else 14.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "选集 · ${detail.episodes.size}",
                                 style = WeftType.Title.copy(fontSize = 15.sp),
                                 color = WeftColors.TextSecondary,
+                                maxLines = 1,
                             )
-                            detail.episodes.take(6).forEachIndexed { index, episode ->
-                                EpisodeChip(
-                                    episode = episode,
-                                    onClick = { onPlay(episode) },
-                                    focusRequester = if (index == 0) episodeRequester else null,
-                                    modifier = Modifier
-                                        .then(
-                                            if (index == 0) {
-                                                Modifier.crossFocus(Key.DirectionUp) { moveFocusTo(playRequester) }
-                                            } else {
-                                                Modifier
-                                            },
-                                        )
-                                        .crossFocus(Key.DirectionDown) { toRail() },
-                                )
-                            }
-                            if (detail.episodes.size > 6) {
-                                Text(
-                                    text = "共 ${detail.episodes.size} 集",
-                                    style = WeftType.Label,
-                                    color = WeftColors.TextDisabled,
-                                )
+                            Spacer(Modifier.width(12.dp))
+                            LazyRow(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                itemsIndexed(detail.episodes, key = { _, it -> it.id }) { index, episode ->
+                                    EpisodeChip(
+                                        episode = episode,
+                                        onClick = { onPlay(episode) },
+                                        focusRequester = if (index == 0) episodeRequester else null,
+                                        modifier = Modifier
+                                            .then(
+                                                if (index == 0) {
+                                                    Modifier.crossFocus(Key.DirectionUp) { moveFocusTo(playRequester) }
+                                                } else {
+                                                    Modifier
+                                                },
+                                            )
+                                            .crossFocus(Key.DirectionDown) { toRail() },
+                                    )
+                                }
                             }
                         }
                     }
@@ -495,22 +492,15 @@ fun DetailScreen(
                                 style = WeftType.Title.copy(fontSize = 17.sp),
                                 color = WeftColors.TextPrimary,
                             )
-                            Spacer(Modifier.width(12.dp))
-                            Text(
-                                text = "看这条的人也常看这些",
-                                style = WeftType.Label,
-                                color = WeftColors.TextDisabled,
-                                maxLines = 1,
-                            )
                         }
                         Spacer(Modifier.height(10.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap)) {
                             itemsIndexed(state.related, key = { _, it -> it.id.toString() }) { index, item ->
-                                WideCard(
+                                PosterCard(
                                     item = item,
                                     onClick = { onOpenRelated(item) },
-                                    height = railCover,
-                                    compactText = true,
+                                    width = railCellWidth,
+                                    coverHeight = railCover,
                                     focusRequester = if (index == 0) railRequester else null,
                                     modifier = Modifier
                                         // ↑ 一律回到动作条首枚按钮：几何搜索会按 x 坐标把第 2、3 张卡

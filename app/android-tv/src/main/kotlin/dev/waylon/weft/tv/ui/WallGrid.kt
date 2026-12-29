@@ -5,7 +5,7 @@ import androidx.compose.ui.unit.dp
 import dev.waylon.weft.ui.tokens.WeftDimen
 
 /**
- * 内容墙一排能摆几张。
+ * 内容墙一排能摆几张、一张有多高。
  *
  * 首页、搜索结果、我的库都是"一排贴图"，同一块屏上必须长得一模一样。以前首页按视口
  * 算列数、另外两页用 `Adaptive(PosterWidth)`，结果手机横屏上首页 6 列、搜索 3 列：
@@ -15,16 +15,37 @@ import dev.waylon.weft.ui.tokens.WeftDimen
  */
 internal object WallGrid {
 
-    /** 一屏能摆几列。[compact] 指手机横屏那类矮视口（见 [AdaptedDensity]）。 */
+    /**
+     * 一屏能摆几列。[compact] 指手机横屏那类矮视口（见 [AdaptedDensity]）。
+     *
+     * 85 寸真机走查：2240px 宽时原来是 5 列，每张封面只有巴掌大，片名两行就截断、
+     * 三米外一个字都读不出。降到 4 列之后单卡宽出三成，16:9 封面 + 两行标题才真正
+     * "看得清"，一屏仍然放得下两排整卡。
+     */
     fun columns(width: Dp, compact: Boolean): Int = when {
-        // 85 寸真机反馈：六列时每张卡只有巴掌大，片名两行就截断，扫一眼全是小字。
-        // 五列（手机横屏这种矮视口仍给六列，卡片小一点但能多看一屏）是"看得清"和"看得多"的平衡点。
-        width >= 1000.dp -> 5
-        width >= 620.dp -> if (compact) 5 else 4
-        else -> 4
+        width >= 620.dp -> if (compact) 4 else 4
+        else -> 3
     }
 
-    // 单张卡片的宽度不在这里算：列宽由 GridCells.Fixed 均分屏幕，卡片直接吃这一格的宽度。
-    // 以前这里再算一遍「屏宽 - 两道留白 - 列间距」当卡宽，两边各算一次，几 dp 的差
-    // 在电视上就是最后一列顶出屏幕（模拟器 1920×1080 复现）。
+    /**
+     * 封面高度：按 16:9 横版位算。
+     *
+     * 为什么横版：片单里九成素材本身是 16:9 的视频截图，套竖版海报位会被裁掉左右两条，
+     * 标题反而成了主角。横版之后同一排高度能放下更大的画面。
+     */
+    fun coverHeight(cellWidth: Dp): Dp = cellWidth * 9f / 16f
+
+    /**
+     * 首屏能完整放下几排。
+     *
+     * 用**可用高度**反推，而不是先定列数再让高度溢出——原来的写法在 85 寸上
+     * 第二排永远被切掉半张，用户原话是"一排 5 个有点小，两排还显示不全"。
+     */
+    fun rows(height: Dp, tileHeight: Dp, gap: Dp): Int {
+        if (tileHeight <= 0.dp) return 1
+        return (((height + gap) / (tileHeight + gap)).toInt()).coerceAtLeast(1)
+    }
 }
+
+/** 一张卡的总高（封面 + 文字区）。列宽定了，卡高就定了，一屏几排才算得出来。 */
+internal fun tileHeight(coverHeight: Dp): Dp = coverHeight + WeftDimen.CardTextBlock

@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.provider.SearchSort
 import dev.waylon.weft.ui.tokens.LocalCompactUi
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
@@ -91,16 +92,9 @@ internal fun ResultsBlock(
                 )
                 Spacer(Modifier.width(12.dp))
                 MetaChip(text = "来自 ${state.sourceCount} 个源")
-                Spacer(Modifier.width(12.dp))
-                // 关键词长度不可控：给它可变宽度并省略，否则长关键词会把右边的「筛选」按钮顶出屏幕
-                Text(
-                    text = "关键词「${state.effectiveQuery.ifBlank { state.query.trim() }}」",
-                    style = WeftType.Body,
-                    color = WeftColors.TextDisabled,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+                // 关键词不再重复写在结果头上：它就在上面的输入框里，写两遍只是把
+                // 「筛选」按钮往右挤。空出来的宽度留给统计和条件摘要。
+                Spacer(Modifier.weight(1f))
                 if (state.loading) {
                     Spacer(Modifier.width(12.dp))
                     Text("正在刷新…", style = WeftType.Body, color = WeftColors.Accent)
@@ -112,6 +106,30 @@ internal fun ResultsBlock(
                     focusRequester = filterRequester,
                     onClick = { vm.setFilterPanelOpen(true) },
                 )
+            }
+
+            // 排序常驻一行：用户要的是"最新 / 热度 / 弹幕"这种一眼能选的东西，
+            // 而不是藏在「筛选」面板里翻开会话。改一下立刻重搜，选中项亮着。
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "排序",
+                    style = WeftType.Label,
+                    color = WeftColors.TextDisabled,
+                )
+                Spacer(Modifier.width(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SearchSort.entries.forEach { sort ->
+                        KeywordChip(
+                            text = sort.label,
+                            onClick = { vm.setSort(sort) },
+                            forceFocused = state.filter.sort == sort,
+                            // 当前排序那枚就是"结果墙往上"的落点：遥控器从卡片按 ↑
+                            // 先回到排序，再 ↑ 才是「筛选」按钮，层级和视觉顺序一致。
+                            focusRequester = if (state.filter.sort == sort) sortRequester else null,
+                        )
+                    }
+                }
             }
 
             // 每个源各命中多少，一眼能看出「这个源到底有没有」；只有多源时才有意义
@@ -166,7 +184,8 @@ internal fun ResultsBlock(
                                 val rowTop = info.visibleItemsInfo.minByOrNull { it.index }?.offset?.y ?: 0
                                 val columns = info.visibleItemsInfo.count { it.offset.y == rowTop }
                                 if (gridState.firstVisibleItemIndex == 0 && focusedIndex in 0 until columns) {
-                                    runCatching { filterRequester.requestFocus() }.isSuccess
+                                    // 先回排序行（它在结果头和卡片之间），再往上才是「筛选」
+                                    runCatching { sortRequester.requestFocus() }.isSuccess
                                 } else {
                                     false
                                 }
@@ -186,6 +205,10 @@ internal fun ResultsBlock(
                                 item = item,
                                 onClick = { onOpen(item) },
                                 width = maxWidth,
+                                // 和首页同一套尺度：16:9 封面、卡片高随格宽算。
+                                // 之前这里是默认的 2:3 竖版，一屏只放得下一排半，右边还空一条，
+                                // 用户的原话是"简直把屏幕浪费了"。
+                                coverHeight = maxWidth * 9f / 16f,
                                 onFocused = { if (it) focusedIndex = index },
                                 focusRequester = if (index == 0) gridRequester else null,
                                 entryFocus = true,

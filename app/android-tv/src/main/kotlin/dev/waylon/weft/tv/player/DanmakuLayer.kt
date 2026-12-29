@@ -82,10 +82,13 @@ fun DanmakuLayer(
         // 字号跟着屏幕走，不能写死 sp：同一份 APK 要在手机（1080p、440dpi，dp 高度 ~400）
         // 和电视（1080p、density 2）上都能看。写死 25sp 在手机上一条弹幕就占半屏，
         // 车道只剩两三条，屏幕自然糊成一片。
-        // 目标：弹幕区里排得下 DANMAKU_LANES 条车道。
+        // 字号按**屏高**定，不按弹幕区高度定：
+        // 让用户把"显示区域"调小是为了不挡画面，不是为了把字调小。
+        // 以前字号由区域高度推出来，区域一收窄字就跟着缩，用户只能二选一（挡画面 / 看不清）。
+        // 现在区域只决定排得下几条车道，字号是独立的一档（约屏高的 1/26）。
         val areaHeight = (areaBottom - topBound).coerceAtLeast(1f)
         val lanePx = areaHeight / DANMAKU_LANES
-        val baseTextPx = lanePx / 1.4f
+        val baseTextPx = (size.height / 26f).coerceAtLeast(lanePx / 1.4f)
         val baseFontPx = baseTextPx / 1.25f
         val density = this.density
 

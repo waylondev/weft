@@ -97,7 +97,7 @@ class MainActivity : ComponentActivity() {
         // 焦点视觉又冒出来，「清除」按钮突然反白成一块白药丸。
         val realKey = event.action == KeyEvent.ACTION_DOWN && !event.isSoftKeyboard()
         if (realKey && event.keyCode.isFocusKey()) inputMode.value = InputMode.Key
-        val consumed = TvKeyBus.handler?.invoke(event.keyCode, event.action) ?: false
+        val consumed = TvKeyBus.dispatch(event.keyCode, event.action)
         val handled = consumed || super.dispatchKeyEvent(event)
         // 手指刚点过、滚过一屏，焦点其实还空着：这一下方向键必须让某个控件接住，
         // 否则用户看到的是"列表会滚、但没有任何描边"，像遥控器半失灵。

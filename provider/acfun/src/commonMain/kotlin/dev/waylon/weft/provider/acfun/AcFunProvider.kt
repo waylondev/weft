@@ -76,14 +76,34 @@ class AcFunProvider(
         }
     }
 
-    /** 分区第一页（10 条，上游上限）。page >= 2 如实返回空页。 */
+    /**
+     * 分区第一页。
+     *
+     * A 站这个入口没有页码：实测 `startPage` / `pageNo` / `page` / `p` 全被忽略，
+     * 每次只回固定 10 条；分区列表类接口（region/list、newlist）直接 404。
+     * 所以这里做两件事：
+     * 1. 把日榜和周榜拼起来（实测两批只重叠 1 条），一屏给到约 19 条真实内容，
+     *    比"滑两下就到底"好用，且一条不重复；
+     * 2. `nextPage` 只在上游真的还能往下给时才返回——现在恒为 null。
+     *    将来 A 站把页码还回来，只要在这个函数里接上 nextPage，界面一行都不用改。
+     */
     override suspend fun section(key: String, page: Int): FeedPage? {
         val channelId = channelIdOf(key) ?: return null
-        if (page > 1) return FeedPage(emptyList())
-        val body = http.getText(rankUrl(channelId), headers = WEB_HEADERS, timeoutMs = 10_000)
-        val cards = AcFunParser.parseRank(body)
+        // 上游没有页码：第二页起如实说"没有了"，不发无用请求。
+        if (page > 1) return FeedPage(emptyList(), nextPage = null)
+        val cards = ArrayList<AcFunCard>()
+        val seen = HashSet<String>()
+        for (period in listOf("DAY", "WEEK")) {
+            // 单个周期失败不该把整行打空：另一个周期能给的照常给。
+            val body = runCatching {
+                http.getText(rankUrl(channelId, period), headers = WEB_HEADERS, timeoutMs = 10_000)
+            }.getOrNull() ?: continue
+            AcFunParser.parseRank(body).forEach { card ->
+                if (seen.add(card.id)) cards += card
+            }
+        }
         if (cards.isEmpty()) return FeedPage(emptyList())
-        return FeedPage(cards.map { it.toItem() })
+        return FeedPage(cards.map { it.toItem() }, nextPage = null)
     }
 
     override suspend fun search(query: String, page: Int): FeedPage {
@@ -233,8 +253,8 @@ class AcFunProvider(
     /** 第 [index] 个 P 的平台页面值：第 1 个是稿件本身，之后是 `{稿件号}_{n}`。 */
     private fun pageValue(base: String, index: Int): String = if (index == 0) base else "${base}_${index + 1}"
 
-    private fun rankUrl(channelId: Int) =
-        "https://www.acfun.cn/rest/pc-direct/rank/channel?channelId=$channelId&rankPeriod=DAY"
+    private fun rankUrl(channelId: Int, period: String = "DAY") =
+        "https://www.acfun.cn/rest/pc-direct/rank/channel?channelId=$channelId&rankPeriod=$period"
 
     private fun searchUrl(keyword: String) =
         "https://www.acfun.cn/rest/pc-direct/search/video?keyword=${percentEncode(keyword)}&pageNo=1&pageSize=30"

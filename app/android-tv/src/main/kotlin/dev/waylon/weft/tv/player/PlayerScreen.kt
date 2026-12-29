@@ -33,6 +33,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.waylon.weft.tv.di.PlayerRequest
 import dev.waylon.weft.tv.di.koinGet
+import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tv.ErrorPane
 import dev.waylon.weft.ui.tv.InputMode
 import dev.waylon.weft.ui.tv.LoadingPane
@@ -99,7 +100,7 @@ fun PlayerScreen(
         title = request.title,
         restartKey = Triple(state.index, state.attempt, state.loading),
         endedState = { page.ended },
-        onPlayer = { exo -> page.player = exo },
+        onPlayer = { exo -> page.attachPlayer(exo) },
         onTick = page::onTick,
         onPlaybackState = page::onPlaybackState,
         onPausedWhileReady = { page.controlsVisible = true },
@@ -118,8 +119,8 @@ fun PlayerScreen(
         val handler: (Int, Int) -> Boolean = handler@{ keyCode, action ->
             page.handleKey(keyCode, action)
         }
-        TvKeyBus.handler = handler
-        onDispose { if (TvKeyBus.handler === handler) TvKeyBus.handler = null }
+        TvKeyBus.push(handler)
+        onDispose { TvKeyBus.remove(handler) }
     }
 
     // 只在「正在播放 + 没有面板 + 5 秒无操作」时自动收起控制条；判定在 ControlsAutoHide 里（可测）
@@ -138,6 +139,7 @@ fun PlayerScreen(
             )
         ) {
             page.controlsVisible = false
+            page.onBar = false
         }
     }
 
@@ -157,7 +159,7 @@ fun PlayerScreen(
 
     // 进播放页先给一次按键说明：电视上没有任何教程，按键就是唯一入口。
     LaunchedEffect(Unit) {
-        page.showHud("← → 快退 / 快进", "确认键叫出控制条 · ↑ ↓ 换视频 · 返回键退出")
+        page.showHud("← → 快退 / 快进 · 确认 播放/暂停", "↑ 进控制条 · ↓ 收起 · 返回退出")
     }
 
     // 面板一打开就把选中项对齐到当前值（倍速 1.5x、字幕「开」），否则光标总停在第一项
@@ -296,8 +298,25 @@ fun PlayerScreen(
             TopBar(
                 title = page.shownTitle,
                 qualityLabel = page.qualityText(state),
+                stats = request.stats,
                 isLive = state.isLive,
             )
+        }
+
+        // 控制条收着的时候，底边这条细线是唯一的"放到哪了"的反馈。
+        AnimatedVisibility(
+            visible = !page.controlsVisible && state.error == null && !state.isLive,
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                SeekHairline(
+                    positionMs = page.positionMs,
+                    durationMs = page.durationMs,
+                    bufferedMs = page.bufferedMs,
+                    accent = WeftColors.Accent,
+                )
+            }
         }
 
         AnimatedVisibility(
@@ -308,7 +327,9 @@ fun PlayerScreen(
         ) {
             BottomBar(
                 actions = actions,
-                selectedIndex = page.controlIndex,
+                // 没进选择态时不高亮任何按钮：高亮本身就是"左右键归这里"的承诺，
+                // 亮着却按不动画面，用户会以为遥控器坏了。
+                selectedIndex = if (page.onBar) page.controlIndex else -1,
                 selectedHotIndex = if (page.onHotRow) page.hotIndex else -1,
                 positionMs = page.positionMs,
                 durationMs = page.durationMs,

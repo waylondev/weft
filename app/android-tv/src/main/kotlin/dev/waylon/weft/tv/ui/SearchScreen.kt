@@ -98,9 +98,9 @@ fun SearchScreen(
         if (reselectTick > 0) runCatching { gridState.scrollToItem(0) }
     }
 
-    // 结果页按返回先退回「最近搜索 / 热搜」空态，而不是把整个应用退掉。
-    // 送回退栈的上一级由外层负责；这里只管「我在看结果，返回是想改关键词」这一层。
-    androidx.activity.compose.BackHandler(enabled = state.query.isNotBlank()) { vm.clearQuery() }
+    // 返回键只管「回上一页」，不再兼职"清空关键词"。
+    // 之前这里吞掉返回键去 clearQuery：关键词一清，结果墙还在，画面几乎没变化，
+    // 用户的原话就是"搜索进来之后点返回没有反应"。要清词，框里那枚「清除」就在手边。
 
     // 遥控器上的焦点链必须自己写死，不能靠系统按几何位置猜：
     // 实测从输入框按"下"会直接跳到左侧导航（几何上它比筛选条更近），结果区和筛选条永远按不到。
@@ -157,30 +157,17 @@ fun SearchScreen(
     ) {
         // 有结果时把标题区压到最小：横屏可用高度只有 ~300dp，42sp 的大标题
         // 加两道 24dp 间隔会把结果墙挤成"只露一行"。搜索页的正文是结果，不是标题。
+        // 整块标题都不画：这一页的正文是"输入框 + 词 + 结果"。
+        // 42sp 的「搜索」加一句说明在横屏上要吃掉近 100dp——正好是一整排卡片；
+        // 关键词已经写在输入框里、结果头也重复写了关键词，标题没有任何新增信息。
+        // 用户原话是"把屏幕浪费了"。真正的层级靠输入框本身（它是页面上最宽的一条）来表达。
         val compact = state.results.isNotEmpty()
-        Spacer(Modifier.height(if (compact) 14.dp else 40.dp))
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                "搜索",
-                style = WeftType.Display.copy(fontSize = if (compact) 24.sp else 42.sp),
-                color = WeftColors.TextPrimary,
-            )
-            Spacer(Modifier.width(16.dp))
-            if (!compact) {
-                Text(
-                    "跨源同时搜索，也可以直接点下面的词",
-                    style = WeftType.Body,
-                    color = WeftColors.TextDisabled,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
-            }
-        }
-        Spacer(Modifier.height(if (compact) 10.dp else 22.dp))
+        Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (state.results.isNotEmpty()) 52.dp else 62.dp)
+                .height(if (state.results.isNotEmpty()) 46.dp else 58.dp)
                 .border(
                     width = if (inputFocused) 2.dp else 1.dp,
                     color = if (inputFocused) WeftColors.Accent else WeftColors.Outline,

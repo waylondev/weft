@@ -101,14 +101,16 @@ data class AppSettings(
     val danmakuFontScale: Float = 1f,
     /** 弹幕不透明度（0.4 / 0.7 / 1.0）。亮场景下满不透明会糊住画面。 */
     val danmakuOpacity: Float = 1f,
-    /** 弹幕占据的画面高度比例（0.35 半屏 / 0.62 默认 / 1.0 全屏）。 */
-    val danmakuAreaRatio: Float = 0.62f,
+    /** 弹幕占据的画面高度比例（0.32 靠上 / 0.45 标准 / 0.62 大 / 1.0 全屏）。 */
+    val danmakuAreaRatio: Float = 0.45f,
     /** 最近搜索词，最新在前，最多 [RECENT_SEARCH_LIMIT] 个。电视端打字贵，这个列表是主入口。 */
     val recentSearches: List<String> = emptyList(),
     /** AI 入口。关闭时所有相关 UI 都不出现，搜索照旧按关键词工作。 */
     val ai: AiSettings = AiSettings(),
     /** 一次性迁移标记：0.50 之前 demo 源是默认开着的，升级时要主动关掉一次。 */
     val demoSourcePurged: Boolean = false,
+    /** 一次性迁移标记：0.63.49 之前弹幕区默认占到 62% 屏高，会压住字幕和正文，老用户也要往上挪一次。 */
+    val danmakuAreaTuned: Boolean = false,
 ) {
     /**
      * 启用判定只有这一处：装完即可播（内置演示源默认开），

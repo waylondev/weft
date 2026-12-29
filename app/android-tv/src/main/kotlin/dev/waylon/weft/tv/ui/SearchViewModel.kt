@@ -92,7 +92,8 @@ class SearchViewModel(
                 filter.categoryId?.let { id ->
                     CATEGORY_CHOICES.firstOrNull { it.first == id }?.second?.let(::add)
                 }
-                if (filter.sort != SearchSort.Relevance) add(filter.sort.label)
+                // 排序不再写进摘要：它已经有自己常驻的一行（结果头上那排 chip），
+                // 再写进「筛选」按钮标题就是同一件事说两遍，按钮还越变越长。
                 filter.maxDurationSec?.let { sec ->
                     DURATION_CHOICES.firstOrNull { it.first == sec }?.second?.let(::add)
                 }

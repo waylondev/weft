@@ -27,7 +27,7 @@ class HomeViewModel(
 
     data class UiState(
         val loading: Boolean = true,
-        /** 当前这一屏真正有内容的分区（已按"播过的"过滤）。 */
+        /** 当前这一屏真正有内容的分区。 */
         val sections: List<FeedSection> = emptyList(),
         /**
          * 分区骨架：顺序与标题齐全，items 恒空。
@@ -36,7 +36,6 @@ class HomeViewModel(
          * 用户看到"我明明有 8 个分区，怎么只剩 2 个"。
          */
         val tabs: List<FeedSection> = emptyList(),
-        val continueWatching: List<MediaItem> = emptyList(),
         val activeSources: Int = 0,
         val error: String? = null,
         /** 正在续页的分区 key，内容墙尾部状态条用得到。 */
@@ -52,11 +51,14 @@ class HomeViewModel(
          * 两者对用户是两件事：一个是"这儿本来就没有"，一个是"网没通，再试一次"。
          */
         val emptyKeys: Set<String> = emptySet(),
-        /** 一级页签：0 = 推荐，1 = 热门。 */
-        val topTab: Int = 0,
-        /** 「热门」里选中的分区 key；空表示还没选过，UI 取第一个。 */
+        /**
+         * 已经翻到上游给不出下一页的分区 key：墙尾据此说一句"到底了"。
+         * 没有它，遥控器按到头什么都不发生，看起来就是"翻页坏了"。
+         */
+        val endedKeys: Set<String> = emptySet(),
+        /** 选中的分区 key；空表示还没选过，UI 取当前源的第一个。 */
         val hotKey: String = "",
-        /** 源的显示名（源 id → 名字）：热门的分区表按源分组，分组头要人话。 */
+        /** 源的显示名（源 id → 名字）：分区行按源分组，分组要人话。 */
         val sourceNames: Map<String, String> = emptyMap(),
     )
 
@@ -68,55 +70,43 @@ class HomeViewModel(
 
     fun gridState(key: String): LazyGridState = gridStates.getOrPut(key) { LazyGridState() }
 
-    /** 切一级页签；切到「热门」时把默认分区的内容补上。 */
-    fun selectTopTab(index: Int) {
-        _state.update { it.copy(topTab = index) }
-        if (index == 1) ensureSection(defaultHotKey())
-    }
-
-    /** 切「热门」里的分区：没取过就现取这一区。 */
+    /** 切分区：没取过就现取这一区。 */
     fun selectHotKey(key: String) {
         _state.update { it.copy(hotKey = key) }
         ensureSection(key)
     }
 
     /**
-     * 播过的视频：首页各分区与续页都要按它过滤，见 [WatchedFilter]。
+     * 分区骨架（只有类别，内容由 [rawItems] 按需填）。
      *
-     * 用 seenKeys 而不是"看完"：播过的已经在「继续观看」里，不该再占推荐位。
-     */
-    private fun seenKeys(): Set<String> = WatchedFilter.seenKeys(store.history.value)
-
-    /**
-     * 未经过滤的分区骨架（只有类别，内容由 [rawItems] 按需填）。
-     * 过滤是展示层的事，必须留住原始数据：看完一条回到首页要能重新算，
-     * 而不是把这一条从内存里永久删掉。
+     * 这里**不**做"播过的就不再出现"的过滤：榜单/热门/分区的排序是客观事实，
+     * 用户刚看完的那条就该在它本来的位置上。续播入口在「我的 · 观看记录」里，
+     * 不该靠从首页摘卡来实现。
      */
     private var rawSections: List<FeedSection> = emptyList()
 
-    /** 已经取到的分区内容（未过滤）。key 是带源前缀的分区 key。 */
+    /** 已经取到的分区内容。key 是带源前缀的分区 key。 */
     private val rawItems = mutableMapOf<String, List<MediaItem>>()
 
     /**
-     * 用骨架 + 已取到的原始内容，重算"该给用户看什么"。
+     * 用骨架 + 已取到的内容，重算"该给用户看什么"。
      *
-     * 所有会影响展示的东西（看完一条、清历史、切源）最后都只调这一个函数，
-     * 这样"过滤规则"只有一处，不会出现列表滤了、续页没滤的错位。
+     * 所有会影响展示的东西（重试、切源、续页）最后都只调这一个函数，
+     * 保证"看到的内容"和"页面状态"永远出自同一处。
      */
     private fun publish() {
-        val watched = seenKeys()
         val shown = rawSections.mapNotNull { section ->
-            val left = WatchedFilter.visible(rawItems[section.key].orEmpty(), watched)
-            if (left.isEmpty()) null else section.copy(items = left)
+            // 不做任何"播过就摘掉"的过滤：榜单是客观排序，摘卡等于榜单在骗人。
+            val items = rawItems[section.key].orEmpty()
+            if (items.isEmpty()) null else section.copy(items = items)
         }
-        val history = store.history.value.take(12).map { it.toMediaItem() }
         _state.update {
             it.copy(
                 sections = shown,
                 tabs = rawSections,
-                continueWatching = history,
                 activeSources = hub.active().size,
                 loadingSections = loadingKeys.toSet(),
+                endedKeys = hasMore.filterValues { !it }.keys,
                 sourceNames = hub.descriptors().associate { it.id to it.displayName },
             )
         }
@@ -154,17 +144,8 @@ class HomeViewModel(
     }
 
     init {
-        // 看完一条回到首页，它必须立刻从推荐里消失；不用等下一次手动刷新。
-        viewModelScope.launch {
-            store.history
-                .map { WatchedFilter.seenKeys(it) }
-                .distinctUntilChanged()
-                .collect { watched ->
-                    if (rawSections.isEmpty()) return@collect
-                    publish()
-                    if (watched.isEmpty()) Diag.log("home", "history cleared")
-                }
-        }
+        // 观看历史变化不再影响首页内容（榜单照实显示，不做摘卡），
+        // 所以这里不再订阅 history——少一条会重排首页的隐式依赖。
     }
 
     fun refresh() {
@@ -198,8 +179,8 @@ class HomeViewModel(
             loadingKeys.clear()
             _state.update { it.copy(loading = false, sections = emptyList()) }
             publish()
-            // 首屏只抓「推荐」这一区：一个内容请求，而不是九个。
-            val first = rawSections.firstOrNull { HomeTabs.isRecommend(it) } ?: rawSections.firstOrNull()
+            // 首屏只抓第一区（B 站就是「推荐」这一栏）：一个内容请求，而不是二十个。
+            val first = rawSections.firstOrNull()
             if (first != null) loadFirstPage(first.key)
             // 刷新后用户要看的还是他现在这一屏：热门里选着「直播」时刷新，
             // 只补推荐会把热门留在空墙上，文案还是"没取到这个分区"——那不是网络问题。
@@ -282,17 +263,20 @@ class HomeViewModel(
         _state.update { it.copy(failedSources = it.failedSources + name) }
     }
 
-    /** 「热门」默认落在第一个真实分区上（推荐是一级页签，不算里头的一项）。 */
-    private fun defaultHotKey(): String =
-        rawSections.firstOrNull { !HomeTabs.isRecommend(it) }?.key.orEmpty()
+    /**
+     * 默认落在第一枚 chip 上（B 站就是「推荐」）。
+     *
+     * 以前这里是"跳过推荐、取第一个真实分区"，因为推荐当时是另一个一级页签；
+     * 现在推荐只是分区行里的第一枚，跳过它反而让默认落点跟视觉顺序不一致。
+     */
+    private fun defaultHotKey(): String = rawSections.firstOrNull()?.key.orEmpty()
 
-    /** 当前这一屏该看的分区：推荐页签就是空串（推荐由 [refresh] 管），热门页签是选中的那一区。 */
+    /** 当前选中的分区：没选过就是当前源的第一个。 */
     private fun selectedKey(): String =
-        if (_state.value.topTab != 1) "" else _state.value.hotKey.ifBlank { defaultHotKey() }
+        _state.value.hotKey.ifBlank { defaultHotKey() }
 
     private fun finishLoading() {
         val shown = _state.value.sections
-        val history = _state.value.continueWatching
         _state.update {
             it.copy(
                 loading = false,
@@ -300,7 +284,7 @@ class HomeViewModel(
                 // 整页空才说"哪里出了问题"；单个源挂了由 failedSources 那一行交代，
                 // 不要用一条红字盖掉还能看的内容。
                 error = when {
-                    shown.isNotEmpty() || history.isNotEmpty() -> null
+                    shown.isNotEmpty() -> null
                     hub.active().isEmpty() -> "还没有启用任何内容源（或播单为空）。去「源管理」打开一个，或在「演示源」里先看片。"
                     else -> "内容源暂时没有响应，检查网络后重试。"
                 },
@@ -358,17 +342,25 @@ class HomeViewModel(
      * 这样首屏快、内存省，而且能一直滑下去。
      */
     fun loadMore(sectionKey: String) {
-        val section = rawSections.firstOrNull { it.key == sectionKey } ?: return
-        val providerId = section.providerId.ifEmpty { return }
+        val section = rawSections.firstOrNull { it.key == sectionKey }
+        if (section == null) { Diag.log("home", "loadMore $sectionKey 没有这一区"); return }
+        val providerId = section.providerId
+        if (providerId.isEmpty()) { Diag.log("home", "loadMore $sectionKey 源为空"); return }
         if (!rawItems.containsKey(sectionKey)) return
-        if (hasMore[sectionKey] == false) return
+        if (hasMore[sectionKey] == false) { Diag.log("home", "loadMore $sectionKey 已到底"); return }
         if (sectionKey in _state.value.loadingMore) return
         var next = (pageOf[sectionKey] ?: 1) + 1
+        Diag.log("home", "loadMore $sectionKey -> p$next n=${rawItems[sectionKey]?.size}")
         _state.update { it.copy(loadingMore = it.loadingMore + sectionKey) }
         viewModelScope.launch {
-            // 上游分页会重叠：热门第 2 页里常有一大半和第 1 页重复，去重后只剩个位数。
-            // 只取一页会让"滑到底"变成"多出三四张卡"，看起来像卡住了。这里持续往后翻，
-            // 直到凑够一批（或上游给不出下一页），最多补 4 页，避免拖长等待。
+            try {
+            // 续页只看上游给的 nextPage：上游真分页就一直往下接（热门 pn、推荐 fresh_idx、
+            // 搜索 page 都是真的），上游把页码当摆设（分区榜一张榜、newlist 忽略 pn）就停。
+            // 这条契约留在 provider 侧，界面不认"第几页"，只认"还有没有下一页"。
+            //
+            // 另一个必须有的守卫：某一页一条新的都没有（全被 seen 挡掉），说明上游又给了同一批。
+            // 这时候再往后翻只会重复拿同一批，把同样的卡往上拼就是用户看到的"滚动重复加载"，
+            // 所以立刻判到底、只请求这一页，绝不空翻 4 次。
             val seen = rawItems[sectionKey].orEmpty().map { it.id.toString() }.toHashSet()
             val merged = ArrayList<MediaItem>()
             var more = true
@@ -378,10 +370,16 @@ class HomeViewModel(
                 val page = hub.sectionPage(providerId, sectionKey, next)
                 if (page == null) break
                 fetched = next
-                page.items.forEach { if (seen.add(it.id.toString())) merged.add(it) }
+                var added = 0
+                page.items.forEach { if (seen.add(it.id.toString())) { merged.add(it); added++ } }
                 more = page.nextPage != null
                 tries++
-                if (more) next += 1
+                if (added == 0) {
+                    Diag.log("home", "more $sectionKey page=$next 全是重复 -> 到底")
+                    more = false
+                } else if (more) {
+                    next += 1
+                }
             }
             if (fetched != null) {
                 pageOf[sectionKey] = fetched
@@ -389,8 +387,11 @@ class HomeViewModel(
             }
             hasMore[sectionKey] = more
             Diag.log("home", "more $sectionKey page=$fetched +${merged.size} more=$more tries=$tries")
-            _state.update { it.copy(loadingMore = it.loadingMore - sectionKey) }
             publish()
+            } finally {
+                // 取页里任何一步抛错都不能把这只锁留在身上：留着就是"永远不再续页"。
+                _state.update { it.copy(loadingMore = it.loadingMore - sectionKey) }
+            }
         }
     }
 }

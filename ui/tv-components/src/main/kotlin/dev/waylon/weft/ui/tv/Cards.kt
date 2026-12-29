@@ -39,6 +39,17 @@ fun PosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onFocused: (Boolean) -> Unit = {},
+    /** 这张卡被列表回收时的回调：上层用它把"光标在这儿"的记账清掉。 */
+    onReleased: () -> Unit = {},
+    /**
+     * 由应用自己的游标决定高亮，不依赖系统焦点。
+     *
+     * 电视内容墙走「自持游标」：真机上 requestFocus 会返回成功却不给焦点，
+     * 懒网格还会把走远的卡连焦点一起回收，只有 forceFocused 能让高亮跟手指令走。
+     */
+    forcedFocus: Boolean = false,
+    /** 这一层是否持有光标：false 时连系统焦点残留的高亮也一起关掉（避免两个框同时亮）。 */
+    active: Boolean = true,
     showBadge: Boolean = true,
     /** 遥控器上要「一键跳到结果墙」，只能靠首卡自己的 requester：LazyGrid 本身 requestFocus 不生效。 */
     focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
@@ -53,11 +64,21 @@ fun PosterCard(
      * 观看距离足够看清 5～6 张，白浪费了大半屏。手机端则由 SectionRow 算成 4 张左右。
      */
     width: Dp = WeftDimen.PosterWidth,
+    /**
+     * 封面高度。不传就是竖版海报位（宽 × 1.5 里扣掉文字区）。
+     *
+     * 首页内容墙改成「用可用高度反推一排的高度」之后，封面按 16:9 横版给：
+     * 一屏正好两排整卡 + 第三排露一条边，既看得清也看得多。
+     */
+    coverHeight: Dp? = null,
 ) {
-    val height = width * 1.5f
     // 窄卡上字号、角标内边距都跟着收一档，否则两行标题会把卡片撑破、角标压住封面主体
     val compactCard = width < 168.dp
+    // 大卡（一排 4 张的电视墙）字要跟着放大：85 寸三米外读 13sp 等于没写。
+    val bigCard = width >= 300.dp
     val textBlock = if (compactCard) TextBlockCompact else TextBlockHeight
+    val cover = coverHeight ?: (width * 1.5f - textBlock)
+    val height = cover + textBlock
     val badgePadding = if (compactCard) 7.dp else 10.dp
     // 文字区放在封面下方，而不是压在封面上。
     // 压在图上时，两行标题 + 年份/UP主/播放量大概要吃掉封面下半部分四成，
@@ -69,6 +90,9 @@ fun PosterCard(
             .width(width)
             .height(height),
         onFocused = onFocused,
+        onReleased = onReleased,
+        forceFocused = forcedFocus,
+        active = active,
         focusRequester = focusRequester,
         focusKey = item.id.toString(),
         focusIndex = focusIndex,
@@ -80,7 +104,7 @@ fun PosterCard(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(height - textBlock),
+                    .height(cover),
             ) {
                 PosterArt(
                     title = item.title,
@@ -128,7 +152,11 @@ fun PosterCard(
             Spacer(Modifier.height(if (compactCard) 5.dp else 7.dp))
             FittedTitle(
                 text = item.title,
-                baseSize = if (compactCard) 12.sp else 13.sp,
+                baseSize = when {
+                    compactCard -> 12.sp
+                    bigCard -> 16.sp
+                    else -> 13.sp
+                },
                 style = WeftType.Label,
                 color = WeftColors.TextPrimary,
                 maxLines = 2,
@@ -158,7 +186,7 @@ fun PosterCard(
  * 68dp 在搜索结果墙里会把最后那行「2025」切掉半个字（那里卡片更宽、标题更容易排到两行），
  * 76dp 是实测刚好放得下两行标题 + 元信息一行、又不至于让封面明显变矮的值。
  */
-private val TextBlockHeight = 76.dp
+private val TextBlockHeight = WeftDimen.CardTextBlock
 
 /** 窄卡（电视上一行 5 张那种）的文字区：两行小标题 + 一行元信息，62dp 刚好。 */
 private val TextBlockCompact = 62.dp

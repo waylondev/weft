@@ -29,6 +29,16 @@ data class PlayerKeyState(
     val hotIndex: Int = 0,
     /** 焦点是不是已经爬到高能那一行了（按钮行 ↔ 高能行，靠上下键切换）。 */
     val onHotRow: Boolean = false,
+    /**
+     * 是不是"进了控制条"（按钮行的选择态）。
+     *
+     * 这一位存在的唯一原因是：左右键在电视上有两个都想抢的含义——快进/快退，
+     * 和在控制条里换按钮。以前只要控制条亮着，左右就一律归按钮行，于是用户
+     * "播了一会儿"（控制条因为暂停/换集亮起来）再按左右，就只剩高亮在按钮间挪，
+     * 画面一动不动，体感就是"快进坏了"。现在默认不在选择态，左右永远是快进；
+     * 要动按钮先按 ↑ 进控制条。
+     */
+    val onBar: Boolean = false,
 )
 
 /** 需要播放器执行的动作。状态更新由调用方落地。 */
@@ -84,6 +94,7 @@ object PlayerKeyRouter {
                     controlsVisible = !state.controlsVisible,
                     panelOpen = false,
                     onHotRow = false,
+                    onBar = false,
                 ),
                 interacted = true,
             )
@@ -109,29 +120,30 @@ object PlayerKeyRouter {
             // 电视用户永远按不到「弹幕」「清晰度」——这就是"弹幕点了没反应"的根子。
             RemoteKey.Right -> when {
                 state.panelOpen -> PlayerKeyResult(true, state.copy(onHotRow = false))
-                state.controlsVisible && state.onHotRow && state.hotCount > 0 -> PlayerKeyResult(
+                state.onBar && state.onHotRow && state.hotCount > 0 -> PlayerKeyResult(
                     consumed = true,
                     state = state.copy(hotIndex = clamp(state.hotIndex + 1, state.hotCount)),
                     interacted = true,
                 )
-                state.controlsVisible -> PlayerKeyResult(
+                state.onBar -> PlayerKeyResult(
                     consumed = true,
                     state = state.copy(
                         controlIndex = clamp(state.controlIndex + 1, state.controlCount),
                     ),
                     interacted = true,
                 )
+                // 不在选择态：左右一律是快进/快退，控制条亮着也一样。
                 else -> PlayerKeyResult(true, state, PlayerCommand.Seek(SEEK_STEP_MS))
             }
 
             RemoteKey.Left -> when {
                 state.panelOpen -> PlayerKeyResult(true, state.copy(panelOpen = false, onHotRow = false))
-                state.controlsVisible && state.onHotRow && state.hotCount > 0 -> PlayerKeyResult(
+                state.onBar && state.onHotRow && state.hotCount > 0 -> PlayerKeyResult(
                     consumed = true,
                     state = state.copy(hotIndex = clamp(state.hotIndex - 1, state.hotCount)),
                     interacted = true,
                 )
-                state.controlsVisible -> PlayerKeyResult(
+                state.onBar -> PlayerKeyResult(
                     consumed = true,
                     state = state.copy(
                         controlIndex = clamp(state.controlIndex - 1, state.controlCount),
@@ -148,11 +160,24 @@ object PlayerKeyRouter {
                     consumed = true,
                     state = state.copy(panelIndex = clamp(state.panelIndex + 1, state.panelCount)),
                 )
-            } else if (state.controlsVisible) {
-                // 高能行 → 按钮行；已经在按钮行上再往下才是收起控制条。
+            } else if (state.controlsVisible && state.onBar && state.onHotRow) {
+                // 从「高能」行下来 = 回按钮行，仍然在选择态里（上下是一层一层退，不是一把跳出去）。
                 PlayerKeyResult(
                     consumed = true,
-                    state = state.copy(controlsVisible = state.onHotRow, onHotRow = false),
+                    state = state.copy(onHotRow = false),
+                    interacted = true,
+                )
+            } else if (state.controlsVisible && state.onBar) {
+                // 控制条里 ↓ = 退出选择态，回画面（控制条先留着，再按一次才收起）。
+                PlayerKeyResult(
+                    consumed = true,
+                    state = state.copy(onBar = false, onHotRow = false),
+                    interacted = true,
+                )
+            } else if (state.controlsVisible) {
+                PlayerKeyResult(
+                    consumed = true,
+                    state = state.copy(controlsVisible = false, onBar = false, onHotRow = false),
                     interacted = true,
                 )
             } else {
@@ -164,9 +189,15 @@ object PlayerKeyRouter {
                     consumed = true,
                     state = state.copy(panelIndex = (state.panelIndex - 1).coerceAtLeast(0)),
                 )
+            } else if (state.controlsVisible && !state.onBar) {
+                // 控制条亮着但还没进选择态：↑ 就是"进控制条"，焦点落到暂停/播放那一枚。
+                PlayerKeyResult(
+                    consumed = true,
+                    state = state.copy(onBar = true, controlIndex = 0, onHotRow = false),
+                    interacted = true,
+                )
             } else if (state.controlsVisible) {
-                // 控制条往上 = 先爬到「高能」那一行（有的话），再往上是收起控制条。
-                // 这一行以前只能看不能按，用户的原话是"选不上，只能看着它写时间点"。
+                // 已经在控制条里：再往上是「高能」那一行（有的话），没有就收起。
                 if (!state.onHotRow && state.hotCount > 0) {
                     PlayerKeyResult(
                         consumed = true,
@@ -176,7 +207,7 @@ object PlayerKeyRouter {
                 } else {
                     PlayerKeyResult(
                         consumed = true,
-                        state = state.copy(controlsVisible = false, onHotRow = false),
+                        state = state.copy(controlsVisible = false, onHotRow = false, onBar = false),
                         interacted = true,
                     )
                 }
@@ -188,12 +219,6 @@ object PlayerKeyRouter {
             // 老遥控器（小米新款）根本没有 MENU 键，如果确认键只做播放/暂停，
             // 用户就再也叫不出「弹幕」「清晰度」这一排按钮，只能按返回退出。
             RemoteKey.Center -> when {
-                !state.controlsVisible -> PlayerKeyResult(
-                    consumed = true,
-                    state = state.copy(controlsVisible = true, controlIndex = 0, onHotRow = false),
-                    interacted = true,
-                )
-
                 state.panelOpen -> PlayerKeyResult(
                     consumed = true,
                     state = state,
@@ -206,10 +231,25 @@ object PlayerKeyRouter {
                     command = PlayerCommand.JumpHot(state.hotIndex),
                 )
 
-                else -> PlayerKeyResult(
+                // 进了控制条：确定 = 按选中那枚按钮。
+                state.onBar -> PlayerKeyResult(
                     consumed = true,
                     state = state,
                     command = PlayerCommand.ClickControl(state.controlIndex),
+                )
+
+                // 其余情况（画面 / 控制条只是亮着）：确定就是播放/暂停。
+                // 电视上这是肌肉记忆级的一下，不该先亮一排按钮让用户再按一次。
+                else -> PlayerKeyResult(
+                    consumed = true,
+                    state = state.copy(
+                        controlsVisible = true,
+                        onBar = false,
+                        onHotRow = false,
+                        controlIndex = 0,
+                    ),
+                    command = PlayerCommand.TogglePlay,
+                    interacted = true,
                 )
             }
 

@@ -44,6 +44,7 @@ fun SettingsScreen(
     onOpenAccount: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
     onOpenAi: () -> Unit = {},
+    onOpenSources: () -> Unit = {},
 ) {
     val settings by vm.settings.collectAsStateWithLifecycle()
 
@@ -90,6 +91,16 @@ fun SettingsScreen(
             description = "首选 HLS、丢弃 AV1（电视盒子对 AV1 支持参差）",
             value = "默认",
             onClick = {},
+        )
+
+        Spacer(Modifier.height(34.dp))
+        Text("内容源", style = WeftType.Title, color = WeftColors.TextPrimary)
+        Spacer(Modifier.height(12.dp))
+        SettingRow(
+            title = "源管理",
+            description = "开关各视频源、导入 M3U 播单；点进去改，返回就在这里",
+            value = "进入",
+            onClick = onOpenSources,
         )
 
         Spacer(Modifier.height(34.dp))

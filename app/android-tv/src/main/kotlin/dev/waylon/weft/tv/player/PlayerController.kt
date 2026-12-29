@@ -8,6 +8,7 @@ import android.view.KeyEvent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import android.util.Log
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.C
@@ -61,6 +62,11 @@ internal class PlayerController(
     /** 进度条上方那行「高能」：遥控器上键爬上去之后，左右选、确认跳。 */
     var hotIndex by mutableIntStateOf(0)
     var onHotRow by mutableStateOf(false)
+    /** 快进链路的诊断 tag：真机上"按了没反应"只能靠这条日志分清是按键没到、还是 seek 没落地。 */
+    private val SEEK_TAG = "WeftSeek"
+
+    /** 是否在控制条的按钮选择态（左右键归按钮）。见 [PlayerKeyState.onBar]。 */
+    var onBar by mutableStateOf(false)
 
     // —— 字幕 ——
     var subtitleEnabled by mutableStateOf(true)
@@ -111,6 +117,7 @@ internal class PlayerController(
     fun togglePlay() {
         if (playWhenReady) player?.pause() else player?.play()
         controlsVisible = true
+        onBar = false
         touch()
     }
 
@@ -148,9 +155,34 @@ internal class PlayerController(
         onExit()
     }
 
+    /**
+     * 挂上播放器实例时把排队中的 seek 补发一次。
+     *
+     * 真机反馈"播了一会儿再按快进没效果"：`player` 在重建/换集的那一刻会是 null，
+     * 那一下 seek 直接被丢掉，而 HUD 已经打出"+10 秒"——用户看到的正是"按了、时间变了、画面不动"。
+     * 所以 seek 一律先登记，再由 onTick 对着实际位置核对，没生效就补发。
+     */
+    fun attachPlayer(exo: ExoPlayer?) {
+        player = exo
+        val want = pendingSeekMs
+        if (exo != null && want >= 0) {
+            exo.seekTo(want)
+            pendingSeekSince = System.currentTimeMillis()
+        }
+    }
+
+    private var pendingSeekMs: Long = -1
+    private var pendingSeekSince: Long = 0
+    private var pendingSeekTries: Int = 0
+
     fun seekTo(target: Long) {
-        player?.seekTo(target)
-        positionMs = target
+        val wanted = target.coerceAtLeast(0)
+        positionMs = wanted
+        pendingSeekMs = wanted
+        pendingSeekSince = System.currentTimeMillis()
+        pendingSeekTries = 0
+        player?.seekTo(wanted)
+        Log.i(SEEK_TAG, "seekTo want=$wanted from=${positionMs} dur=$durationMs player=${player != null}")
     }
 
     /**
@@ -160,7 +192,11 @@ internal class PlayerController(
      * 同一个键在连按时换含义，遥控器上根本预判不到下一步。
      */
     fun seekBy(deltaMs: Long) {
-        seekTo(PlayerMath.seekTarget(positionMs, deltaMs, durationMs))
+        // 基准要取「已经提出、还没落地」的那个目标：
+        // 播放器追上目标前的这几百毫秒里 positionMs 还是旧值，拿它当基准，
+        // 连按两下快进的第二下就等于在原地再算一次同一个目标——用户看到的就是"按了没反应"。
+        val base = if (pendingSeekMs >= 0) pendingSeekMs else positionMs
+        seekTo(PlayerMath.seekTarget(base, deltaMs, durationMs))
         val seconds = (deltaMs / 1000).toInt()
         showHud(
             headline = "${if (seconds >= 0) "+" else ""}$seconds 秒",
@@ -273,6 +309,23 @@ internal class PlayerController(
     // ————————————————— 引擎回调 —————————————————
 
     fun onTick(exo: ExoPlayer) {
+        // seek 有没有真的落地：落地了就清账，没落地（播放器重建、还没 Prepare、首包被丢）
+        // 就隔 700ms 再补一次，最多三次。只在"实际位置和想去的位置差得远"时才补，
+        // 用户自己又按了方向键会重新登记，不会跟手动操作打架。
+        val want = pendingSeekMs
+        if (want >= 0) {
+            val now = System.currentTimeMillis()
+            if (kotlin.math.abs(exo.currentPosition - want) <= 2_500L) {
+                Log.i(SEEK_TAG, "seek 落地 want=$want at=${exo.currentPosition}")
+                pendingSeekMs = -1
+                pendingSeekTries = 0
+            } else if (now - pendingSeekSince > 700 && pendingSeekTries < 6) {
+                Log.i(SEEK_TAG, "seek 补发 want=$want at=${exo.currentPosition} try=$pendingSeekTries")
+                exo.seekTo(want)
+                pendingSeekSince = now
+                pendingSeekTries++
+            }
+        }
         positionMs = exo.currentPosition.coerceAtLeast(0)
         bufferedMs = exo.bufferedPosition
         if (exo.duration > 0) durationMs = exo.duration
@@ -337,17 +390,28 @@ internal class PlayerController(
                 hotCount = if (state.isLive) 0 else state.hotMoments.size,
                 hotIndex = hotIndex,
                 onHotRow = onHotRow,
+                onBar = onBar,
             ),
             actionDown = action == KeyEvent.ACTION_DOWN,
         )
-        if (!result.consumed) return false
+        if (!result.consumed) {
+            Log.i(SEEK_TAG, "key=$keyCode 未消费 state=$state")
+            return false
+        }
         controlsVisible = result.state.controlsVisible
         if (!result.state.panelOpen && panel != null) panel = null
         panelIndex = result.state.panelIndex
         controlIndex = result.state.controlIndex
         hotIndex = result.state.hotIndex
         onHotRow = result.state.onHotRow
+        onBar = result.state.onBar
         if (result.interacted) touch()
+        Log.i(
+            SEEK_TAG,
+            "key=$keyCode cmd=${result.command} onBar=${result.state.onBar} " +
+                "controls=${result.state.controlsVisible} panel=${result.state.panelOpen} " +
+                "pos=${positionMs} dur=$durationMs player=${player != null}",
+        )
         when (val command = result.command) {
             PlayerCommand.TogglePlay -> togglePlay()
             is PlayerCommand.Seek -> seekBy(command.deltaMs)

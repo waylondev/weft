@@ -66,7 +66,6 @@ import dev.waylon.weft.ui.tv.WeftButton
 fun CommentsScreen(
     vm: CommentsViewModel,
     title: String,
-    onBack: () -> Unit,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
@@ -81,15 +80,9 @@ fun CommentsScreen(
     AmbientBackdrop(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(horizontal = WeftDimen.ScreenPadding)) {
             Spacer(Modifier.height(40.dp))
+            // 返回由外壳的 RootBackBar 提供；页内焦点落点改给「热门/最新」这两档，
+            // 进评论就是要看评论，先落在返回上反而多按一次。
             Row(verticalAlignment = Alignment.CenterVertically) {
-                WeftButton(
-                    text = "返回",
-                    icon = Icons.Rounded.ArrowBack,
-                    tone = ButtonTone.Ghost,
-                    onClick = onBack,
-                    focusRequester = backFocus,
-                )
-                Spacer(Modifier.width(20.dp))
                 Column {
                     Text(
                         text = "评论",
@@ -124,6 +117,8 @@ fun CommentsScreen(
                     text = "热门",
                     onClick = { vm.select(CommentSort.Hot) },
                     forceFocused = state.sort == CommentSort.Hot,
+                    entryFocus = true,
+                    focusRequester = backFocus,
                 )
                 KeywordChip(
                     text = "最新",

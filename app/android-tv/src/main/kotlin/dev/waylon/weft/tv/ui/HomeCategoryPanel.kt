@@ -2,6 +2,16 @@ package dev.waylon.weft.tv.ui
 
 import android.view.KeyEvent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -34,8 +44,6 @@ import dev.waylon.weft.core.model.FeedSection
 import dev.waylon.weft.tv.player.TvKeyBus
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftType
-import dev.waylon.weft.ui.tv.GlassPanel
-import dev.waylon.weft.ui.tv.KeywordChip
 
 /**
  * 网格列数：与 [LazyVerticalGrid] 的排布必须是同一个数，上下移动按它换算行。
@@ -113,8 +121,8 @@ internal fun CategoryPanel(
                 else -> false
             }
         }
-        TvKeyBus.handler = handler
-        onDispose { if (TvKeyBus.handler === handler) TvKeyBus.handler = null }
+        TvKeyBus.push(handler)
+        onDispose { TvKeyBus.remove(handler) }
     }
 
     // 游标被切掉一半时才滚，而且只补露不出来的那几像素：分区不止四行（接了别的源就更多），
@@ -132,54 +140,135 @@ internal fun CategoryPanel(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(WeftColors.Void.copy(alpha = 0.74f))
-            .padding(horizontal = 40.dp, vertical = 12.dp)
+            // 遮罩只压到 0.5：面板是"在首页上换个分区看"，背后的内容还该看得见，
+            // 压成 0.74 就是一整块黑，像跳到了另一个页面。
+            .background(WeftColors.Void.copy(alpha = 0.52f))
             // 只吃触摸：clickable 默认可获焦，遥控器确认键会落到遮罩上把面板关掉。
             .pointerInput(Unit) { detectTapGestures { onClose() } },
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.TopCenter,
     ) {
-        // 高度写死不靠内容自适应：真机上量出的高度会塌成 0，内容向下溢出被屏幕裁掉。
-        GlassPanel(modifier = Modifier.fillMaxWidth(0.92f).height(336.dp)) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 26.dp, vertical = 14.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = if (sourceName.isBlank()) "全部分区" else "全部分区 · $sourceName",
-                        style = WeftType.Title.copy(fontSize = 20.sp),
-                        color = WeftColors.TextPrimary,
-                    )
+        // 一块贴着顶部的整幅面板，不再是悬在中间的小卡片：
+        // 分区是"内容区的目录"，从哪来、回哪去都该和 chip 行对齐，居中悬浮会让人找不到视线起点。
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 40.dp, vertical = 10.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(WeftColors.Surface.copy(alpha = 0.98f))
+                .padding(horizontal = 26.dp, vertical = 18.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .width(3.dp)
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(WeftColors.Accent),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "全部分区",
+                    style = WeftType.Title.copy(fontSize = 22.sp),
+                    color = WeftColors.TextPrimary,
+                )
+                if (sourceName.isNotBlank()) {
                     Spacer(Modifier.width(10.dp))
-                    Text("确认键切过去 · 返回收起", style = WeftType.Body, color = WeftColors.TextDisabled)
-                    Spacer(Modifier.weight(1f))
-                    KeywordChip(text = "收起", onClick = onClose)
+                    Text(
+                        text = sourceName,
+                        style = WeftType.Label,
+                        color = WeftColors.Accent,
+                    )
                 }
-                Spacer(Modifier.height(8.dp))
-                LazyVerticalGrid(
-                    state = gridState,
-                    columns = GridCells.Fixed(COLUMNS),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                ) {
-                    itemsIndexed(sections, key = { _, section -> section.key }) { index, section ->
-                        KeywordChip(
-                            text = HomeTabs.labelOf(section),
-                            // 两行：面板是"全部分区"的最后一站，长名（A 站"新鲜事&正能量"这类）
-                            // 在六列里一行放不下，折行也不能省成省略号。
-                            maxLines = 2,
-                            dense = true,
-                            onClick = { onPick(section.key) },
-                            // 高亮跟着游标走，不跟系统焦点走：电视上"焦点"和"选中"本来就该是同一个游标。
-                            forceFocused = index == cursor,
-                        )
-                    }
+                Spacer(Modifier.width(14.dp))
+                Text("确认键切换 · 返回收起", style = WeftType.Body, color = WeftColors.TextDisabled)
+                Spacer(Modifier.weight(1f))
+                // 收起不再是角落里的胶囊，而是右上一枚图标位：它跟标题同一行，读起来像"关闭"。
+                CategoryCloseChip(onClose)
+            }
+            Spacer(Modifier.height(16.dp))
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Fixed(COLUMNS),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(236.dp),
+            ) {
+                itemsIndexed(sections, key = { _, section -> section.key }) { index, section ->
+                    CategoryTile(
+                        text = HomeTabs.labelOf(section),
+                        // 两行：面板是"全部分区"的最后一站，长名（A 站"新鲜事&正能量"这类）
+                        // 在六列里一行放不下，折行也不能省成省略号。
+                        maxLines = 2,
+                        selected = section.key == selectedKey,
+                        focused = index == cursor,
+                        onClick = { onPick(section.key) },
+                    )
                 }
             }
         }
+    }
+}
+
+/**
+ * 面板里的分区格。
+ *
+ * 和 chip 行同一套语言（窄胶囊、弱底、无描边），只在"高亮"时用主色：白色描边 + 白字
+ * 在一屏 22 个格子上会变成一墙霓虹灯，比背景内容还抢眼。
+ */
+@Composable
+private fun CategoryTile(
+    text: String,
+    maxLines: Int,
+    selected: Boolean,
+    focused: Boolean,
+    onClick: () -> Unit,
+) {
+    val bg = when {
+        focused -> WeftColors.Accent.copy(alpha = 0.22f)
+        selected -> WeftColors.Accent.copy(alpha = 0.14f)
+        else -> WeftColors.TextPrimary.copy(alpha = 0.05f)
+    }
+    val border = if (focused) WeftColors.Accent else if (selected) WeftColors.Accent.copy(alpha = 0.45f) else Color.Transparent
+    val textColor = if (focused) WeftColors.TextPrimary else if (selected) WeftColors.Accent else WeftColors.TextSecondary
+    Box(
+        modifier = Modifier
+            .height(52.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(10.dp))
+            .pointerInput(Unit) { detectTapGestures { onClick() } },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = WeftType.Label.copy(fontSize = 15.sp, lineHeight = 18.sp),
+            color = textColor,
+            maxLines = maxLines,
+            textAlign = TextAlign.Center,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 6.dp),
+        )
+    }
+}
+
+/** 面板右上角的关闭位：一个圆形图标，不抢标题的视觉重量。 */
+@Composable
+private fun CategoryCloseChip(onClose: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(50))
+            .background(WeftColors.TextPrimary.copy(alpha = 0.06f))
+            .pointerInput(Unit) { detectTapGestures { onClose() } },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Close,
+            contentDescription = "收起",
+            tint = WeftColors.TextSecondary,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
