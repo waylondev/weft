@@ -8,7 +8,9 @@ module, and the UI never changes**. The same APK installs on phones.
 
 [![Weft demo](docs/img/demo-preview.gif)](docs/media/weft-demo.mp4)
 
-**[⬇ Download the latest APK](https://github.com/waylondev/weft/releases/latest)** ｜ [Product page](https://waylondev.github.io/weft/) ｜ [44-second real-device demo](docs/media/weft-demo.mp4) ｜ Apache-2.0 · minSdk 26
+[![Download the latest APK](https://img.shields.io/badge/Download_latest_APK-2ea44f?style=for-the-badge&logo=android&logoColor=white)](https://github.com/waylondev/weft/releases/latest)
+
+[Product page](https://waylondev.github.io/weft/) ｜ [44-second real-device demo](docs/media/weft-demo.mp4) ｜ Apache-2.0 · minSdk 26
 
 Three things that actually differ on a TV:
 

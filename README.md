@@ -7,7 +7,9 @@
 
 [![Weft 演示](docs/img/demo-preview.gif)](docs/media/weft-demo.mp4)
 
-**[⬇ 下载最新 APK](https://github.com/waylondev/weft/releases/latest)** ｜ [产品主页](https://waylondev.github.io/weft/) ｜ [44 秒实机演示](docs/media/weft-demo.mp4) ｜ Apache-2.0 · minSdk 26
+[![下载最新 APK](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%E6%9C%80%E6%96%B0_APK-2ea44f?style=for-the-badge&logo=android&logoColor=white)](https://github.com/waylondev/weft/releases/latest)
+
+[产品主页](https://waylondev.github.io/weft/) ｜ [44 秒实机演示](docs/media/weft-demo.mp4) ｜ Apache-2.0 · minSdk 26
 
 电视上真正不一样的三件事：
 
