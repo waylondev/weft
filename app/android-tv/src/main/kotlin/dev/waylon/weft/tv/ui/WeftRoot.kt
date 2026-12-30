@@ -101,18 +101,12 @@ fun WeftRoot(
     // 路由变化时的焦点策略：前进给新页一个入口落点；返回把焦点还给原卡片。
     // 阶段 A 仍复用 FocusMemory/FocusRecovery；焦点全面迁到 Compose 原生后这一层会删除。
     var lastStackSize by remember { mutableIntStateOf(1) }
-    var lastRoute by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(currentRoute) {
         val route = currentRoute ?: return@LaunchedEffect
         val size = navController.currentBackStack.value.size
         val isPop = size < lastStackSize
-        val prev = lastRoute
         if (isPop) {
-            // 从搜索结果进详情再返回：搜索墙是自持游标，FocusMemory 管不到，
-            // 显式通知 SearchViewModel 按原下标恢复游标与焦点（保留滚动位置）。
-            if (prev != null && prev.startsWith(Routes.DETAIL_PREFIX) && route == Routes.SEARCH) {
-                searchVm.requestRestore()
-            }
+            // 返回：FocusMemory 让离开时那张真实焦点卡按 key/位置要回焦点（卡片已参与系统焦点）。
             FocusMemory.requestRestore()
             restoreTick += 1
         } else {
@@ -128,7 +122,6 @@ fun WeftRoot(
             Diag.log("nav", "at $route stack=$size focus=${result.stop} asks=${result.asks}")
         }
         lastStackSize = size
-        lastRoute = route
     }
 
     LaunchedEffect(restoreTick) {

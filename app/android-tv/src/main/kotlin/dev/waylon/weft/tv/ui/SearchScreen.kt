@@ -206,11 +206,12 @@ fun SearchScreen(
         if (state.filterSupported) filterFirstRequester.focusAfterDispatch()
         else focusInput()
     }
-    // 结果墙第一行按「上」：有排序先回排序（排序再 ↑ 回搜索框），否则直接回搜索框。
-    val focusFromGridUp: () -> Unit = {
-        if (state.results.isNotEmpty() && state.filterSupported) filterFirstRequester.focusAfterDispatch()
-        else focusInput()
-    }
+    // 结果墙第一行按「上」的声明式落点：有排序回排序首项（排序再 ↑ 回搜索框），否则回搜索框壳。
+    // 由 ResultsBlock 用 focusProperties 挂到第一行卡片上，替代旧的容器 onPreviewKeyEvent 手动拦截。
+    val firstRowUpRequester: FocusRequester =
+        if (state.searched && state.filterSupported) filterFirstRequester
+        else if (keyInput) inputBoxRequester
+        else inputRequester
 
     // 进页面不抢输入框：BasicTextField 一拿到焦点就弹软键盘，手机横屏直接吃掉半屏，
     // 电视上则是"还没想好搜什么，键盘先糊上来"。
@@ -234,14 +235,8 @@ fun SearchScreen(
     val gridFocusKey: Int? = if (submitFocusTick > 0) submitFocusTick else null
     FocusOnReady(requester = gridRequester, key = gridFocusKey, intervalMs = 120)
 
-    // 从详情返回结果墙：Search 会重新组合，grid 与游标都重建。restoreTick 由 WeftRoot 在
-    // Detail→Search 的返回动作里递增；这里把焦点重新交给 grid，游标/滚动位置由 ResultsBlock 恢复。
-    val restoreTick by vm.restoreTick.collectAsStateWithLifecycle()
-    LaunchedEffect(restoreTick) {
-        if (restoreTick > 0 && state.results.isNotEmpty()) {
-            gridRequester.requestFocusWhenReady()
-        }
-    }
+    // 从详情返回结果墙：焦点恢复统一走 FocusMemory（卡片按 focusKey/focusIndex 认领），
+    // 滚动位置由 VM 持有的 gridState 保留，这里不再需要私有的 restoreTick 信号。
     // 结果态 BACK 回发现页（searched 由 true 变 false）：焦点回到搜索框，方便改词重搜。
     // 首次进页 searched 初始就是 false，不能抢入口焦点（入口落点由 FocusOnReady 负责）。
     var prevSearched by remember { mutableStateOf(false) }
@@ -574,15 +569,10 @@ fun SearchScreen(
                 state.results.isNotEmpty() -> ResultsBlock(
                     vm = vm,
                     state = state,
-                    onOpen = { item, index ->
-                        vm.markOpened(index)
-                        onOpen(item)
-                    },
+                    onOpen = { item, _ -> onOpen(item) },
                     gridState = gridState,
-                    gridRequester = gridRequester,
-                    onGridUp = focusFromGridUp,
-                    restoreTick = restoreTick,
-                    restoreIndex = vm.lastOpenIndex,
+                    firstCardRequester = gridRequester,
+                    firstRowUpRequester = firstRowUpRequester,
                 )
 
                 state.searched -> StateCenterScroll(actionUpModifier) {
