@@ -170,8 +170,8 @@ fun SearchScreen(
         (state.blockedByFilter || state.aiIntent != null)
     val hasStateAction = hasErrorAction || hasEmptyAction
 
-    // 从输入框按「下」进入内容区：有结果先到结果墙，空/错态先到主动作，
-    // 都没有时（如空结果且可排序）落到排序；未搜索则进最近/热搜词区。
+    // 提交搜索后焦点去向：有结果直接进结果墙；空/错态先到主动作，其次排序；
+    // 未搜索则进最近/热搜词区。
     val focusIntoContent: () -> Unit = {
         when {
             state.results.isNotEmpty() -> gridRequester.focusAfterDispatch()
@@ -182,8 +182,18 @@ fun SearchScreen(
             else -> hotRequester.focusAfterDispatch()
         }
     }
-    // 输入框按「下」直接进内容区：当前站点已在首页最外层选定，搜索页不再放站点切换。
-    val focusBelowInput: () -> Unit = focusIntoContent
+    // 输入框按「下」：排序是搜索框正下方的独立工具条，先到排序当前项，
+    // 排序再按 ↓ 进结果墙（不支持排序的源直接进内容区）。
+    val focusBelowInput: () -> Unit = {
+        when {
+            state.searched && state.filterSupported -> filterFirstRequester.focusAfterDispatch()
+            state.results.isNotEmpty() -> gridRequester.focusAfterDispatch()
+            state.searched && hasStateAction -> stateActionRequester.focusAfterDispatch()
+            state.searched -> focusInput()
+            state.recent.isNotEmpty() -> recentRequester.focusAfterDispatch()
+            else -> hotRequester.focusAfterDispatch()
+        }
+    }
     // 筛选行按「下」：有结果进结果墙；空/错态去主动作按钮；没有可去的就回输入框。
     val focusFromFilterDown: () -> Unit = {
         when {
@@ -423,9 +433,29 @@ fun SearchScreen(
             }
         }
 
-            // 排序和搜索框同一行右侧，只在当前源支持服务端排序（如哔哩哔哩）且搜过后出现；
-            // A站这类不支持的源不显示，也不摆点了没反应的选项。
-            if (state.searched && state.filterSupported) {
+        }
+
+        // 排序工具条：搜索框正下方独立一行（紧凑：青色竖条 + 13sp 组名 + 30dp 小 chip）。
+        // 只在当前源支持服务端排序（如哔哩哔哩）且搜过后出现；A站这类不支持的源不显示，
+        // 也不摆点了没反应的选项。整行高度约 38dp，不做 48dp 大胶囊。
+        if (state.searched && state.filterSupported) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .width(3.dp)
+                        .height(14.dp)
+                        .background(WeftColors.Accent, RoundedCornerShape(2.dp)),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "排序",
+                    style = WeftType.Label.copy(fontSize = 13.sp),
+                    color = WeftColors.TextSecondary,
+                )
                 Spacer(Modifier.width(12.dp))
                 SortSegmented(
                     state = state,

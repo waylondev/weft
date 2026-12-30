@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,6 +82,10 @@ fun PlayerScreen(
     // 页面状态与命令都住在 controller 里；这里只把「回哪去 / 切到哪」这类外层回调挂上，
     // 每次重组刷新，避免 controller 里留下上一次的返回栈闭包
     val page = remember(vm) { PlayerController(vm, request, context) }
+    // 连播 / 上下换视频会换 vm、重建 controller，但下方 DisposableEffect(Unit) 不会重跑、
+    // TvKeyBus 注册的 handler 会一直捕获第一个 page。用 updatedState 让总线永远转发给当前
+    // controller，否则换视频后遥控器上下 / 快进仍作用在已废弃的旧控制器上。
+    val latestPage by rememberUpdatedState(page)
     SideEffect {
         page.onExit = onExit
         page.onSwitch = onSwitch
@@ -112,8 +117,9 @@ fun PlayerScreen(
         onEnded = page::onEnded,
     )
 
-    // 离开播放页时把进度再落一次：onTick 每 10 秒才写，退出前那几秒不能丢
-    DisposableEffect(Unit) {
+    // 离开播放页时把进度再落一次：onTick 每 10 秒才写，退出前那几秒不能丢。
+    // key 用 vm：连播换视频时旧 vm 被替换，先把旧视频进度存盘，再为新视频建 effect。
+    DisposableEffect(vm) {
         onDispose { vm.saveProgress(page.positionForSave(), page.durationForSave()) }
     }
 
@@ -128,10 +134,11 @@ fun PlayerScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // 遥控器统一入口：所有按键先过这里，不依赖任何 Compose 焦点节点
+    // 遥控器统一入口：所有按键先过这里，不依赖任何 Compose 焦点节点。
+    // handler 只注册一次，但内部走 latestPage，保证连播换 vm 后按键不发给旧 controller。
     DisposableEffect(Unit) {
         val handler: (Int, Int) -> Boolean = handler@{ keyCode, action ->
-            page.handleKey(keyCode, action)
+            latestPage.handleKey(keyCode, action)
         }
         TvKeyBus.push(handler)
         onDispose { TvKeyBus.remove(handler) }

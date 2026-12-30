@@ -199,6 +199,33 @@ fun WeftRoot(
     }
 
     /**
+     * 播放页内换视频：替换栈顶 Player，不叠层。
+     *
+     * 两种「换」要区别对待：
+     * - 同一部作品换分集（[onPlayNext]，mediaId 不变）：栈下的 Detail 仍是这部作品，保留。
+     * - 相关推荐 / 上下键换的是**另一个视频**（[onSwitch]，mediaId 变了）：
+     *   栈下若还压着旧视频 A 的 Detail，BACK 就会回到陈旧的 A 详情（真机反馈：A→B→C
+     *   连播后在 C 返回，却落到最早的 A）。这里把 Player 下方最近的 Detail 同步成新视频，
+     *   返回时就是当前这条的详情，再返回才回列表。从列表直接播放（下方没有 Detail）时不造层。
+     */
+    fun replacePlayer(next: Destination.Player, syncDetailId: MediaId? = null) {
+        val top = backStack.lastIndex
+        backStack[top] = next
+        if (syncDetailId == null) return
+        for (i in top - 1 downTo 0) {
+            val below = backStack[i]
+            if (below is Destination.Detail) {
+                if (below.mediaId != syncDetailId) {
+                    backStack[i] = Destination.Detail(syncDetailId)
+                }
+                break
+            }
+            // Player 与 Detail 之间不应再有别的全屏页；遇到另一个 Player 说明栈异常，停止。
+            if (below is Destination.Player) break
+        }
+    }
+
+    /**
      * 列表项 → 播放请求。连播与上下换视频共用这一份映射，
      * 免得两处各写一遍、字段慢慢漂移（以前「继续观看」和详情页就是这么分叉的）。
      */
@@ -230,12 +257,13 @@ fun WeftRoot(
                 request = current.request,
                 onExit = { back() },
                 onPlayNext = { next ->
-                    // 连播是"换一集"而不是"再开一层"：直接替换栈顶，返回键仍然回到详情页
-                    backStack[backStack.lastIndex] = Destination.Player(next)
+                    // 同一作品换分集：只换 Player，栈下 Detail 保留（返回仍是这部作品详情）。
+                    replacePlayer(Destination.Player(next))
                 },
                 onSwitch = { item ->
-                    // 上下键换视频同理：替换栈顶，不叠层
-                    backStack[backStack.lastIndex] = Destination.Player(requestOf(item))
+                    // 相关推荐 / 上下键换的是另一个视频：替换 Player，并把栈下 Detail 同步成它，
+                    // 否则在 C 按返回会露出最早 A 的陈旧详情。
+                    replacePlayer(Destination.Player(requestOf(item)), syncDetailId = item.id)
                 },
             )
         }

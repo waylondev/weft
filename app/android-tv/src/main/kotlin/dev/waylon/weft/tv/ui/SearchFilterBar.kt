@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -69,6 +70,9 @@ internal fun SortSegmented(
         mutableIntStateOf(entries.indexOf(state.filter.sort).coerceAtLeast(0))
     }
     var switchJob by remember { mutableStateOf<Job?>(null) }
+    // 排序条是否持有遥控器焦点（子树任一 chip 获焦）。进结果墙后为 false：
+    // 此时当前选中项只保留「淡底 + 青字」弱标记，不再画强焦点框，避免和卡片焦点框双高亮。
+    var barActive by remember { mutableStateOf(false) }
 
     // 外部复位（空态「清除筛选」、切源后档位变化）时，游标跟到当前选中项。
     LaunchedEffect(state.filter.sort) {
@@ -87,7 +91,9 @@ internal fun SortSegmented(
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.onPreviewKeyEvent { event ->
+        modifier = Modifier
+            .onFocusChanged { barActive = it.hasFocus }
+            .onPreviewKeyEvent { event ->
             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
             when (event.key) {
                 Key.DirectionUp -> {
@@ -132,7 +138,11 @@ internal fun SortSegmented(
             CompactSortChip(
                 text = sort.label,
                 selected = state.filter.sort == sort,
-                focused = index == cursor,
+                // 强焦点只给「排序条活跃 + 游标所在」这一枚；进墙后 barActive=false，
+                // 全部退为弱选中态，把唯一的强焦点框留给结果卡片。
+                focused = barActive && index == cursor,
+                // 非游标项即使系统焦点残留在它上面，也由 active=false 关掉焦点环/放大。
+                surfaceActive = barActive && index == cursor,
                 onClick = {
                     switchJob?.cancel()
                     cursor = index
@@ -154,35 +164,34 @@ internal fun SortSegmented(
 private fun CompactSortChip(
     text: String,
     selected: Boolean,
-    /** 自持游标是否停在这一枚（左右移动即跟随，不依赖系统焦点）。 */
+    /** 强焦点：排序条活跃且游标停在这一枚（薄荷描边 + 放大）。 */
     focused: Boolean,
+    /** 是否允许 FocusableSurface 画焦点环/放大；非游标项传 false 以关掉残留系统焦点。 */
+    surfaceActive: Boolean = true,
     onClick: () -> Unit,
     focusRequester: FocusRequester? = null,
     onLeftBoundary: (() -> Unit)? = null,
     onFocused: (Boolean) -> Unit = {},
 ) {
-    val active = focused || selected
+    val highlighted = focused || selected
     val shape = RoundedCornerShape(8.dp)
     val background by animateColorAsState(
         targetValue = when {
             focused -> WeftColors.Accent.copy(alpha = 0.22f)
-            selected -> WeftColors.Accent.copy(alpha = 0.14f)
+            // 选中但未持焦（已进入结果墙）：弱底，不与卡片焦点框争抢。
+            selected -> WeftColors.Accent.copy(alpha = 0.10f)
             else -> Color.Transparent
         },
         animationSpec = WeftMotion.enter(),
         label = "sortChipBg",
     )
     val contentColor by animateColorAsState(
-        targetValue = if (active) WeftColors.Accent else WeftColors.TextSecondary,
+        targetValue = if (highlighted) WeftColors.Accent else WeftColors.TextSecondary,
         animationSpec = WeftMotion.enter(),
         label = "sortChipFg",
     )
     val borderColor by animateColorAsState(
-        targetValue = when {
-            focused -> WeftColors.Accent
-            selected -> WeftColors.Accent.copy(alpha = 0.55f)
-            else -> Color.Transparent
-        },
+        targetValue = if (focused) WeftColors.Accent else Color.Transparent,
         animationSpec = WeftMotion.enter(),
         label = "sortChipBorder",
     )
@@ -209,7 +218,8 @@ private fun CompactSortChip(
         glow = false,
         chrome = false,
         focusRequester = focusRequester,
-        forceFocused = focused || selected,
+        active = surfaceActive,
+        forceFocused = focused,
         focusBorderColor = WeftColors.Accent,
         onFocused = onFocused,
     ) {
@@ -225,7 +235,7 @@ private fun CompactSortChip(
                 text = text,
                 style = WeftType.Label.copy(
                     fontSize = 13.sp,
-                    fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                    fontWeight = if (highlighted) FontWeight.Medium else FontWeight.Normal,
                 ),
                 color = contentColor,
                 maxLines = 1,

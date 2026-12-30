@@ -113,17 +113,9 @@ fun DetailScreen(
         // 内容一到位就补发一次落点信号，播放按钮按统一的入口机制接住焦点——
         // 否则进页面只有自绘的假高亮，第一次按确认键没人认领。
         EntryFocusWhenReady(detail != null)
-        // 入口落点要"追到真的拿住"为止：刚进来时节点可能还没被摆放，
-        // 一次 requestFocus 会返回成功却不给焦点，用户看到假高亮、第一下方向键被吞掉。
-        // 这里在内容到位后逐帧追问，直到真的有控件持有焦点（或额度用完）。
-        LaunchedEffect(detail?.id?.value) {
-            if (detail == null) return@LaunchedEffect
-            repeat(20) {
-                if (FocusMemory.hasContentFocus()) return@LaunchedEffect
-                runCatching { playRequester.requestFocus() }
-                delay(120)
-            }
-        }
+        // 入口落点统一交给 FocusMemory + 播放按钮自身的 entryFocus 追焦（见 FocusableSurface）。
+        // 这里不要再起 repeat(20) 循环：从播放页返回时它会在用户按 ↓ 进入相关推荐后，
+        // 仍按 120ms 节拍把焦点抢回播放按钮，真机表现为「↓ 没反应、焦点弹回播放键」。
         when {
             state.loading -> LoadingPane()
 

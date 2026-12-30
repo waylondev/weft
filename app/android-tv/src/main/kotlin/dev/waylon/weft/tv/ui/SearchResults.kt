@@ -68,6 +68,15 @@ internal fun ResultsBlock(
         val last = (state.visible.size - 1).coerceAtLeast(0)
         // 游标不能停在被刷掉的位置上：结果换了一批就夹回最后一张
         LaunchedEffect(state.visible.size) { if (cur > last) cur = last }
+        // 每次从排序 / 搜索框进入结果墙（grid 重新获焦）都落到第一排第一张并滚到顶部。
+        // 真机曾稳定落在第二张：容器获焦与系统默认焦点导航同帧竞争。卡片已不参与系统焦点，
+        // 这里再显式把游标归零，保证「进墙 = 第一张」。
+        LaunchedEffect(wallActive) {
+            if (wallActive) {
+                cur = 0
+                runCatching { gridState.scrollToItem(0) }
+            }
+        }
         // 游标滚出视野才动滚动：每次按键都 scrollToItem 会让画面一跳一跳
         LaunchedEffect(cur, wallActive) {
             if (!wallActive) return@LaunchedEffect
@@ -141,9 +150,11 @@ internal fun ResultsBlock(
                         width = maxWidth,
                         // 和首页同一套尺度：16:9 封面、卡片高随格宽算。
                         coverHeight = maxWidth * 9f / 16f,
-                        // 高亮由 cur 决定，不靠系统焦点：系统焦点在这一层只会添乱
+                        // 高亮只跟自持游标：forcedFocus 画当前卡；active 仅对游标卡为 true，
+                        // 其余卡即使系统焦点残留在其上，FocusableSurface 也会关掉焦点环与放大，
+                        // 杜绝「系统焦点一张 + 游标一张」的双框。grid 容器仍是唯一按键锚点。
                         forcedFocus = wallActive && index == cur,
-                        active = wallActive,
+                        active = wallActive && index == cur,
                         // 搜索只读当前源，结果卡不再重复挂源名角标（同首页）。
                         showBadge = false,
                     )
