@@ -4,14 +4,23 @@
 pluggable providers, with all business logic in a pure-Kotlin layer — **adding a new source is one
 module, and the UI never changes**. The same APK installs on phones.
 
-[![ci](https://github.com/waylondev/weft/actions/workflows/ci.yml/badge.svg)](https://github.com/waylondev/weft/actions/workflows/ci.yml)
-[![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-![minSdk](https://img.shields.io/badge/minSdk-26-green.svg)
-
-[中文](README.md) · Home <https://waylondev.github.io/weft/> · Grab `weft-*-release.apk` from
-[Releases](https://github.com/waylondev/weft/releases/latest), or `adb install -r weft-<version>-release.apk`
+[中文](README.md) · Home: <https://waylondev.github.io/weft/>
 
 [![Weft demo](docs/img/demo-preview.gif)](docs/media/weft-demo.mp4)
+
+**[⬇ Download the latest APK](https://github.com/waylondev/weft/releases/latest)** ｜ [Product page](https://waylondev.github.io/weft/) ｜ [44-second real-device demo](docs/media/weft-demo.mp4) ｜ Apache-2.0 · minSdk 26
+
+Three things that actually differ on a TV:
+
+- **Remote control:** every key press has a deterministic landing. Focus chains are written down explicitly (navigation, row-to-row, in-row, entry landing) and unit-tested instead of being inferred from layout geometry.
+- **Sources are plugins:** a new source is one module plus one registration line in `di/AppModule.kt`; home / search / detail / player are shared, and the UI never changes.
+- **Data stays local:** favourites, history and offline cache live in one local store; the Bilibili cloud is an optional adapter that never syncs back over it.
+
+Install: grab `weft-*-release.apk` from Releases, or `adb install -r weft-<version>-release.apk`. The same APK installs on phones.
+
+[![ci](https://github.com/waylondev/weft/actions/workflows/ci.yml/badge.svg)](https://github.com/waylondev/weft/actions/workflows/ci.yml)
+[![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![latest release](https://img.shields.io/github/v/release/waylondev/weft?label=release)](https://github.com/waylondev/weft/releases/latest)
 
 ## What's different
 

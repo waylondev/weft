@@ -7,11 +7,19 @@
 
 [![Weft 演示](docs/img/demo-preview.gif)](docs/media/weft-demo.mp4)
 
+**[⬇ 下载最新 APK](https://github.com/waylondev/weft/releases/latest)** ｜ [产品主页](https://waylondev.github.io/weft/) ｜ [44 秒实机演示](docs/media/weft-demo.mp4) ｜ Apache-2.0 · minSdk 26
+
+电视上真正不一样的三件事：
+
+- **遥控器：** 每一次按键都有确定落点。焦点链路显式写死（导航 / 行间 / 行内 / 入口落点），可单测，不靠系统几何推导猜。
+- **源是插件：** 接一个新源只加一个模块 + `di/AppModule.kt` 一行注册，首页 / 搜索 / 详情 / 播放全站共享，UI 一行不改。
+- **数据在本机：** 收藏、历史、离线缓存只存本地统一库；B站云端能力只是可选适配器，不双向同步、不覆盖本地。
+
+装包：Releases 里下 `weft-*-release.apk`，或 `adb install -r weft-<版本>-release.apk`。同一个 APK 手机也能装。
+
 [![ci](https://github.com/waylondev/weft/actions/workflows/ci.yml/badge.svg)](https://github.com/waylondev/weft/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-![minSdk](https://img.shields.io/badge/minSdk-26-green.svg)
-
-主页 <https://waylondev.github.io/weft/> · 装包从 [Releases](https://github.com/waylondev/weft/releases/latest) 下 `weft-*-release.apk`，或 `adb install -r weft-<版本>-release.apk`
+[![latest release](https://img.shields.io/github/v/release/waylondev/weft?label=release)](https://github.com/waylondev/weft/releases/latest)
 
 ## 不一样在哪
 
