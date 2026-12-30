@@ -175,7 +175,13 @@ fun WeftRoot(
         if (backStack.size > 1) {
             // 返回时焦点由 FocusMemory 还给"刚才那张卡"，这里不要再发入口落点去抢它
             skipEntryOnce = true
+            val popped = backStack.last()
             backStack.removeAt(backStack.lastIndex)
+            // 从搜索结果进详情再返回：搜索墙是自持游标，FocusMemory 管不到，
+            // 显式通知 SearchViewModel 按原下标恢复游标与焦点（保留滚动位置）。
+            if (popped is Destination.Detail && backStack.lastOrNull() is Destination.Search) {
+                searchVm.requestRestore()
+            }
             // 返回后焦点要落回刚才那张卡：留在详情页那层已经销毁，不主动要回来，
             // 遥控器用户回到列表时没有任何高亮，按方向键会跳到别的行。
             //

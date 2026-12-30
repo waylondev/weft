@@ -111,6 +111,22 @@ class SearchViewModel(
      */
     internal val gridState = LazyGridState()
 
+    /** 最后打开详情的结果下标：返回结果墙时按位置恢复游标（结果可能重排，下标比 id 更稳）。 */
+    var lastOpenIndex: Int = 0
+        private set
+
+    /** 从详情返回结果墙时递增：SearchScreen/ResultsBlock 据此恢复焦点、游标与滚动位置。 */
+    private val _restoreTick = MutableStateFlow(0)
+    val restoreTick: StateFlow<Int> = _restoreTick.asStateFlow()
+
+    fun markOpened(index: Int) {
+        lastOpenIndex = index
+    }
+
+    fun requestRestore() {
+        _restoreTick.value += 1
+    }
+
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 

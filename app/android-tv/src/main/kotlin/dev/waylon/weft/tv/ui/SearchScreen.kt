@@ -137,9 +137,10 @@ fun SearchScreen(
         }
     }
 
-    // 结果态（或输入框里还有字）第一次返回：退回最近搜索 + 热搜发现页并保留关键词；
-    // 再按一次才由 WeftRoot 的返回逻辑回首页。避免一次 BACK 就从结果墙直接退到首页。
-    BackHandler(enabled = state.searched || state.query.isNotBlank()) {
+    // 结果墙可见时第一次返回：退回最近搜索 + 热搜发现页并保留关键词；
+    // 发现页（searched=false，即使输入框里还留着词）再按返回，才交给 WeftRoot 回首页。
+    // 不能把 query 非空也算作拦截条件：backToDiscovery 保留了 query，会让第二次 BACK 被一直吞掉。
+    BackHandler(enabled = state.searched) {
         vm.backToDiscovery()
     }
 
@@ -232,6 +233,22 @@ fun SearchScreen(
     // 提交过搜索后，焦点交给结果墙的第一张卡；没提交过就别抢。
     val gridFocusKey: Int? = if (submitFocusTick > 0) submitFocusTick else null
     FocusOnReady(requester = gridRequester, key = gridFocusKey, intervalMs = 120)
+
+    // 从详情返回结果墙：Search 会重新组合，grid 与游标都重建。restoreTick 由 WeftRoot 在
+    // Detail→Search 的返回动作里递增；这里把焦点重新交给 grid，游标/滚动位置由 ResultsBlock 恢复。
+    val restoreTick by vm.restoreTick.collectAsStateWithLifecycle()
+    LaunchedEffect(restoreTick) {
+        if (restoreTick > 0 && state.results.isNotEmpty()) {
+            gridRequester.requestFocusWhenReady()
+        }
+    }
+    // 结果态 BACK 回发现页（searched 由 true 变 false）：焦点回到搜索框，方便改词重搜。
+    // 首次进页 searched 初始就是 false，不能抢入口焦点（入口落点由 FocusOnReady 负责）。
+    var prevSearched by remember { mutableStateOf(false) }
+    LaunchedEffect(state.searched) {
+        if (prevSearched && !state.searched) focusInput()
+        prevSearched = state.searched
+    }
 
     // 显式提交（回车 / 最近词 / 热搜 / AI）后，等本次加载与 AI 解析都结束，把焦点送到结果墙。
     // 用 submitSeq 而不是本地布尔：最近词 / 热搜入口在 ViewModel 里，本地标志覆盖不到，
@@ -557,10 +574,15 @@ fun SearchScreen(
                 state.results.isNotEmpty() -> ResultsBlock(
                     vm = vm,
                     state = state,
-                    onOpen = onOpen,
+                    onOpen = { item, index ->
+                        vm.markOpened(index)
+                        onOpen(item)
+                    },
                     gridState = gridState,
                     gridRequester = gridRequester,
                     onGridUp = focusFromGridUp,
+                    restoreTick = restoreTick,
+                    restoreIndex = vm.lastOpenIndex,
                 )
 
                 state.searched -> StateCenterScroll(actionUpModifier) {

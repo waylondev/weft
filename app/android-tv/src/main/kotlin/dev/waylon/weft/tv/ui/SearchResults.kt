@@ -2,6 +2,7 @@ package dev.waylon.weft.tv.ui
 
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,6 +22,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -54,35 +56,52 @@ import dev.waylon.weft.ui.tv.loadMoreNearEnd
 internal fun ResultsBlock(
     vm: SearchViewModel,
     state: SearchViewModel.UiState,
-    onOpen: (MediaItem) -> Unit,
+    onOpen: (MediaItem, Int) -> Unit,
     gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
     gridRequester: FocusRequester,
     /** 第一行按「上」：回到排序行（不支持排序的单源则回搜索框），由 SearchScreen 决定落点。 */
     onGridUp: () -> Unit,
+    /** 从详情返回的恢复信号：tick 变化时把游标还原到 [restoreIndex]，且本次获焦不滚回顶部。 */
+    restoreTick: Int = 0,
+    restoreIndex: Int = 0,
 ) {
     var wallActive by remember { mutableStateOf(false) }
     var cur by remember { mutableIntStateOf(0) }
+    // 返回恢复时，grid 获焦触发的「归零滚顶」effect 要让位一次：保留原滚动位置与原卡片。
+    var skipResetOnFocus by remember { mutableStateOf(false) }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wallColumns = WallGrid.columns(maxWidth, LocalCompactUi.current)
         val last = (state.visible.size - 1).coerceAtLeast(0)
         // 游标不能停在被刷掉的位置上：结果换了一批就夹回最后一张
         LaunchedEffect(state.visible.size) { if (cur > last) cur = last }
+        // 从详情返回：先把游标还原到打开的那张，并标记下一次获焦不要归零滚顶。
+        LaunchedEffect(restoreTick) {
+            if (restoreTick > 0) {
+                skipResetOnFocus = true
+                cur = restoreIndex.coerceIn(0, last)
+            }
+        }
         // 每次从排序 / 搜索框进入结果墙（grid 重新获焦）都落到第一排第一张并滚到顶部。
         // 真机曾稳定落在第二张：容器获焦与系统默认焦点导航同帧竞争。卡片已不参与系统焦点，
         // 这里再显式把游标归零，保证「进墙 = 第一张」。
+        // 例外：从详情返回（skipResetOnFocus）保留位置，交给几何跟随把原卡完整露出。
         LaunchedEffect(wallActive) {
             if (wallActive) {
-                cur = 0
-                runCatching { gridState.scrollToItem(0) }
+                if (skipResetOnFocus) {
+                    skipResetOnFocus = false
+                } else {
+                    cur = 0
+                    runCatching { gridState.scrollToItem(0) }
+                }
             }
         }
-        // 游标滚出视野才动滚动：每次按键都 scrollToItem 会让画面一跳一跳
+        // 游标移动后做最小滚动，让目标卡【完整】落在视口内（对齐 Leanback
+        // requestRectangleOnScreen 的行为）。旧逻辑只在「完全滚出视野」时才滚，
+        // 第三排半露在底边时 visibleItemsInfo 仍算它可见，于是高亮停在半个卡片上。
         LaunchedEffect(cur, wallActive) {
             if (!wallActive) return@LaunchedEffect
-            val info = gridState.layoutInfo
-            val visible = info.visibleItemsInfo.map { it.index }
-            if (cur !in visible) runCatching { gridState.scrollToItem(cur) }
+            ensureGridItemFullyVisible(gridState, cur)
         }
         // 续页跟首页一样靠滑到底自动来，不再让人停下来找按钮
         gridState.loadMoreNearEnd(enabled = state.hasMore && state.results.isNotEmpty(), onLoadMore = vm::loadMore)
@@ -125,7 +144,7 @@ internal fun ResultsBlock(
                             true
                         }
                         Key.DirectionCenter, Key.Enter -> {
-                            state.visible.getOrNull(cur)?.let(onOpen)
+                            state.visible.getOrNull(cur)?.let { onOpen(it, cur) }
                             true
                         }
                         else -> false
@@ -145,7 +164,7 @@ internal fun ResultsBlock(
                         onClick = {
                             // 手指点也算：先把这个位置记成游标，再打开
                             cur = index
-                            onOpen(item)
+                            onOpen(item, index)
                         },
                         width = maxWidth,
                         // 和首页同一套尺度：16:9 封面、卡片高随格宽算。
@@ -216,5 +235,41 @@ private fun SearchListFooter(
                 color = if (isAction) WeftColors.Accent else WeftColors.TextDisabled,
             )
         }
+    }
+}
+
+/**
+ * 让 [index] 这一格完整落在网格视口内：目标被上/下边缘裁切时，按实测 offset/size 做最小距离
+ * 滚动；目标还没组合（刚跨到视口外）时先 [LazyGridState.scrollToItem] 滚到它，下一帧再精修。
+ * 与首页内容墙的滚动跟随是同一套算法，避免方向键翻排后选中半个卡片。
+ */
+private suspend fun ensureGridItemFullyVisible(
+    gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
+    index: Int,
+) {
+    var rounds = 0
+    while (rounds < 8) {
+        rounds++
+        val info = gridState.layoutInfo
+        val visible = info.visibleItemsInfo
+        if (visible.isEmpty()) {
+            withFrameNanos { }
+            continue
+        }
+        val target = visible.firstOrNull { it.index == index }
+        if (target != null) {
+            val below = target.offset.y + target.size.height - info.viewportEndOffset
+            val above = target.offset.y - info.viewportStartOffset
+            val delta = when {
+                above < 0 -> above
+                below > 0 -> below
+                else -> 0
+            }
+            if (delta == 0) return
+            gridState.scrollBy(delta.toFloat())
+        } else {
+            gridState.scrollToItem(index)
+        }
+        withFrameNanos { }
     }
 }
