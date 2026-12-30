@@ -219,17 +219,7 @@ fun WeftRoot(
                     onOpen = { openDetail(it) },
                     onResume = { item -> play(requestOf(item)) },
                 )
-                // 首页是根目的地：遥控器返回不直接退出，按两次才退出（TV 标准防误触）。
-                var lastBackAt by remember { mutableStateOf(0L) }
-                BackHandler {
-                    val now = System.currentTimeMillis()
-                    if (now - lastBackAt < 2000L) {
-                        (context as? Activity)?.finish()
-                    } else {
-                        lastBackAt = now
-                        Toast.makeText(context, "再按一次退出", Toast.LENGTH_SHORT).show()
-                    }
-                }
+                // 首页返回栈（墙→分区→源→双击退出）在 HomeScreen 内部按真实焦点区域处理。
             }
 
             composable(Routes.SEARCH) {
