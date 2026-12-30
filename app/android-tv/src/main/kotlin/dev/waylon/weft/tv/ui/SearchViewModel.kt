@@ -369,11 +369,23 @@ class SearchViewModel(
         searchJob = viewModelScope.launch { submit(trimmed) }
     }
 
-    fun clearQuery() {
+    /** 清除按钮 / 首页新搜索入口：连关键词一起清空，结果墙回顶。 */
+    fun clearQuery() = resetSearch(keepQuery = false)
+
+    /**
+     * 结果态按返回：退回「最近搜索 + 大家都在搜」发现页，但保留输入框里的关键词，
+     * 方便改一两个字重搜。再按一次返回才由根导航回首页。
+     */
+    fun backToDiscovery() = resetSearch(keepQuery = true)
+
+    /** 从首页点搜索进入：开一轮全新搜索（清空上轮结果与关键词），结果墙回到顶部。 */
+    fun openFreshSearch() = resetSearch(keepQuery = false)
+
+    private fun resetSearch(keepQuery: Boolean) {
         searchJob?.cancel()
         _state.update {
             it.copy(
-                query = "",
+                query = if (keepQuery) it.query else "",
                 loading = false,
                 refreshing = false,
                 results = emptyList(),
@@ -381,8 +393,14 @@ class SearchViewModel(
                 error = null,
                 hasMore = false,
                 page = 1,
+                loadingMore = false,
+                loadMoreError = false,
+                aiIntent = null,
+                aiFallback = false,
+                aiLoading = false,
             )
         }
+        viewModelScope.launch { gridState.scrollToItem(0) }
     }
 
     fun clearRecent() {

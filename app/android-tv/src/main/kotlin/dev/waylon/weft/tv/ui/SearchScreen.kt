@@ -1,4 +1,5 @@
 package dev.waylon.weft.tv.ui
+import androidx.activity.compose.BackHandler
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -94,8 +95,6 @@ internal fun FocusRequester.focusAfterDispatch() {
 fun SearchScreen(
     vm: SearchViewModel,
     onOpen: (MediaItem) -> Unit,
-    /** 首页搜索入口每次点击递增：回到输入/发现态并把结果墙滚回顶部。 */
-    reselectTick: Int = 0,
     /** 「一句话片单」：不知道搜什么的时候，按场景描述让 AI 拆词。 */
     onOpenPlan: () -> Unit = {},
 ) {
@@ -110,13 +109,6 @@ fun SearchScreen(
     val inputFocused = boxFocused || fieldFocused
     // 结果墙的滚动位置由 VM 持有：从详情返回时停在原处，而不是回到第一个结果
     val gridState = vm.gridState
-    LaunchedEffect(reselectTick) {
-        if (reselectTick > 0) {
-            // 首页搜索入口：清掉上一轮结果/加载/分页状态，回到最近+热搜发现页。
-            vm.clearQuery()
-            runCatching { gridState.scrollToItem(0) }
-        }
-    }
 
     // 切换排序 / 筛选等于换一份结果：立刻回顶部；分页加载更多不递增，滚动位置保持。
     val filterTick by vm.filterTick.collectAsStateWithLifecycle()
@@ -143,6 +135,12 @@ fun SearchScreen(
             Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
             vm.consumeNotice()
         }
+    }
+
+    // 结果态（或输入框里还有字）第一次返回：退回最近搜索 + 热搜发现页并保留关键词；
+    // 再按一次才由 WeftRoot 的返回逻辑回首页。避免一次 BACK 就从结果墙直接退到首页。
+    BackHandler(enabled = state.searched || state.query.isNotBlank()) {
+        vm.backToDiscovery()
     }
 
     val keyInput = LocalInputMode.current == InputMode.Key

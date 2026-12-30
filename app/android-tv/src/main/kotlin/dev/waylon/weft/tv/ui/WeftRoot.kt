@@ -100,13 +100,20 @@ fun WeftRoot(
     // 已经在这一页又按了一次导航项：页面不变，但焦点必须交回内容区，
     // 否则确认键只是在反复"重选导航项"，页内按钮永远按不动。
     var navReselectTick by remember { mutableIntStateOf(0) }
-    var searchReselectTick by remember { mutableIntStateOf(0) }
     /** 这一次换页是"返回"，焦点要还给原卡片，不要再补入口落点。 */
     var skipEntryOnce by remember { mutableStateOf(false) }
     /** 返回次数：每次返回都重新发起一轮"把焦点还给原卡片"的追问。 */
     var restoreTick by remember { mutableIntStateOf(0) }
     /** 换页时要把焦点从导航栏收回来，这里需要独立的 FocusManager。 */
     val focusManager = LocalFocusManager.current
+    // 搜索 VM 提升到根、首页搜索入口与搜索页共用同一实例。
+    // 不能在 Search 分支里各自 viewModel() 后再用 LaunchedEffect 重放"清查询"：
+    // 从详情返回时 Search 会重新进入组合，effect 重放会把刚搜的结果误清空。
+    val searchVm: SearchViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer { SearchViewModel(hub = koinGet(), store = koinGet(), ai = koinGet()) }
+        },
+    )
     fun push(destination: Destination) {
         backStack.add(destination)
         Diag.log("nav", "push ${destination::class.simpleName} -> stack=${backStack.size}")
@@ -366,10 +373,9 @@ fun WeftRoot(
                             reselectTick = 0,
                             // 首页顶部的「搜索」是入口动作：跳到搜索页（和点导航栏同一个目标）
                             onSearch = {
-                                // 从首页主动进搜索 = 一次新搜索：通知搜索页回到输入/发现态，
-                                // 不把上一轮结果墙直接铺开。从详情返回搜索不走这里，
-                                // 结果与滚动位置由 SearchViewModel/gridState 保留。
-                                searchReselectTick += 1
+                                // 从首页主动进搜索 = 一次新搜索：清空上轮结果与关键词、结果墙回顶。
+                                // 从详情返回搜索不走这里，结果与滚动位置由共享 SearchViewModel 保留。
+                                searchVm.openFreshSearch()
                                 backStack.clear()
                                 backStack.add(Destination.Search)
                             },
@@ -385,16 +391,10 @@ fun WeftRoot(
                     }
     
                     Destination.Search -> {
-                        val vm: SearchViewModel = viewModel(
-                            factory = viewModelFactory { initializer {
-                                SearchViewModel(hub = koinGet(), store = koinGet(), ai = koinGet())
-                            } },
-                        )
                         SearchScreen(
-                            vm = vm,
+                            vm = searchVm,
                             onOpen = { openDetail(it) },
                             onOpenPlan = { push(Destination.Plan) },
-                            reselectTick = searchReselectTick,
                         )
                     }
     

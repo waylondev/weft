@@ -9,6 +9,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import kotlinx.coroutines.delay
 
 /**
  * 方向键桥：把「按了这个方向」直接交给另一个焦点。
@@ -42,6 +43,30 @@ internal fun moveFocusTo(requester: FocusRequester): Boolean {
         mainHandler().post { runCatching { requester.requestFocus() } }
     }.getOrDefault(false)
     return queued || runCatching { requester.requestFocus() }.isSuccess
+}
+
+/**
+ * 把焦点交给 [requester]，并在「目标还没组合」或「requestFocus 假成功」时短重试。
+ *
+ * 跨懒列表的方向键桥（动作行 → 异步加载的相关推荐首卡）里，目标节点可能还没挂上：
+ * 单次 requestFocus 可能因节点未初始化而失败，而调用方已经消费了这次按键，真机表现为
+ * 「按 ↓ 没反应，再按一次才行」。这里在约 0.7s 内重试，直到成功或被 [shouldContinue] 取消。
+ * requestFocus 幂等，焦点已在目标上时重复调用不会抢焦。
+ *
+ * 不读取 `FocusRequester.focusNode`：它在当前 Compose 版本是 internal，app 模块不可见；
+ * "用户是否已主动改向"由调用方用按键令牌在 [shouldContinue] 里判断。
+ */
+internal suspend fun FocusRequester.requestFocusWhenReady(
+    shouldContinue: (() -> Boolean)? = null,
+    attempts: Int = 10,
+    intervalMs: Long = 70L,
+) {
+    repeat(attempts) { attempt ->
+        // 第一次先等本轮按键派发走完：在 onPreviewKeyEvent 回调栈里直接换焦点会被丢。
+        delay(if (attempt == 0) 16L else intervalMs)
+        if (shouldContinue != null && !shouldContinue()) return
+        runCatching { requestFocus() }
+    }
 }
 
 private var handler: Handler? = null

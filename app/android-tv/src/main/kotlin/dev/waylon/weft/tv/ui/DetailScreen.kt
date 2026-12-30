@@ -49,12 +49,19 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import dev.waylon.weft.core.model.Episode
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
@@ -157,7 +164,25 @@ fun DetailScreen(
                 // 现在改成固定一屏三段：上段封面（左）+ 信息（右，只在真的溢出时才内部滚动），
                 // 下段相关推荐横向条常驻——相关推荐的卡片封面高度从屏高里算出来，
                 // 屏越高条越厚，但永远给正文留够位置。
-                BoxWithConstraints(Modifier.fillMaxSize()) {
+                // 详情页任意一次方向/确认键都递增：异步等推荐首卡的抢焦协程据此判断
+                // 用户是否已主动改向，避免相关推荐晚到后把焦点从用户刚移走的按钮上抢回。
+                var navToken by remember { mutableStateOf(0L) }
+                BoxWithConstraints(
+                    Modifier
+                        .fillMaxSize()
+                        .onPreviewKeyEvent { event ->
+                            // 父级预览先于子节点的 crossFocus：本次方向键先让令牌 +1，
+                            // 子节点随后启动的等待协程捕获的就是新令牌，不会把本次按键误判成"改向"。
+                            if (event.type == KeyEventType.KeyDown) {
+                                when (event.key) {
+                                    Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft,
+                                    Key.DirectionRight, Key.DirectionCenter -> navToken += 1
+                                    else -> Unit
+                                }
+                            }
+                            false
+                        },
+                ) {
                     val compactPage = maxHeight < 560.dp
                     // 动作条按 ↓ 到底栏首卡；没有相关推荐时就地吞掉，别让焦点横向漂。
                     val hasEpisodes = detail.episodes.size > 1 && !detail.isLive
@@ -167,13 +192,47 @@ fun DetailScreen(
                     // 动作条（播放/收藏/评论/缓存）整条被顶到屏幕外——A 站这类没有相关推荐
                     // 的内容详情页上「一个按钮都没有」，按确认键却能起播，就是这个原因。
                     val hasRail = state.related.isNotEmpty()
-                    val toRail: () -> Boolean = {
-                        when {
-                            // 有选集时先落到选集首枚：它是介于动作条和底栏之间那一行
-                            hasEpisodes -> moveFocusTo(episodeRequester)
-                            state.related.isEmpty() -> true
-                            else -> moveFocusTo(railRequester)
+
+                    val focusScope = rememberCoroutineScope()
+                    val railFocusJob = remember { mutableStateOf<Job?>(null) }
+
+                    // 相关推荐是独立异步加载：空窗期按 ↓ 不能吞成死键，也不能让系统几何搜索
+                    // 横向跳到「收藏」。先等它到位（最多 0.9s），再短重试把焦点送进首卡。
+                    // shouldContinue 用按键令牌判断用户是否已主动改向，避免异步到达后抢焦。
+                    suspend fun awaitRailAndFocus(shouldContinue: () -> Boolean) {
+                        val deadline = System.currentTimeMillis() + 900L
+                        while (state.related.isEmpty() && System.currentTimeMillis() < deadline) {
+                            if (!shouldContinue()) return
+                            delay(60L)
                         }
+                        if (state.related.isNotEmpty()) {
+                            railRequester.requestFocusWhenReady(shouldContinue = shouldContinue)
+                        }
+                    }
+
+                    // 动作行 ↓：多 P 先到选集首枚；单片直接等相关推荐就绪后落首卡。
+                    val focusFromActions: () -> Boolean = {
+                        val startToken = navToken
+                        val stillNavigating = { navToken == startToken }
+                        railFocusJob.value?.cancel()
+                        railFocusJob.value = focusScope.launch {
+                            if (hasEpisodes) {
+                                episodeRequester.requestFocusWhenReady(shouldContinue = stillNavigating)
+                            } else {
+                                awaitRailAndFocus(stillNavigating)
+                            }
+                        }
+                        true
+                    }
+                    // 选集行 ↓：跳过选集本身，直接到相关推荐。
+                    val focusRailFromEpisodes: () -> Boolean = {
+                        val startToken = navToken
+                        val stillNavigating = { navToken == startToken }
+                        railFocusJob.value?.cancel()
+                        railFocusJob.value = focusScope.launch {
+                            awaitRailAndFocus(stillNavigating)
+                        }
+                        true
                     }
                     // 相关推荐和首页内容墙共用同一套卡片尺度：同宽、16:9 封面、两行标题。
                     // 以前这里是小一号的 292×164 宽卡 + 单行小字，3 米外读不清，
@@ -334,7 +393,7 @@ fun DetailScreen(
                             icon = Icons.Rounded.PlayArrow,
                             onClick = { onPlay(detail.episodes.firstOrNull()) },
                             focusRequester = playRequester,
-                            modifier = Modifier.crossFocus(Key.DirectionDown) { toRail() },
+                            modifier = Modifier.crossFocus(Key.DirectionDown) { focusFromActions() },
                             entryFocus = true,
                             entryPrimary = true,
                         )
@@ -343,7 +402,7 @@ fun DetailScreen(
                             icon = if (state.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             tone = ButtonTone.Ghost,
                             active = state.favorite,
-                            modifier = Modifier.crossFocus(Key.DirectionDown) { toRail() },
+                            modifier = Modifier.crossFocus(Key.DirectionDown) { focusFromActions() },
                             onClick = { vm.toggleFavorite(sourceItem) },
                         )
                         // 点赞：只给真正的登录态源出现。顺序固定为 播放 → 收藏 → 点赞 → 评论 → 缓存：
@@ -357,7 +416,7 @@ fun DetailScreen(
                                 icon = if (state.liked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
                                 tone = ButtonTone.Ghost,
                                 active = state.liked,
-                                modifier = Modifier.crossFocus(Key.DirectionDown) { toRail() },
+                                modifier = Modifier.crossFocus(Key.DirectionDown) { focusFromActions() },
                                 onClick = vm::toggleLike,
                             )
                         }
@@ -366,7 +425,7 @@ fun DetailScreen(
                                 text = "评论",
                                 icon = Icons.Rounded.Comment,
                                 tone = ButtonTone.Ghost,
-                                modifier = Modifier.crossFocus(Key.DirectionDown) { toRail() },
+                                modifier = Modifier.crossFocus(Key.DirectionDown) { focusFromActions() },
                                 onClick = { onOpenComments(detail.title) },
                             )
                         }
@@ -392,7 +451,7 @@ fun DetailScreen(
                                     else -> Icons.Rounded.Close
                                 },
                                 tone = ButtonTone.Ghost,
-                                modifier = Modifier.crossFocus(Key.DirectionDown) { toRail() },
+                                modifier = Modifier.crossFocus(Key.DirectionDown) { focusFromActions() },
                                 onClick = {
                                     vm.toggleDownload(
                                         playableId = detail.playableId,
@@ -460,7 +519,7 @@ fun DetailScreen(
                                                     Modifier
                                                 },
                                             )
-                                            .crossFocus(Key.DirectionDown) { toRail() },
+                                            .crossFocus(Key.DirectionDown) { focusRailFromEpisodes() },
                                     )
                                 }
                             }
