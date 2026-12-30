@@ -70,6 +70,42 @@ class AcFunParserTest {
     }
 
     @Test
+    fun parseChannelFeed_reads_nested_user_subchannel_and_millis() {
+        val body = """
+            {"result":0,"total":5787,"feed":[
+              {"dougaId":49102122,"title":"你最好说到做到","coverUrl":"https://cdn/a.gif",
+               "durationMillis":415779,"viewCount":1585,"danmakuCount":4,
+               "user":{"name":"某UP"},"channel":{"name":"电影杂谈"}},
+              {"contentId":123,"title":"老id格式","durationMillis":90000,"userName":"兜底UP"}
+            ]}
+        """.trimIndent()
+
+        val page = AcFunParser.parseChannelFeed(body)
+
+        assertEquals(2, page.cards.size)
+        assertEquals(5787, page.total)
+        assertEquals("49102122", page.cards[0].id)
+        assertEquals("你最好说到做到", page.cards[0].title)
+        assertEquals("某UP", page.cards[0].author)
+        assertEquals("电影杂谈", page.cards[0].channel)
+        assertEquals(415779L, page.cards[0].durationMs)
+        assertEquals(1585L, page.cards[0].views)
+        assertEquals(4L, page.cards[0].danmaku)
+        // contentId / 顶层 userName 兜底
+        assertEquals("123", page.cards[1].id)
+        assertEquals("兜底UP", page.cards[1].author)
+        assertEquals(90_000L, page.cards[1].durationMs)
+    }
+
+    @Test
+    fun parseChannelFeed_empty_on_out_of_range_or_garbage() {
+        // 越界页码：result=21 且没有 feed，按空页处理，调用方据此到底。
+        assertTrue(AcFunParser.parseChannelFeed("""{"result":21,"error_msg":"参数格式错误"}""").cards.isEmpty())
+        assertTrue(AcFunParser.parseChannelFeed("<html>404</html>").cards.isEmpty())
+        assertTrue(AcFunParser.parseChannelFeed("""{"result":0,"feed":[],"total":0}""").cards.isEmpty())
+    }
+
+    @Test
     fun parseVideoInfo_reads_meta_and_play_list() {
         val html = """
             <html><script>

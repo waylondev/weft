@@ -18,6 +18,7 @@ import kotlin.concurrent.Volatile
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 
 /** 列表页需要的字段，刻意扁平。 */
 internal data class BiliVideo(
@@ -283,15 +284,42 @@ internal class BiliApi(private val http: WeftHttp) {
 
     suspend fun search(keyword: String, page: Int, filter: SearchFilter = SearchFilter.Default): List<BiliVideo> {
         val extra = BiliSearchParams.extraParams(filter)
-        val query = runCatching {
-            val key = key()
+        // B 站搜索对连续切排序/翻页很敏感，登录态也会间歇回 -412（HTTP 200 里的业务码）。
+        // 这类"频率风控"等一小会儿、换新 wts 再试一次往往就过；只重试限流，不放大其它错误。
+        var lastRisk: ProviderError.RateLimited? = null
+        repeat(SEARCH_MAX_ATTEMPTS) { attempt ->
+            try {
+                val query = searchQuery(keyword, page, extra)
+                // 搜索是片单的主链路，一条被 412 挡住就等于一整行消失；
+                // 和 popular/ranking 一样先走一次"脱 Referer 重试"的兜底。
+                val body = getTextNoRisk("$API/x/web-interface/wbi/search/type?$query", headers())
+                log.w {
+                    "search k=$keyword p=$page attempt=${attempt + 1} len=${body.length} " +
+                        "soft=${softBlockedBody(body)} hasResult=${body.contains("\"result\"")} body=${body.take(180)}"
+                }
+                return parseVideoList(body, "data.result")
+            } catch (e: ProviderError.RateLimited) {
+                lastRisk = e
+                if (attempt < SEARCH_MAX_ATTEMPTS - 1) {
+                    val waitMs = SEARCH_RETRY_DELAY_MS * (attempt + 1)
+                    log.w { "search 被风控，${waitMs}ms 后重试: ${e.message}" }
+                    delay(waitMs)
+                }
+            }
+        }
+        throw lastRisk ?: ProviderError.RateLimited(message = "搜索失败，请稍后再试")
+    }
+
+    /** 拼搜索 query：优先 wbi 签名（每次重试都用新时间戳），拿不到密钥退回老接口。 */
+    private suspend fun searchQuery(keyword: String, page: Int, extra: Map<String, String>): String =
+        runCatching {
             Wbi.sign(
                 params = mapOf(
                     "search_type" to "video",
                     "keyword" to keyword,
                     "page" to page.toString(),
                 ) + extra,
-                mixinKey = key,
+                mixinKey = key(),
                 timestampSec = nowSec(),
             )
         }.getOrElse {
@@ -299,15 +327,6 @@ internal class BiliApi(private val http: WeftHttp) {
             val tail = extra.entries.joinToString("") { "&${it.key}=${Wbi.encode(it.value)}" }
             "search_type=video&keyword=${Wbi.encode(keyword)}&page=$page$tail"
         }
-        // 搜索是片单的主链路，一条被 412 挡住就等于一整行消失；
-        // 和 popular/ranking 一样走一次"脱 Referer 重试"的兜底。
-        val body = getTextNoRisk("$API/x/web-interface/wbi/search/type?$query", headers())
-        log.w {
-            "search k=$keyword len=${body.length} soft=${softBlockedBody(body)} " +
-                "hasResult=${body.contains("\"result\"")} body=${body.take(180)}"
-        }
-        return parseVideoList(body, "data.result")
-    }
 
     /**
      * 搜索热词（网页搜索框下面那排「大家都在搜」）。
@@ -727,6 +746,62 @@ internal class BiliApi(private val http: WeftHttp) {
         }
         log.w { "folders count=${folders.size} ${folders.map { it.title }}" }
         return folders
+    }
+
+    /** 默认收藏夹 id：v3 list-all 第一个通常就是，再按标题兜一次；拿到后缓存，收藏是低频写操作。 */
+    @Volatile
+    private var defaultFolderId: Long? = null
+
+    /**
+     * 收藏 / 取消收藏到「默认收藏夹」（`x/v3/fav/resource/deal`，2026-12-30 真机 Cookie 实测
+     * add/del 均 code=0、`favoured` 状态正确翻转）。
+     *
+     * 与点赞同一套写接口纪律：csrf=bili_jct、Origin/Referer 指到视频页、
+     * -111/-352 补 csrf 后重试一次。只写默认夹：我们只往这里加，取消也只从这里移，
+     * 绝不碰用户在其他收藏夹里的收藏。false 表示没写成（未登录 / csrf / 上游错误），
+     * 本地收藏不受影响。
+     */
+    suspend fun favorite(aid: Long, added: Boolean): Boolean {
+        if (!hasSession) return false
+        val folderId = defaultFolderId ?: resolveDefaultFolderId() ?: return false
+        var code = -1
+        repeat(2) { attempt ->
+            val csrf = ensureCsrf(force = attempt > 0) ?: run {
+                log.w { "fav 中止：没有 csrf（登录态可能已失效）" }
+                return false
+            }
+            val form = buildString {
+                append("rid=$aid&type=2&csrf=$csrf")
+                if (added) {
+                    append("&add_media_ids=$folderId&del_media_ids=")
+                } else {
+                    append("&add_media_ids=&del_media_ids=$folderId")
+                }
+            }
+            val body = http.postForm(
+                "$API/x/v3/fav/resource/deal",
+                body = form,
+                headers = headers() + mapOf(
+                    "Origin" to "https://www.bilibili.com",
+                    "Referer" to "https://www.bilibili.com/video/av$aid",
+                ),
+                timeoutMs = 10_000,
+            )
+            code = root(body).int("code") ?: -1
+            log.w { "fav aid=$aid folder=$folderId added=$added attempt=$attempt code=$code" }
+            if (code == 0) return true
+            // -111 csrf 失效、-352 风控：补配套 csrf / 换指纹后重试一次，其余错误不硬试。
+            if (code != -111 && code != -352) return false
+        }
+        return false
+    }
+
+    private suspend fun resolveDefaultFolderId(): Long? {
+        val folders = runCatching { favFolders() }.getOrDefault(emptyList())
+        val id = folders.firstOrNull { it.title == "默认收藏夹" }?.id
+            ?: folders.firstOrNull()?.id
+        if (id != null) defaultFolderId = id
+        return id
     }
 
     /**
@@ -1349,6 +1424,10 @@ internal class BiliApi(private val http: WeftHttp) {
 
         /** `-352`：请求被判成"未签名的网页请求"。只认 code 字段，别误伤正文里的数字。 */
         private val RISK_BLOCKED = Regex("\"code\"\\s*:\\s*-352")
+
+        /** 搜索遇 -412/软风控时的总尝试次数（含首次）；退避 900ms、1800ms，克制不放大风控。 */
+        private const val SEARCH_MAX_ATTEMPTS = 2
+        private const val SEARCH_RETRY_DELAY_MS = 900L
         /** 412 拦截页的特征串；只用来分辨"被拦"和"真的坏了"。 */
         val RISK_PAGE = Regex("错误号: 412|security control policy", RegexOption.IGNORE_CASE)
 

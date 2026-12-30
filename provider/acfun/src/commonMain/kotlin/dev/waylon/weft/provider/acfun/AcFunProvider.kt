@@ -24,8 +24,10 @@ import kotlinx.coroutines.coroutineScope
  * AcFun（A 站）内容源。
  *
  * ## 边界与实测结论（2026-12-29 复测）
- * - 排行 `/rest/pc-direct/rank/channel`：可用，每个频道日榜/周榜各 10 条（MONTH 不支持），
- *   无页码；日榜+周榜去重后一次给完，不做本地切片。
+ * - 视频频道流 `POST /rest/pc-direct/channel/resource/query/match`：**真分页**，`page` 从 1 起、
+ *   每页 30，`sortField=rankScore`；越界页回 `result=21` 且无 `feed`，空页即到底。
+ * - 热榜（channelId=0）没有频道流，仍走排行 `/rest/pc-direct/rank/channel`（`rankLimit=30`，
+ *   DAY/WEEK 去重），无页码、一次给完，不做本地切片；文章频道 63「资讯」(contentType=3) 不接入。
  * - 搜索 `/rest/pc-direct/search/video`：**真分页**，页码参数是 `pCursor`（从 1 起，每页 30），
  *   totalNum=600、pageNum=20（总页数）；旧的 `pageNo` 会被忽略、永远返回第一页，勿再用。
  * - 详情：视频页 HTML 里的 `window.videoInfo` 含全部信息与播放地址。
@@ -62,7 +64,7 @@ class AcFunProvider(
     /**
      * 首页只给「热榜 + 四个稳定分区」这几行，且并发取。
      *
-     * 12 个分区全取一遍就是 12 个请求，冷启动会把首屏拖到三四秒；
+     * 11 个分区全取一遍就是 11 个请求，冷启动会把首屏拖到三四秒；
      * 其余分区靠 [catalog] 让用户点进去现取（[section]），那才是它该付出的代价。
      */
     override suspend fun home(): List<FeedSection> = coroutineScope {
@@ -78,44 +80,69 @@ class AcFunProvider(
     }
 
     /**
-     * 分区第一页。
+     * 分区第一页与滚动续页都走这里。
      *
-     * A 站这个入口没有页码：实测 `startPage` / `pageNo` / `page` / `p` 全被忽略，
-     * 每次只回固定 10 条；分区列表类接口（region/list、newlist）直接 404。
-     * 所以这里做两件事：
-     * 1. 把日榜和周榜拼起来（实测两批只重叠 1 条），一屏给到约 19 条真实内容，
-     *    比"滑两下就到底"好用，且一条不重复；
-     * 2. `nextPage` 只在上游真的还能往下给时才返回——现在恒为 null。
-     *    将来 A 站把页码还回来，只要在这个函数里接上 nextPage，界面一行都不用改。
+     * 视频频道走 query/match 页码真分页；热榜是日/周榜固定清单，第一页去重给完、之后直接到底。
+     * 跨页去重与"整页零新增即停"由 HomeViewModel 统一兜底，这里只按真实页码取下一页。
      */
     override suspend fun section(key: String, page: Int): FeedPage? {
         val channelId = channelIdOf(key) ?: return null
-        // 上游没有页码：第二页起如实说"没有了"，不发无用请求。
-        if (page > 1) return FeedPage(emptyList(), nextPage = null)
-        val cards = ArrayList<AcFunCard>()
-        val seen = HashSet<String>()
-        for (period in listOf("DAY", "WEEK")) {
-            // 单个周期失败不该把整行打空：另一个周期能给的照常给。
-            val body = runCatching {
-                http.getText(rankUrl(channelId, period), headers = WEB_HEADERS, timeoutMs = 10_000)
-            }.getOrNull() ?: continue
-            AcFunParser.parseRank(body).forEach { card ->
-                if (seen.add(card.id)) cards += card
+
+        // 热榜没有频道视频流：日榜+周榜是固定清单（无页码），第一页去重给完，之后不再请求。
+        if (channelId == HOT_CHANNEL) {
+            if (page > 1) return FeedPage(emptyList(), nextPage = null)
+            val cards = ArrayList<AcFunCard>()
+            val seen = HashSet<String>()
+            for (period in listOf("DAY", "WEEK")) {
+                // 单个周期失败不该把整行打空：另一个周期能给的照常给。
+                val body = runCatching {
+                    http.getText(rankUrl(channelId, period), headers = WEB_HEADERS, timeoutMs = 10_000)
+                }.getOrNull() ?: continue
+                AcFunParser.parseRank(body).forEach { card ->
+                    if (seen.add(card.id)) cards += card
+                }
             }
+            return FeedPage(cards.map { it.toItem() }, nextPage = null)
         }
-        if (cards.isEmpty()) return FeedPage(emptyList())
-        return FeedPage(cards.map { it.toItem() }, nextPage = null)
+
+        // 视频频道：query/match 页码真分页（page 从 1 起，每页 30）。
+        // 满页才可能有下一页；越界页上游回 result=21 且无 feed，空页到达即停，不重复拼接。
+        val body = http.postForm(
+            channelMatchUrl(),
+            channelMatchBody(channelId, page),
+            headers = WEB_HEADERS + ("X-Requested-With" to "XMLHttpRequest"),
+            timeoutMs = 12_000,
+        )
+        val parsed = AcFunParser.parseChannelFeed(body)
+        // 服务端不返回 hasMore/游标，且每页条数在 28/29/30 间波动（游戏频道首页稳定 28 条）。
+        // 不能用“本页满 30 条”推断下一页：不足 30 的首页会被误判到底、第二页永不请求。
+        // page 是真实页码参数，因此只要本页非空就给下一页；真正到底由越界空 feed（result=21）
+        // 或跨页零新增（HomeViewModel 去重后 added=0）权威终止，最多在末尾多请求一次空页。
+        if (parsed.cards.isEmpty()) return FeedPage(emptyList(), nextPage = null)
+        return FeedPage(
+            items = parsed.cards.map { it.toItem() },
+            nextPage = page + 1,
+        )
     }
+
+    /**
+     * 续页与首屏走同一个 query/match 页码接口。
+     * HomeViewModel 续页只调 [sectionPage]（首屏才调 [section]）；不实现它就会落到接口默认的
+     * 空页，表现为“首屏一屏后立刻‘已经到底了’、永远不能翻页”。
+     */
+    override suspend fun sectionPage(sectionKey: String, page: Int): FeedPage =
+        section(sectionKey, page) ?: FeedPage(emptyList())
 
     override suspend fun search(query: String, page: Int): FeedPage {
         val keyword = query.trim()
         if (keyword.isEmpty()) return FeedPage(emptyList())
         val body = http.getText(searchUrl(keyword, page), headers = WEB_HEADERS, timeoutMs = 12_000)
         val result = AcFunParser.parseSearch(body)
-        // pCursor 真分页：优先按总页数判断；上游没给总数时，本页满 30 条才认为可能还有下一页。
+        // pCursor 真分页：优先按总页数判断；上游没给总数时，非空就继续，空页/跨页零新增由
+        // HomeViewModel 兜底终止——不用“满 30 条”猜测，避免末页或服务端少给时提前判底。
         val hasMore = when {
             result.totalPages > 0 -> page < result.totalPages
-            result.cards.size >= AcFunParser.SEARCH_PAGE_SIZE -> true
+            result.cards.isNotEmpty() -> true
             else -> false
         }
         return FeedPage(
@@ -264,7 +291,14 @@ class AcFunProvider(
     private fun pageValue(base: String, index: Int): String = if (index == 0) base else "${base}_${index + 1}"
 
     private fun rankUrl(channelId: Int, period: String = "DAY") =
-        "https://www.acfun.cn/rest/pc-direct/rank/channel?channelId=$channelId&rankPeriod=$period"
+        "https://www.acfun.cn/rest/pc-direct/rank/channel?channelId=$channelId" +
+            "&rankPeriod=$period&rankLimit=$RANK_LIMIT"
+
+    private fun channelMatchUrl() =
+        "https://www.acfun.cn/rest/pc-direct/channel/resource/query/match"
+
+    private fun channelMatchBody(channelId: Int, page: Int) =
+        "sortField=rankScore&channelId=$channelId&page=$page"
 
     private fun searchUrl(keyword: String, page: Int) =
         "https://www.acfun.cn/rest/pc-direct/search/video?keyword=${percentEncode(keyword)}" +
@@ -285,19 +319,25 @@ class AcFunProvider(
     companion object {
         const val ID = "acfun"
 
+        /** 热榜频道 id：没有 query/match 视频流，只走 rank 日/周榜。 */
+        const val HOT_CHANNEL = 0
+        const val RANK_LIMIT = 30
+
+        // id 是 A 站现行一级频道（query/match 的 channelInfo.channelId），名称以官方 channelInfo.name 为准；
+        // 卡片上的 channel.name 是更细的子分区（如 影视 / 电影杂谈）。
+        // 63「资讯」是文章频道（rank 返回 contentType=3，match 仅 4 篇文章），App 只做视频，不放入菜单。
         val CHANNELS: List<Channel> = listOf(
-            Channel(0, "热榜"),
-            Channel(60, "搞笑"),
-            Channel(63, "资讯"),
-            Channel(68, "电影杂谈"),
-            Channel(59, "主机单机"),
-            Channel(1, "MMD·3D"),
-            Channel(58, "演奏·乐器"),
-            Channel(69, "搏击·健身"),
-            Channel(70, "汽车"),
-            Channel(123, "综合舞蹈"),
-            Channel(125, "新鲜事&正能量"),
-            Channel(201, "美妆·造型"),
+            Channel(HOT_CHANNEL, "热榜"),
+            Channel(60, "娱乐"),
+            Channel(68, "影视"),
+            Channel(59, "游戏"),
+            Channel(1, "动画"),
+            Channel(58, "音乐"),
+            Channel(69, "体育"),
+            Channel(70, "科技"),
+            Channel(123, "舞蹈·偶像"),
+            Channel(125, "鱼塘"),
+            Channel(201, "生活"),
         )
 
         /** 首页默认出这四行：一个总榜 + 三个内容最杂的分区。 */
