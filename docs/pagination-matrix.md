@@ -14,7 +14,7 @@
 |---|---|---|---|---|
 | 首页推荐 | `x/web-interface/wbi/index/top/feed/rcmd` | `fresh_idx`（游标，0 起）+ `ps` | `ps=16`，`fresh_idx=0/1` 各 16 条且零交集；需 wbi 签名 | `paged=true`，游标递增，整页重复即停 |
 | 综合热门 | `x/web-interface/popular` | `pn`（页码）+ `ps` | `ps=16`，`pn=1/2` 各 16 条、首条不同；第三方脚本常用上限约 50 | `paged=true`，`pn` 递增；仅第 1 页用整榜结果兜底 |
-| 正在直播 | `room/v1/room/get_user_recommend` | `page` + `page_size` | 代码沿用页码分页；**本轮未重新实测**，真机回归复核 | `paged=true` |
+| 正在直播 | 首屏 `xlive/web-interface/v1/index/getList?platform=web`（精选）；第 2 页起 `room/v1/room/get_user_recommend` | 翻页 `page` + `page_size`（首屏精选后从 `page=2` 接续，跳过 recommend 第 1 页避免与精选重复） | 2026-12-30 补测：`get_user_recommend?page=1/2&page_size=20` 各 20 条且**零重叠**，`code=0`；首屏 `getList` 的 `room_list` 11 条 + `recommend_room_list` 5 条。跨接口少量重复由全局 id 去重兜底 | `paged=true`；首屏精选 + 页码续页，整页零新增即停 |
 | 搜索 | `x/web-interface/wbi/search/type`（失败回退无签名老 URL） | `page`（页码） | `page=1/2` 各约 20 条，基本无重复；排序 `order`：`totalrank` 综合 / `click` 最多播放 / `pubdate` 最新发布 / `dm` 最多弹幕 / `stow` 最多收藏 | `paged=true`，排序与筛选随源记忆 |
 
 ### 1.2 固定清单（无页码，第一页返回全部，不做本地切片）
