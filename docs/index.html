@@ -653,7 +653,7 @@
       <ul class="points">
         <li><span><b>源是插件</b>：接一个新源只加一个模块、一行注册，首页 / 搜索 / 详情 / 播放全站共享</span></li>
         <li><span><b>遥控器有确定落点</b>：焦点链路显式写死并带单测，不靠系统几何推导猜</span></li>
-        <li><span><b>数据只在本机</b>：收藏、历史、缓存不上传；AI 可选，不配接口就完全不出现</span></li>
+        <li><span><b>数据以本机为事实源</b>：收藏、历史、缓存不依赖任何账号；云端只作可选同步；AI 不配接口就完全不出现</span></li>
       </ul>
       <div class="cta">
         <a class="btn btn-primary" href="https://github.com/waylondev/weft/releases/latest">下载 APK</a>
@@ -720,7 +720,7 @@
         <tr>
           <td>数据</td>
           <td>收藏、历史、观看记录上传云端</td>
-          <td>全留本机，条目带 <code>providerId</code>；源的云端库只读不反向覆盖</td>
+          <td>全留本机，条目带 <code>providerId</code>；登录后的收藏可同步写入源自己的收藏夹（写在本地之后，失败不回滚），但从不拿云端覆盖本地</td>
         </tr>
       </table>
     </div>
@@ -756,7 +756,7 @@
       </div>
       <div class="card">
         <h3><span class="dot"></span>我的：收藏 / 缓存 / 记录</h3>
-        <p>三样都在本机，不上传。缓存显示占用可一键清空；收藏按最近排序、单条删除与批量清空；观看记录是流水，超出上限自动裁剪。</p>
+        <p>三样都以本机为唯一事实源。收藏默认只在本机，登录 B站后点收藏会再同步一份到其默认收藏夹（失败不影响本地）；缓存显示占用可一键清空；观看记录是流水，超出上限自动裁剪。</p>
       </div>
     </div>
   </section>
@@ -778,7 +778,7 @@
       <div class="principle">
         <span class="tag">可选适配器</span>
         <h3>源的能力按声明出现</h3>
-        <p>登录、云端收藏夹、稍后再看、点赞这类东西属于源自己：有就作为可选适配器出现，没有就连入口都不显示，不做本地假动作。</p>
+        <p>登录、云端收藏夹读写、稍后再看、点赞这类东西属于源自己：有就作为可选适配器出现，没有就连入口都不显示，不做本地假动作——没登录时收藏只写本机。</p>
       </div>
       <div class="principle">
         <span class="tag">不做自动换源</span>
@@ -888,7 +888,7 @@ adb install -r weft-0.64.0-release.apk</pre>
 
     <h3 style="font-size:16px;margin:34px 0 14px">内置源</h3>
     <div class="src">
-      <div class="src-item"><span class="pill">默认开</span><div><b>哔哩哔哩</b><br /><span>推荐与热门分区排行（接口支持的分区都可选）、直播、相关推荐、分段弹幕、评论（只读浏览）、多 P；扫码登录后可在「我的库」浏览该账号的稍后再看、收藏夹（只读）、点赞与观看历史（未登录播放最高 720P）</span></div></div>
+      <div class="src-item"><span class="pill">默认开</span><div><b>哔哩哔哩</b><br /><span>推荐与热门分区排行（接口支持的分区都可选）、直播、相关推荐、分段弹幕、评论（只读浏览）、多 P；扫码登录后可在「我的库」浏览该账号的稍后再看、收藏夹、点赞与观看历史；点收藏 / 取消收藏会同时写入 B站默认收藏夹（失败不影响本地，不双向同步）；未登录播放最高 720P</span></div></div>
       <div class="src-item"><span class="pill">默认开</span><div><b>A站</b><br /><span>十余个频道排行 + 搜索；频道榜每日 / 每周各 10 条一次给完，不假装能翻页；搜索按真实游标分页（30 条 / 页，到底即停）；HLS 多档直链、弹幕分页拉全量（高级弹幕不渲染）、多 P 各取各的地址</span></div></div>
       <div class="src-item"><span class="pill off">默认关</span><div><b>我的播单</b><br /><span>自己贴 M3U；不内置任何播单，不对播单内容授权负责</span></div></div>
     </div>
@@ -900,7 +900,7 @@ adb install -r weft-0.64.0-release.apk</pre>
     <h3 style="font-size:16px;margin:34px 0 14px">装之前常问的三件事</h3>
     <ul class="points" style="margin-bottom:0">
       <li><span><b>装完为什么没内容？</b>不内置片源。它只调用所接入平台的公开接口，播单由你自己贴。</span></li>
-      <li><span><b>要不要登录？</b>不要。B站登录是可选增强，只为看云端库和点赞，不设登录墙。</span></li>
+      <li><span><b>要不要登录？</b>不要。B站登录是可选的：登录后能看该账号的云端库、点赞，收藏也会同步一份到云端收藏夹。</span></li>
       <li><span><b>收费吗？</b>免费开源，Apache-2.0，无内购、无广告。</span></li>
     </ul>
   </section>
