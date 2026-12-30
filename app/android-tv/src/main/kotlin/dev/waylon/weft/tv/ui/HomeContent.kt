@@ -89,6 +89,8 @@ internal fun HomeContent(
     headerExitUp: (() -> Boolean)? = null,
     /** 内容墙是否接管遥控器（自持游标）。由首页在"进内容区/回顶部"时切换。 */
     wallActive: Boolean = false,
+    /** 从分区行按 ↓ 主动进墙时递增：强制回到第一排第一张（详情返回的位置恢复不受影响）。 */
+    entryTick: Int = 0,
     /** 光标在第一排再往上：交回上面的分区行/页签。 */
     onWallExit: () -> Unit = {},
     loadingMore: Boolean,
@@ -206,6 +208,15 @@ internal fun HomeContent(
             }
         }
 
+        // 从分区行按 ↓ 主动进墙：无论之前停在第几排，都回到这一区第一排第一张并滚到顶。
+        // 只由显式 entryTick 触发；从详情/播放返回靠 HomeSpot 恢复原卡，不能被这里清零。
+        LaunchedEffect(entryTick) {
+            if (entryTick > 0) {
+                cursor = 0
+                runCatching { gridState.scrollToItem(0) }
+            }
+        }
+
         // 滚动画面上已经由上面的 cursor 初值 + 下面的"整排可见"跟随逻辑负责，
         // 这里不再有任何"恢复时把画面顶回去"的代码。
 
@@ -270,6 +281,11 @@ internal fun HomeContent(
                     android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                         // 进详情/播放前记下"哪一区、第几张"，返回时落回原卡；与触摸点击同一入口。
                         latestItems.getOrNull(cur)?.let { markAndOpen(it, cur) }
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_BACK -> {
+                        // 内容墙内返回：先回分区行并放开墙按键，不直接退出应用。
+                        latestWallExit()
                         true
                     }
                     else -> false

@@ -80,6 +80,9 @@ class MainActivity : ComponentActivity() {
      */
     private var lastInputWasTouch = false
 
+    /** 上一个 BACK 的 DOWN 是否被应用层（首页内层返回/双击退出）消费；用于配套拦掉 UP。 */
+    private var backDownConsumed = false
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             inputMode.value = InputMode.Touch
@@ -98,7 +101,17 @@ class MainActivity : ComponentActivity() {
         val realKey = event.action == KeyEvent.ACTION_DOWN && !event.isSoftKeyboard()
         if (realKey && event.keyCode.isFocusKey()) inputMode.value = InputMode.Key
         val consumed = TvKeyBus.dispatch(event.keyCode, event.action)
-        val handled = consumed || super.dispatchKeyEvent(event)
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_DOWN) {
+            backDownConsumed = consumed
+        }
+        // 应用层在 DOWN 消费了返回键时，配套 UP 也不能放行：部分 ROM 在 BACK 的 UP 阶段
+        // 仍会触发 onBackPressed，导致"关面板/回上一层"的同时直接退出应用。
+        val backUpBlocked = event.keyCode == KeyEvent.KEYCODE_BACK &&
+            event.action == KeyEvent.ACTION_UP && backDownConsumed
+        val handled = consumed || backUpBlocked || super.dispatchKeyEvent(event)
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+            backDownConsumed = false
+        }
         // 手指刚点过、滚过一屏，焦点其实还空着：这一下方向键必须让某个控件接住，
         // 否则用户看到的是"列表会滚、但没有任何描边"，像遥控器半失灵。
         // 只有「上一步是手指」才补——遥控器连按时焦点本来就在控件上，再补就是抢。
