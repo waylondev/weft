@@ -61,8 +61,9 @@ fun PlayerScreen(
     request: PlayerRequest,
     onExit: () -> Unit,
     onPlayNext: (PlayerRequest) -> Unit = {},
-    /** 换一个视频（上一个/下一个）：由外层把 MediaItem 组装成新的播放请求。 */
-    onSwitch: (dev.waylon.weft.core.model.MediaItem) -> Unit = {},
+    /** 换一个视频（上一个/下一个/连播）：外层把 MediaItem 与会话队列组装成新的播放请求。 */
+    onSwitch: (dev.waylon.weft.core.model.MediaItem, List<dev.waylon.weft.core.model.MediaItem>, Int) -> Unit =
+        { _, _, _ -> },
 ) {
     val vm: PlayerViewModel = viewModel(
         key = "player-${request.mediaId}-${request.episodeId}",
@@ -179,8 +180,11 @@ fun PlayerScreen(
     }
 
     // 进播放页先给一次按键说明：电视上没有任何教程，按键就是唯一入口。
+    // 换台重建（showKeyHint=false）时不弹，否则会盖掉 switchVideo 刚打出的「上一个/下一个」标题。
     LaunchedEffect(Unit) {
-        page.showHud("← → 快退 / 快进 · 确认 播放/暂停", "↑ 进控制条 · ↓ 收起 · 返回退出")
+        if (request.showKeyHint) {
+            page.showHud("← → 快退 / 快进 · 确认 播放/暂停", "↑ 进控制条 · ↓ 收起 · 返回退出")
+        }
     }
 
     // 面板一打开就把选中项对齐到当前值（倍速 1.5x、字幕「开」），否则光标总停在第一项

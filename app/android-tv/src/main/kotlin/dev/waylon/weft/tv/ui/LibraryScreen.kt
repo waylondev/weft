@@ -239,10 +239,12 @@ private fun ItemsGrid(
         LaunchedEffect(resetKey) { gridState.scrollToItem(0) }
         // 续页跟首页、搜索结果一致：滑到底自己来，不再摆按钮
         gridState.loadMoreNearEnd(enabled = hasMore, onLoadMore = onLoadMore)
+        WallFocusScope {
         LazyVerticalGrid(
             columns = GridCells.Fixed(wallColumns),
             state = gridState,
             modifier = Modifier.fillMaxSize(),
+            cacheWindow = WallGrid.FocusCacheWindow,
             // 左右留白由外层的 ScreenPadding 给，这里只管底部（再给一次就是双重缩进）
             contentPadding = PaddingValues(bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
@@ -264,6 +266,7 @@ private fun ItemsGrid(
                     }
                 }
             }
+        }
         }
     }
 }

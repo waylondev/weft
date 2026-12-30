@@ -149,14 +149,30 @@ fun WeftRoot(
     }
 
     /**
-     * 播放页内换视频（相关推荐 / 上下键切到另一个视频）。
+     * 播放页内换视频（相关推荐 / 上下键切到另一个视频 / 播完连播）。
      *
      * 用 popUpTo 把当前 Detail 及其上的 Player 作为一个子树原子替换成「新 Detail + 新 Player」，
      * 这样在 C 按返回回到的是 C 的详情，而不是最早的 A（A→B→C 连播返回错位的根因）。
      * 同一作品换分集走 [playNext]，只更新播放参数、不换栈。
+     *
+     * [queue]/[queueIndex] 是当前会话的连播序列，随请求带给新播放页：重建 VM 后 UP 仍能
+     * 退回上一个、DOWN 继续前进，而不是被新视频自己的相关推荐重置成「只能前进」。
      */
-    fun switchPlayer(item: MediaItem) {
-        playerBus.set(requestOf(item))
+    fun switchPlayer(
+        item: MediaItem,
+        queue: List<MediaItem> = emptyList(),
+        queueIndex: Int = 0,
+    ) {
+        // 上下键换台发生在「控制条收起」的看片态：新播放页必须沿用收起态、不弹按键说明，
+        // 否则控制条默认展开会让下一次上键从「切回上一个」变成「进入控制条」。
+        playerBus.set(
+            requestOf(item).copy(
+                queue = queue,
+                queueIndex = queueIndex,
+                startControlsVisible = false,
+                showKeyHint = false,
+            ),
+        )
         navController.navigate(Routes.detail(item.id)) {
             popUpTo(Routes.DETAIL) { inclusive = true }
         }
@@ -178,13 +194,15 @@ fun WeftRoot(
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter ->
                         !FocusMemory.hasFocus() && FocusMemory.invokeEntry()
 
-                    Key.DirectionUp, Key.DirectionDown ->
-                        if (!FocusMemory.hasFocus() && FocusMemory.hasPrimaryEntry) {
+                    Key.DirectionUp, Key.DirectionDown -> {
+                        val consume = if (!FocusMemory.hasFocus() && FocusMemory.hasPrimaryEntry) {
                             FocusMemory.requestEntry(force = true)
                             true
                         } else {
                             false
                         }
+                        consume
+                    }
 
                     else -> false
                 }
@@ -414,7 +432,7 @@ fun WeftRoot(
                             request = req,
                             onExit = { navController.popBackStack() },
                             onPlayNext = { next -> playNext(next) },
-                            onSwitch = { item -> switchPlayer(item) },
+                            onSwitch = { item, queue, index -> switchPlayer(item, queue, index) },
                         )
                     }
                 }

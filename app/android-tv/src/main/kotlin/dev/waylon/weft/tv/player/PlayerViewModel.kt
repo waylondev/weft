@@ -262,34 +262,50 @@ class PlayerViewModel(
         }
     }
 
-    /** 相关推荐作为连播队列；拿不到就空着，播放本身不受影响。 */
+    /**
+     * 连播 / 换台队列：序列里**包含当前视频**，[queueIndex] 始终指向正在播放的那一项，
+     * 「上一个 / 下一个」就是 index±1，不再有「队列不含当前、下标却指向下一个」的错位。
+     *
+     * 首次进入用「当前视频 + 相关推荐」初始化；上下键换台整体重建播放页时，外层把同一条
+     * 队列和下标经 [request] 带回来，这里直接恢复、不再用新视频的推荐覆盖，于是 UP 能原路
+     * 退回上一个、DOWN 能继续前进。单集视频没有推荐时队列至少含当前项，换台停在边界。
+     */
     private fun loadQueue(target: MediaId) {
         viewModelScope.launch {
-            val items = runCatching { hub.related(target, limit = 30) }.getOrElse { emptyList() }
-            val cleaned = items.filter { it.id.value != request.mediaId.value }
-            if (cleaned.isEmpty()) return@launch
-            _state.update { it.copy(queue = cleaned, queueIndex = 0) }
+            val carried = request.queue
+            if (carried.isNotEmpty()) {
+                val index = request.queueIndex.coerceIn(0, carried.lastIndex)
+                _state.update { it.copy(queue = carried, queueIndex = index) }
+                return@launch
+            }
+            // 相关推荐是网络请求：先放当前视频占位，避免返回前快速按 DOWN 撞到空队列。
+            _state.update { it.copy(queue = listOf(currentQueueItem()), queueIndex = 0) }
+            val related = runCatching { hub.related(target, limit = 30) }.getOrElse { emptyList() }
+            val cleaned = related.filter { it.id.value != request.mediaId.value }
+            val seed = listOf(currentQueueItem()) + cleaned
+            _state.update { it.copy(queue = seed, queueIndex = 0) }
         }
     }
+
+    /** 队列首位的「当前视频」轻量身份：相关推荐不含它，用播放请求里的标题 / 分集补上。 */
+    private fun currentQueueItem(): MediaItem = MediaItem(
+        id = request.mediaId,
+        title = request.mediaTitle.ifBlank { request.title },
+        episodeId = request.episodeId,
+    )
 
     /**
      * 队列里相对当前位置的第 delta 个（-1 上一个 / +1 下一个）。
      * 走到头返回 null：不循环、不硬滚回第一个，免得用户以为卡住了。
+     * 命中时同步推进 [UiState.queueIndex]，调用方据此把队列快照交给重建后的播放页。
      */
     fun switchTarget(delta: Int): MediaItem? {
         val state = _state.value
         if (state.queue.isEmpty()) return null
-        val next = state.queueIndex + delta
-        if (next !in state.queue.indices) return null
-        _state.update { it.copy(queueIndex = next) }
-        return state.queue[next]
-    }
-
-    /** 播完接下一个：先看有没有下一集，再看相关推荐队列。 */
-    fun autoplayTarget(): MediaItem? {
-        if (!_state.value.autoplayNext) return null
-        val state = _state.value
-        return state.queue.getOrNull(state.queueIndex)
+        val targetIndex = state.queueIndex + delta
+        if (targetIndex !in state.queue.indices) return null
+        _state.update { it.copy(queueIndex = targetIndex) }
+        return state.queue[targetIndex]
     }
 
     fun selectCandidate(index: Int) {

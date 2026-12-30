@@ -113,17 +113,36 @@ fun HomeScreen(
         }
     }
 
-    // 首页是根目的地：返回按焦点层级原路返回；已在最顶层（源/动作行）时双击才退出，防误触。
+    // 首页是根目的地：返回按焦点层级原路返回「内容墙 → 分区行 → 源/动作行 → 双击退出」。
+    // 深滚动后第一跳必须先把墙复位到顶部、把焦点交还当前分区 chip：分区行虽固定在顶部，
+    // 但焦点还停在深处卡片时，用户感知是"按返回没回到分区"，连按几次就误走到退出。
     val context = LocalContext.current
+    val backScope = rememberCoroutineScope()
     var lastBackAt by remember { mutableStateOf(0L) }
     BackHandler(enabled = !categoriesOpen) {
-        when (homeZone) {
-            HomeZone.Wall -> chipRequester.requestFocus()
-            HomeZone.Chip -> sourceRequester.requestFocus()
-            HomeZone.Chrome -> {
+        // 网格是否停在第一页顶部：这是客观滚动状态，不依赖可能失同步的 homeZone
+        // （触摸滑动不移动 Compose 焦点、卡片回收也会让区域上报短暂缺失）。
+        val awayFromTop = gridState.firstVisibleItemIndex > 0 ||
+            gridState.firstVisibleItemScrollOffset > 0
+        when {
+            // 内容墙层：复位到第一页并聚焦当前分区 chip（已在顶部时 scrollToItem 无副作用）。
+            homeZone == HomeZone.Wall -> {
+                backScope.launch { gridState.scrollToItem(0) }
+                chipRequester.requestFocus()
+            }
+            // 分区行层：上移到顶栏源/动作行；即便墙停在深处也不抢这一跳（用户正在操作分区）。
+            homeZone == HomeZone.Chip -> sourceRequester.requestFocus()
+            // 顶栏层但墙还滚在深处（常见于触摸滑动后焦点仍在顶栏）：先救回分区，
+            // 不允许在深层浏览位置直接走到退出；墙已在顶部才执行双击退出防误触。
+            awayFromTop -> {
+                backScope.launch { gridState.scrollToItem(0) }
+                chipRequester.requestFocus()
+            }
+            else -> {
                 val now = System.currentTimeMillis()
+                val act = context.findActivity()
                 if (now - lastBackAt < 2000L) {
-                    context.findActivity()?.finish()
+                    act?.finish()
                 } else {
                     lastBackAt = now
                     Toast.makeText(context, "再按一次返回键退出", Toast.LENGTH_SHORT).show()

@@ -189,6 +189,7 @@ internal fun CategoryPanel(
             LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Fixed(COLUMNS),
+                cacheWindow = WallGrid.FocusCacheWindow,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier

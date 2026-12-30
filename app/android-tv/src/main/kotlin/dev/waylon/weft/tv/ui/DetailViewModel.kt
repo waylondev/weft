@@ -57,6 +57,22 @@ class DetailViewModel(
 
     init {
         load()
+        observeProgress()
+    }
+
+    /**
+     * 续播位置直接订阅本地统一层的历史流：播放页每 10 秒与退出时都会写入，
+     * 详情页停在返回栈里也能收到最新值。否则从播放页返回后按钮仍停在首次进入时的
+     * 「播放」，再点播放传入的还是 0，表现为「看完一段返回再进就从头播」。
+     */
+    private fun observeProgress() {
+        val key = mediaId.toString()
+        viewModelScope.launch {
+            store.history.collect { entries ->
+                val resume = entries.firstOrNull { it.key == key }?.resumePosition() ?: 0L
+                _state.update { it.copy(resumeMs = resume) }
+            }
+        }
     }
 
     fun load() {
@@ -70,7 +86,6 @@ class DetailViewModel(
                             loading = false,
                             detail = detail,
                             favorite = mediaId.toString() in store.favoriteKeys(),
-                            resumeMs = store.progressOf(mediaId.toString())?.resumePosition() ?: 0,
                             commentsSupported = hub.supports(mediaId.providerId, Capability.COMMENT),
                         )
                     }

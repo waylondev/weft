@@ -29,14 +29,13 @@ import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.FocusMemory
 import dev.waylon.weft.ui.tv.PosterCard
-import dev.waylon.weft.ui.tv.TvBringIntoViewScope
 import dev.waylon.weft.ui.tv.loadMoreNearEnd
 
 /**
  * 搜索结果墙。
  *
  * 焦点走 Compose 原生机制：每张 [PosterCard] 都是真实可聚焦节点，遥控器方向键由框架在
- * 卡片间做几何导航，聚焦项通过 [TvBringIntoViewScope] 的官方 pivot spec 自动完整滚入视口
+ * 卡片间做几何导航，聚焦项由 Compose 默认的最小可见滚动自动完整滚入视口
  * （第三排不再停在半个卡片上）。这里不再自持游标、不拦截方向键、不手写几何滚动。
  *
  * 唯一的显式焦点桥是「第一行按上」：用 [focusProperties] 声明式指向排序行 / 搜索框，
@@ -55,6 +54,18 @@ internal fun ResultsBlock(
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wallColumns = WallGrid.columns(maxWidth, LocalCompactUi.current)
+        // 与首页完全一致的格宽/密度算法：搜索区顶部还压着搜索框与排序行，可用高度更矮，
+        // 必须按高度反推封面，保证一屏两整行；否则高卡片会让连续↓贴底、上方行被回收后↑几何导航失败。
+        val hPad = 10.dp
+        val bottomPad = 24.dp
+        val gapH = WeftDimen.CardGap
+        val gapV = 20.dp
+        val cellWidth = (maxWidth - hPad * 2 - gapH * (wallColumns - 1)) / wallColumns
+        val coverHeight = WallGrid.fitCoverHeight(
+            cellWidth = cellWidth,
+            availableHeight = maxHeight - bottomPad,
+            verticalGap = gapV,
+        )
 
         // 续页纯滚动驱动：焦点自动滚动到尾部、visibleItemsInfo 变化即触发，不依赖游标。
         gridState.loadMoreNearEnd(
@@ -62,54 +73,52 @@ internal fun ResultsBlock(
             onLoadMore = vm::loadMore,
         )
 
-        TvBringIntoViewScope {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(wallColumns),
-                state = gridState,
-                modifier = Modifier.fillMaxSize(),
-                // 左右各留 10dp：卡片聚焦会放大约 1.04 倍并上浮，不留余量时第一列/最后一列会被屏幕边缘裁掉
-                contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                gridItems(state.visible, key = { it.id.toString() }) { item ->
-                    val index = state.visible.indexOf(item)
-                    BoxWithConstraints {
-                        PosterCard(
-                            item = item,
-                            onClick = {
-                                // 触摸打开时焦点未必在这张卡上（触摸不移动 Compose 焦点），
-                                // 显式记一次 key+位置，保证从详情返回能恢复到它。
-                                // 遥控器打开时 onFocusChanged 已记过，这里重复写同值无害。
-                                FocusMemory.note(item.id.toString(), index)
-                                onOpen(item, index)
-                            },
-                            width = maxWidth,
-                            // 和首页同一套尺度：16:9 封面、卡片高随格宽算。
-                            coverHeight = maxWidth * 9f / 16f,
-                            // 搜索只读当前源，结果卡不再重复挂源名角标（同首页）。
-                            showBadge = false,
-                            focusIndex = index,
-                            // 首卡挂外部 requester，供「提交后焦点进墙 / 排序行 DOWN」主动请求。
-                            focusRequester = if (index == 0) firstCardRequester else null,
-                            // 第一行按上确定回头部；其余行不设，走框架默认几何导航（同列上一张）。
-                            modifier = if (index < wallColumns) {
-                                Modifier.focusProperties { up = firstRowUpRequester }
-                            } else {
-                                Modifier
-                            },
-                        )
-                    }
-                }
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    SearchListFooter(
-                        loadingMore = state.loadingMore,
-                        loadMoreError = state.loadMoreError,
-                        hasMore = state.hasMore,
-                        onRetryLoadMore = vm::loadMore,
-                    )
-                }
+        WallFocusScope {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(wallColumns),
+            state = gridState,
+            modifier = Modifier.fillMaxSize(),
+            cacheWindow = WallGrid.FocusCacheWindow,
+            // 左右各留 10dp：卡片聚焦会放大约 1.04 倍并上浮，不留余量时第一列/最后一列会被屏幕边缘裁掉
+            contentPadding = PaddingValues(start = hPad, end = hPad, bottom = bottomPad),
+            horizontalArrangement = Arrangement.spacedBy(gapH),
+            verticalArrangement = Arrangement.spacedBy(gapV),
+        ) {
+            gridItems(state.visible, key = { it.id.toString() }) { item ->
+                val index = state.visible.indexOf(item)
+                PosterCard(
+                    item = item,
+                    onClick = {
+                        // 触摸打开时焦点未必在这张卡上（触摸不移动 Compose 焦点），
+                        // 显式记一次 key+位置，保证从详情返回能恢复到它。
+                        // 遥控器打开时 onFocusChanged 已记过，这里重复写同值无害。
+                        FocusMemory.note(item.id.toString(), index)
+                        onOpen(item, index)
+                    },
+                    width = cellWidth,
+                    coverHeight = coverHeight,
+                    // 搜索只读当前源，结果卡不再重复挂源名角标（同首页）。
+                    showBadge = false,
+                    focusIndex = index,
+                    // 首卡挂外部 requester，供「提交后焦点进墙 / 排序行 DOWN」主动请求。
+                    focusRequester = if (index == 0) firstCardRequester else null,
+                    // 第一行按上确定回头部；其余行不设，走框架默认几何导航（同列上一张）。
+                    modifier = if (index < wallColumns) {
+                        Modifier.focusProperties { up = firstRowUpRequester }
+                    } else {
+                        Modifier
+                    },
+                )
             }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                SearchListFooter(
+                    loadingMore = state.loadingMore,
+                    loadMoreError = state.loadMoreError,
+                    hasMore = state.hasMore,
+                    onRetryLoadMore = vm::loadMore,
+                )
+            }
+        }
         }
     }
 }

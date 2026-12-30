@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.provider.SearchFilter
 import dev.waylon.weft.ui.tokens.WeftColors
@@ -137,13 +139,8 @@ fun SearchScreen(
         }
     }
 
-    // 结果墙可见时第一次返回：退回最近搜索 + 热搜发现页并保留关键词；
-    // 发现页（searched=false，即使输入框里还留着词）再按返回，才交给 WeftRoot 回首页。
-    // 不能把 query 非空也算作拦截条件：backToDiscovery 保留了 query，会让第二次 BACK 被一直吞掉。
-    BackHandler(enabled = state.searched) {
-        vm.backToDiscovery()
-    }
-
+    // 结果态返回分两级（墙深时先回顶/排序行，再按才回发现页），BackHandler 见
+    // firstRowUpRequester 声明之后；这里只保留 keyInput 等焦点状态。
     val keyInput = LocalInputMode.current == InputMode.Key
     var typing by remember { mutableStateOf(false) }
     val inputBoxRequester = remember { FocusRequester() }
@@ -212,6 +209,23 @@ fun SearchScreen(
         if (state.searched && state.filterSupported) filterFirstRequester
         else if (keyInput) inputBoxRequester
         else inputRequester
+
+    // 结果墙可见时的返回层级：
+    // 1) 墙滚在深处：先复位到第一页并把焦点交还排序行/搜索框，避免停在半卡位置直接离开结果；
+    // 2) 已在顶部（或空/错态没有结果墙）：退回最近搜索 + 热搜发现页并保留关键词；
+    // 3) 发现页（searched=false，即使输入框还留着词）再按返回，才交给 WeftRoot 回首页。
+    // 不能把 query 非空也算作拦截条件：backToDiscovery 保留 query，会让第二次 BACK 被一直吞掉。
+    val searchBackScope = rememberCoroutineScope()
+    BackHandler(enabled = state.searched) {
+        val awayFromTop = state.results.isNotEmpty() &&
+            (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0)
+        if (awayFromTop) {
+            searchBackScope.launch { gridState.scrollToItem(0) }
+            firstRowUpRequester.focusAfterDispatch()
+        } else {
+            vm.backToDiscovery()
+        }
+    }
 
     // 进页面不抢输入框：BasicTextField 一拿到焦点就弹软键盘，手机横屏直接吃掉半屏，
     // 电视上则是"还没想好搜什么，键盘先糊上来"。

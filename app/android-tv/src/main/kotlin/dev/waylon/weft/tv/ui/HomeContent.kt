@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -51,7 +52,6 @@ import dev.waylon.weft.ui.tv.ErrorPane
 import dev.waylon.weft.ui.tv.FocusMemory
 import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.PosterCard
-import dev.waylon.weft.ui.tv.TvBringIntoViewScope
 import dev.waylon.weft.ui.tv.WeftButton
 import dev.waylon.weft.ui.tv.loadMoreNearEnd
 
@@ -59,7 +59,7 @@ import dev.waylon.weft.ui.tv.loadMoreNearEnd
  * 首页分区内容墙。
  *
  * 焦点走 Compose 原生机制（与搜索结果墙同一套）：每张 [PosterCard] 都是真实可聚焦节点，
- * 遥控器方向键由框架几何导航，聚焦项经 [TvBringIntoViewScope] 的官方 pivot spec 自动完整
+ * 遥控器方向键由框架几何导航，聚焦项由 Compose 默认的最小可见滚动自动完整
  * 滚入视口。这里不再自持游标、不拦截方向键、不手写几何滚动、不画 forcedFocus 假高亮。
  *
  * 唯一的显式焦点桥是「第一行按上」：用 [focusProperties] 声明式指向分区行当前 chip，
@@ -101,132 +101,130 @@ internal fun HomeContent(
         onLoadMore = onLoadMore,
     )
 
-    BoxWithConstraints(modifier) {
+    BoxWithConstraints(
+        // 内容墙区域：任意卡片/重试按钮持焦都算 Wall 层，BACK 先回分区行而不是退出。
+        modifier.onFocusChanged { if (it.hasFocus) onZone(HomeZone.Wall) },
+    ) {
         // 列数按"这一屏有多宽"算，而不是写死：同一个 APK 要落在 960dp 的盒子和 4K 电视上。
         val columns = WallGrid.columns(maxWidth, compact)
         val gap = WeftDimen.CardGap
         // 格宽自己算：LazyVerticalGrid 只负责摆格子，卡片要知道自己到底多宽多高。
         val cellWidth = (maxWidth - pad * 2 - gap * (columns - 1)) / columns
-        // 封面按 16:9 是理想值；但一屏必须完整放下两排，所以还要按可用高度反推一次，
-        // 取两者的小值：高屏（85 寸）走 16:9，矮屏（手机横屏）自动收一点高度。
+        // 封面按 16:9 是理想值；但一屏必须完整放下两排，高度反推统一走 WallGrid，
+        // 搜索结果墙共用同一套密度：高屏（85 寸）走 16:9，矮屏（手机横屏）自动收矮，
+        // 兜底不低于理想高度的 62%，宁可让第三排放不下也不缩成一条。
         val gapV = 18.dp
-        val available = maxHeight - 6.dp - 48.dp
-        val peek = if (available >= 600.dp) 40.dp else 0.dp
-        val maxCoverByHeight = (available - gapV - peek) / 2 - WeftDimen.CardTextBlock
-        val naturalCover = WallGrid.coverHeight(cellWidth = cellWidth)
-        val coverHeight = if (maxCoverByHeight >= naturalCover) {
-            naturalCover
-        } else {
-            // 兜底不让封面缩成一条：至少留理想值的 62%，宁可让第三排放不下。
-            maxCoverByHeight.coerceAtLeast(naturalCover * 0.62f)
-        }
+        val coverHeight = WallGrid.fitCoverHeight(
+            cellWidth = cellWidth,
+            availableHeight = maxHeight - 6.dp - 48.dp,
+            verticalGap = gapV,
+        )
 
         // 错误条是整行 item，卡片在网格里的序号要加上它（仅用于「末卡可见」判定）。
         val headerCount = if (error != null) 1 else 0
 
-        TvBringIntoViewScope {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(columns),
-                state = gridState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = pad, end = pad, top = 6.dp, bottom = 48.dp),
-                horizontalArrangement = Arrangement.spacedBy(gap),
-                verticalArrangement = Arrangement.spacedBy(gapV),
-            ) {
-                error?.let { message ->
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        ErrorPane(message = message, onRetry = onRetry)
-                    }
+        WallFocusScope {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            state = gridState,
+            modifier = Modifier.fillMaxSize(),
+            cacheWindow = WallGrid.FocusCacheWindow,
+            contentPadding = PaddingValues(start = pad, end = pad, top = 6.dp, bottom = 48.dp),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalArrangement = Arrangement.spacedBy(gapV),
+        ) {
+            error?.let { message ->
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    ErrorPane(message = message, onRetry = onRetry)
                 }
+            }
 
-                if (items.isEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
-                            // 正在取第一页时不能说"没有内容"——那句话会让人直接退出去。
-                            if (loadingSection) {
+            if (items.isEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
+                        // 正在取第一页时不能说"没有内容"——那句话会让人直接退出去。
+                        if (loadingSection) {
+                            Text(
+                                text = "正在加载…",
+                                style = WeftType.Body,
+                                color = WeftColors.TextSecondary,
+                            )
+                        } else {
+                            // 不是"还在加载"就必须给出口：一页没取到（超时/失败/确实空）时，
+                            // 只写一句话会让遥控器无处可去——这里永远配一个能按的重试。
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
-                                    text = "正在加载…",
+                                    text = emptyHint,
                                     style = WeftType.Body,
                                     color = WeftColors.TextSecondary,
                                 )
-                            } else {
-                                // 不是"还在加载"就必须给出口：一页没取到（超时/失败/确实空）时，
-                                // 只写一句话会让遥控器无处可去——这里永远配一个能按的重试。
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        text = emptyHint,
-                                        style = WeftType.Body,
-                                        color = WeftColors.TextSecondary,
-                                    )
-                                    Spacer(Modifier.height(14.dp))
-                                    WeftButton(text = "重试", onClick = onRetry, tone = ButtonTone.Ghost)
-                                }
+                                Spacer(Modifier.height(14.dp))
+                                WeftButton(text = "重试", onClick = onRetry, tone = ButtonTone.Ghost)
                             }
                         }
-                    }
-                }
-
-                itemsIndexed(items, key = { _, item -> item.id.toString() }) { index, item ->
-                    PosterCard(
-                        item = item,
-                        onClick = {
-                            // 触摸打开时焦点未必在这张卡上，显式记一次 key+位置，供详情返回恢复。
-                            FocusMemory.note(item.id.toString(), index)
-                            onOpen(item)
-                        },
-                        width = cellWidth,
-                        coverHeight = coverHeight,
-                        // 第一张卡供分区行 DOWN 进入与详情返回恢复；冷启动入口由 HomeScreen
-                        // 统一落到分区 chip（简单行节点，比懒加载首卡更易拿到真实焦点），
-                        // 这里不再用 entryFocus 自绘假高亮，避免"看着有框、方向键却乱跳"。
-                        focusRequester = if (index == 0) firstCardRequester else null,
-                        focusIndex = index,
-                        showBadge = false,
-                        onFocused = { focused ->
-                            if (focused) {
-                                onZone(HomeZone.Wall)
-                                FocusMemory.note(item.id.toString(), index)
-                            }
-                        },
-                        modifier = if (index < columns) {
-                            // 第一行按上确定回分区行；其余行不设，走框架默认几何导航（同列上一张）。
-                            Modifier.focusProperties { up = firstRowUpRequester }
-                        } else {
-                            Modifier
-                        },
-                    )
-                }
-
-                if (loadingMore) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                            Text("正在加载更多…", style = WeftType.Body, color = WeftColors.TextSecondary)
-                        }
-                    }
-                }
-
-                if (loadMoreError && !loadingMore) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text(
-                            text = "加载失败，点此重试",
-                            style = WeftType.Body,
-                            color = WeftColors.Accent,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 14.dp)
-                                .clickable(onClick = onRetryLoadMore),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        )
-                    }
-                }
-
-                // 单个源挂了不盖整页，只在末尾交代一句「谁没来」，点一下重试。
-                if (failedSources.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        SourceHealthBar(names = failedSources, onRetry = onRetry)
                     }
                 }
             }
+
+            itemsIndexed(items, key = { _, item -> item.id.toString() }) { index, item ->
+                PosterCard(
+                    item = item,
+                    onClick = {
+                        // 触摸打开时焦点未必在这张卡上，显式记一次 key+位置，供详情返回恢复。
+                        FocusMemory.note(item.id.toString(), index)
+                        onOpen(item)
+                    },
+                    width = cellWidth,
+                    coverHeight = coverHeight,
+                    // 第一张卡供分区行 DOWN 进入与详情返回恢复；冷启动入口由 HomeScreen
+                    // 统一落到分区 chip（简单行节点，比懒加载首卡更易拿到真实焦点），
+                    // 这里不再用 entryFocus 自绘假高亮，避免"看着有框、方向键却乱跳"。
+                    focusRequester = if (index == 0) firstCardRequester else null,
+                    focusIndex = index,
+                    showBadge = false,
+                    onFocused = { focused ->
+                        // 区域上报已上移到内容墙容器；这里只记最后聚焦的卡，供详情返回恢复。
+                        if (focused) FocusMemory.note(item.id.toString(), index)
+                    },
+                    modifier = if (index < columns) {
+                        // 第一行按上确定回分区行；其余行不设，走框架默认几何导航（同列上一张）。
+                        Modifier.focusProperties { up = firstRowUpRequester }
+                    } else {
+                        Modifier
+                    },
+                )
+            }
+
+            if (loadingMore) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                        Text("正在加载更多…", style = WeftType.Body, color = WeftColors.TextSecondary)
+                    }
+                }
+            }
+
+            if (loadMoreError && !loadingMore) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(
+                        text = "加载失败，点此重试",
+                        style = WeftType.Body,
+                        color = WeftColors.Accent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 14.dp)
+                            .clickable(onClick = onRetryLoadMore),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                }
+            }
+
+            // 单个源挂了不盖整页，只在末尾交代一句「谁没来」，点一下重试。
+            if (failedSources.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    SourceHealthBar(names = failedSources, onRetry = onRetry)
+                }
+            }
+        }
         }
 
         // 「到底了」贴在墙的下沿：末卡滚进视口（或已滚到底）才浮出来，避免首屏挡内容。

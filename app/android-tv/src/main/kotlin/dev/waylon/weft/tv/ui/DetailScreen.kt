@@ -38,7 +38,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,20 +47,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import androidx.compose.runtime.rememberCoroutineScope
 import dev.waylon.weft.core.model.Episode
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
@@ -112,7 +104,10 @@ fun DetailScreen(
     // 在相关推荐里按 ↓ 会横向挪到隔壁卡），所以这里显式接上向下 / 向上的落点。
     val playRequester = remember { FocusRequester() }
     val railRequester = remember { FocusRequester() }
+    /** 选集数字格第一枚：动作条按 ↓ 的落点。 */
     val episodeRequester = remember { FocusRequester() }
+    /** 选集最后一行第一枚：相关推荐按 ↑ 回到选集末尾，比直接跳回首枚更连贯。 */
+    val episodeLastRequester = remember { FocusRequester() }
 
     AmbientBackdrop(Modifier.fillMaxSize()) {
         val detail = state.detail
@@ -164,27 +159,9 @@ fun DetailScreen(
                 // 现在改成固定一屏三段：上段封面（左）+ 信息（右，只在真的溢出时才内部滚动），
                 // 下段相关推荐横向条常驻——相关推荐的卡片封面高度从屏高里算出来，
                 // 屏越高条越厚，但永远给正文留够位置。
-                // 详情页任意一次方向/确认键都递增：异步等推荐首卡的抢焦协程据此判断
-                // 用户是否已主动改向，避免相关推荐晚到后把焦点从用户刚移走的按钮上抢回。
-                var navToken by remember { mutableStateOf(0L) }
-                BoxWithConstraints(
-                    Modifier
-                        .fillMaxSize()
-                        .onPreviewKeyEvent { event ->
-                            // 父级预览先于子节点的 crossFocus：本次方向键先让令牌 +1，
-                            // 子节点随后启动的等待协程捕获的就是新令牌，不会把本次按键误判成"改向"。
-                            if (event.type == KeyEventType.KeyDown) {
-                                when (event.key) {
-                                    Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft,
-                                    Key.DirectionRight, Key.DirectionCenter -> navToken += 1
-                                    else -> Unit
-                                }
-                            }
-                            false
-                        },
-                ) {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
                     val compactPage = maxHeight < 560.dp
-                    // 动作条按 ↓ 到底栏首卡；没有相关推荐时就地吞掉，别让焦点横向漂。
+                    // 多 P 按 ↓ 先到选集、单片到相关推荐；具体落点由下方 actionDownModifier 声明。
                     val hasEpisodes = detail.episodes.size > 1 && !detail.isLive
                     // 有没有相关推荐决定「上段吃不吃剩余高度」。
                     // 这里必须一路传到子节点的 Modifier 里：之前只把 Row 的 weight 去掉了，
@@ -193,47 +170,32 @@ fun DetailScreen(
                     // 的内容详情页上「一个按钮都没有」，按确认键却能起播，就是这个原因。
                     val hasRail = state.related.isNotEmpty()
 
-                    val focusScope = rememberCoroutineScope()
-                    val railFocusJob = remember { mutableStateOf<Job?>(null) }
-
-                    // 相关推荐是独立异步加载：空窗期按 ↓ 不能吞成死键，也不能让系统几何搜索
-                    // 横向跳到「收藏」。先等它到位（最多 0.9s），再短重试把焦点送进首卡。
-                    // shouldContinue 用按键令牌判断用户是否已主动改向，避免异步到达后抢焦。
-                    suspend fun awaitRailAndFocus(shouldContinue: () -> Boolean) {
-                        val deadline = System.currentTimeMillis() + 900L
-                        while (state.related.isEmpty() && System.currentTimeMillis() < deadline) {
-                            if (!shouldContinue()) return
-                            delay(60L)
-                        }
-                        if (state.related.isNotEmpty()) {
-                            railRequester.requestFocusWhenReady(shouldContinue = shouldContinue)
-                        }
+                    // 焦点链全部用声明式 focusProperties：方向键由框架在真实焦点节点间导航，
+                    // 目标 requestFocus 后自动把纵向滚动容器带到可见位置。不再 preview 拦截按键、
+                    // 不维护按键令牌/协程重试——旧实现在相关推荐异步未组合时会先吞掉 ↓ 却聚焦失败，
+                    // 真机表现为「播放键按 ↓ 没反应」。目标段未渲染时不挂对应桥，回退默认几何导航。
+                    // 动作条 ↓：多 P 先到选集首枚；无选集但有相关推荐直接到首卡；都没有就走默认。
+                    val actionDownModifier = when {
+                        hasEpisodes -> Modifier.focusProperties { down = episodeRequester }
+                        hasRail -> Modifier.focusProperties { down = railRequester }
+                        else -> Modifier
                     }
-
-                    // 动作行 ↓：多 P 先到选集首枚；单片直接等相关推荐就绪后落首卡。
-                    val focusFromActions: () -> Boolean = {
-                        val startToken = navToken
-                        val stillNavigating = { navToken == startToken }
-                        railFocusJob.value?.cancel()
-                        railFocusJob.value = focusScope.launch {
-                            if (hasEpisodes) {
-                                episodeRequester.requestFocusWhenReady(shouldContinue = stillNavigating)
-                            } else {
-                                awaitRailAndFocus(stillNavigating)
-                            }
-                        }
-                        true
+                    // 选集首枚 ↑ 回播放；选集行 ↓ 进相关推荐。
+                    val episodeFirstUpModifier =
+                        Modifier.focusProperties { up = playRequester }
+                    val episodeDownModifier = if (hasRail) {
+                        Modifier.focusProperties { down = railRequester }
+                    } else {
+                        Modifier
                     }
-                    // 选集行 ↓：跳过选集本身，直接到相关推荐。
-                    val focusRailFromEpisodes: () -> Boolean = {
-                        val startToken = navToken
-                        val stillNavigating = { navToken == startToken }
-                        railFocusJob.value?.cancel()
-                        railFocusJob.value = focusScope.launch {
-                            awaitRailAndFocus(stillNavigating)
-                        }
-                        true
+                    // 相关推荐是页面最后一段：↑ 回选集/动作条（每张卡都挂，避免几何按 x 坐标
+                    // 把第 2、3 张卡送到「收藏/点赞」，同一方向落点还变）；↓ 到底即停，
+                    // 不允许几何搜索把焦点横向挪到隔壁卡。
+                    val railUpModifier = Modifier.focusProperties {
+                        up = if (hasEpisodes) episodeLastRequester else playRequester
                     }
+                    val railDownModifier =
+                        Modifier.focusProperties { down = FocusRequester.Cancel }
                     // 相关推荐和首页内容墙共用同一套卡片尺度：同宽、16:9 封面、两行标题。
                     // 以前这里是小一号的 292×164 宽卡 + 单行小字，3 米外读不清，
                     // 也和首页形成了两种"卡片语言"。侧栏拆掉后整行可用的宽度变宽，
@@ -242,6 +204,11 @@ fun DetailScreen(
                     val railCellWidth = ((maxWidth - WeftDimen.ScreenPadding * 2 - WeftDimen.CardGap * (railColumns - 1)) / railColumns)
                         .coerceAtLeast(150.dp)
                     val railCover = (railCellWidth * 9f / 16f)
+                    // 选集数字格列数：固定宽高/间距，按内容宽反推（与下方数字格同一套常量）。
+                    // 放在 Column 外：这里处于 BoxWithConstraintsScope，能直接拿到 maxWidth；
+                    // 放进 Column 的内层 lambda 会因多 receiver 隐式解析而编译失败。
+                    val episodeColumns = ((maxWidth - WeftDimen.ScreenPadding * 2 + EpisodeCellGap) /
+                        (EpisodeCellWidth + EpisodeCellGap)).toInt().coerceIn(6, 14)
                 // 整页纵向滚动，而不是"一屏硬塞三段"。
                 // 手机横屏只有 ~390dp 高、而一段"封面 + 标题 + 动作 + 选集 + 相关推荐"
                 // 最少要 540dp：之前用 weight 硬压上段，结果封面被顶出屏幕、标题只剩一行
@@ -393,7 +360,7 @@ fun DetailScreen(
                             icon = Icons.Rounded.PlayArrow,
                             onClick = { onPlay(detail.episodes.firstOrNull()) },
                             focusRequester = playRequester,
-                            modifier = Modifier.crossFocus(Key.DirectionDown) { focusFromActions() },
+                            modifier = actionDownModifier,
                             entryFocus = true,
                             entryPrimary = true,
                         )
@@ -402,7 +369,7 @@ fun DetailScreen(
                             icon = if (state.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             tone = ButtonTone.Ghost,
                             active = state.favorite,
-                            modifier = Modifier.crossFocus(Key.DirectionDown) { focusFromActions() },
+                            modifier = actionDownModifier,
                             onClick = { vm.toggleFavorite(sourceItem) },
                         )
                         // 点赞：只给真正的登录态源出现。顺序固定为 播放 → 收藏 → 点赞 → 评论 → 缓存：
@@ -416,7 +383,7 @@ fun DetailScreen(
                                 icon = if (state.liked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
                                 tone = ButtonTone.Ghost,
                                 active = state.liked,
-                                modifier = Modifier.crossFocus(Key.DirectionDown) { focusFromActions() },
+                                modifier = actionDownModifier,
                                 onClick = vm::toggleLike,
                             )
                         }
@@ -425,7 +392,7 @@ fun DetailScreen(
                                 text = "评论",
                                 icon = Icons.Rounded.Comment,
                                 tone = ButtonTone.Ghost,
-                                modifier = Modifier.crossFocus(Key.DirectionDown) { focusFromActions() },
+                                modifier = actionDownModifier,
                                 onClick = { onOpenComments(detail.title) },
                             )
                         }
@@ -451,7 +418,7 @@ fun DetailScreen(
                                     else -> Icons.Rounded.Close
                                 },
                                 tone = ButtonTone.Ghost,
-                                modifier = Modifier.crossFocus(Key.DirectionDown) { focusFromActions() },
+                                modifier = actionDownModifier,
                                 onClick = {
                                     vm.toggleDownload(
                                         playableId = detail.playableId,
@@ -488,40 +455,63 @@ fun DetailScreen(
                         }
                     }
 
-                    // 选集：标签固定、分 P 胶囊横向自己滚。
-                    // 之前把它们全塞进一个 Row：27 集的剧只有前 3 枚看得见，第 6 枚之后
-                    // 直接顶出屏幕右缘（真机截图里"共 27 集"被竖着切成两半）。
-                    // 横向列表 + weight 之后，无论多少集都只在可视区内滚，永远不会溢出页面。
+                    // 选集：紧凑数字格（成熟 TV 应用的选集样式）。
+                    // 不再用「完整标题横向 chip」：超长标题会占掉大半行，而且横向 LazyRow 嵌在
+                    // 外层 verticalScroll 里，滚到后面按 ↓ 要跨两个滚动容器去屏外的相关推荐，
+                    // 焦点请求经常失败（真机：选到 P50 后按 ↓ 下不来）。固定列数分行的普通
+                    // Row/Column 一次性组合全部集数（几十枚轻量按钮无性能问题），上下左右交给
+                    // 框架几何导航；只有第一行挂「↑ 回播放」、最后一行挂「↓ 进相关推荐」。
                     if (detail.episodes.size > 1 && !detail.isLive) {
                         Spacer(Modifier.height(if (compactPage) 10.dp else 14.dp))
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "选集 · ${detail.episodes.size}",
-                                style = WeftType.Title.copy(fontSize = 15.sp),
-                                color = WeftColors.TextSecondary,
-                                maxLines = 1,
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            LazyRow(
-                                modifier = Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        Text(
+                            text = "选集 · 共 ${detail.episodes.size} 集",
+                            style = WeftType.Title.copy(fontSize = 15.sp),
+                            color = WeftColors.TextSecondary,
+                            maxLines = 1,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        val episodeRows = detail.episodes.chunked(episodeColumns)
+                        episodeRows.forEachIndexed { rowIndex, rowEpisodes ->
+                            val isFirstRow = rowIndex == 0
+                            val isLastRow = rowIndex == episodeRows.lastIndex
+                            // 最后一行常不满列（如 100 集 / 每行 14 个，末行只有 2 格）。
+                            // 倒数第二行在「下一行同列空缺」的格子上按 ↓，几何搜索会直接跳到
+                            // 下方相关推荐、跳过最后几集；这里显式把它接到末行首格，先落进末行，
+                            // 末行再按 ↓ 才进相关推荐。中间完整行不挂桥，交给框架按同列几何移动。
+                            val nextRow = episodeRows.getOrNull(rowIndex + 1)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(EpisodeCellGap),
                             ) {
-                                itemsIndexed(detail.episodes, key = { _, it -> it.id }) { index, episode ->
-                                    EpisodeChip(
-                                        episode = episode,
+                                rowEpisodes.forEachIndexed { colIndex, episode ->
+                                    val globalIndex = rowIndex * episodeColumns + colIndex
+                                    val downToLastRowStart = !isLastRow &&
+                                        nextRow != null && colIndex >= nextRow.size
+                                    EpisodeNumberButton(
+                                        number = globalIndex + 1,
                                         onClick = { onPlay(episode) },
-                                        focusRequester = if (index == 0) episodeRequester else null,
+                                        focusRequester = when {
+                                            globalIndex == 0 -> episodeRequester
+                                            isLastRow && colIndex == 0 -> episodeLastRequester
+                                            else -> null
+                                        },
                                         modifier = Modifier
+                                            .then(if (isFirstRow) episodeFirstUpModifier else Modifier)
+                                            .then(if (isLastRow) episodeDownModifier else Modifier)
                                             .then(
-                                                if (index == 0) {
-                                                    Modifier.crossFocus(Key.DirectionUp) { moveFocusTo(playRequester) }
+                                                if (downToLastRowStart) {
+                                                    Modifier.focusProperties {
+                                                        down = episodeLastRequester
+                                                    }
                                                 } else {
                                                     Modifier
                                                 },
-                                            )
-                                            .crossFocus(Key.DirectionDown) { focusRailFromEpisodes() },
+                                            ),
                                     )
                                 }
+                            }
+                            if (rowIndex != episodeRows.lastIndex) {
+                                Spacer(Modifier.height(EpisodeRowGap))
                             }
                         }
                     }
@@ -555,15 +545,7 @@ fun DetailScreen(
                                     width = railCellWidth,
                                     coverHeight = railCover,
                                     focusRequester = if (index == 0) railRequester else null,
-                                    modifier = Modifier
-                                        // ↑ 一律回到动作条首枚按钮：几何搜索会按 x 坐标把第 2、3 张卡
-                                        // 送到「收藏」「点赞」，同一方向落点还变，用户会觉得遥控器不听使唤。
-                                        .crossFocus(Key.DirectionUp) {
-                                            moveFocusTo(if (hasEpisodes) episodeRequester else playRequester)
-                                        }
-                                        // 这一条是页面最后一段：↓ 到底就是到底，
-                                        // 不能让几何最近搜索把焦点横着挪到隔壁卡。
-                                        .crossFocus(Key.DirectionDown) { true },
+                                    modifier = railUpModifier.then(railDownModifier),
                                     // 相关推荐与当前详情同源，不重复挂源名角标。
                                     showBadge = false,
                                 )
@@ -578,46 +560,33 @@ fun DetailScreen(
     }
 }
 
+/** 选集数字格尺寸：固定宽高 + 固定间距，保证每行各列 x 坐标一致，遥控器上下几何导航不串列。 */
+private val EpisodeCellWidth = 56.dp
+private val EpisodeCellHeight = 44.dp
+private val EpisodeCellGap = 8.dp
+private val EpisodeRowGap = 8.dp
+
 @Composable
-private fun EpisodeChip(
-    episode: Episode,
+private fun EpisodeNumberButton(
+    number: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null,
 ) {
     FocusableSurface(
         onClick = onClick,
-        modifier = modifier.height(58.dp),
+        modifier = modifier
+            .width(EpisodeCellWidth)
+            .height(EpisodeCellHeight),
         focusRequester = focusRequester,
         shape = RoundedCornerShape(10.dp),
-        focusScale = 1.03f,
+        focusScale = 1.08f,
         glow = false,
     ) {
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .padding(horizontal = 18.dp)
-                .fillMaxHeight(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                Modifier
-                    .size(26.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.08f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = WeftColors.Accent,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                text = episode.title.decodeHtmlEntities(),
-                style = WeftType.Label.copy(fontSize = 15.sp),
+                text = number.toString(),
+                style = WeftType.Label.copy(fontSize = 16.sp),
                 color = WeftColors.TextPrimary,
                 maxLines = 1,
             )

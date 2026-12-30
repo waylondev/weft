@@ -8,7 +8,6 @@ import android.view.KeyEvent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import android.util.Log
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.C
@@ -41,7 +40,7 @@ internal class PlayerController(
 
     // —— 外层回调：每次重组刷新，避免闭包停在旧的返回栈 / 旧的连播目标上 ——
     var onExit: () -> Unit = {}
-    var onSwitch: (MediaItem) -> Unit = {}
+    var onSwitch: (MediaItem, List<MediaItem>, Int) -> Unit = { _, _, _ -> }
     var onPlayNext: (PlayerRequest) -> Unit = {}
 
     // —— 播放器与进度 ——
@@ -55,7 +54,8 @@ internal class PlayerController(
     var renderedHeight by mutableIntStateOf(0)
 
     // —— 控制层 ——
-    var controlsVisible by mutableStateOf(true)
+    // 换台/连播重建时由 PlayerRequest 决定初始态：换台必须沿用「控制条已收起」的看片状态。
+    var controlsVisible by mutableStateOf(request.startControlsVisible)
     var lastInteraction by mutableLongStateOf(0L)
     var panel by mutableStateOf<Panel?>(null)
     var controlIndex by mutableIntStateOf(0)
@@ -68,8 +68,6 @@ internal class PlayerController(
     /** 进度条上方那行「高能」：遥控器上键爬上去之后，左右选、确认跳。 */
     var hotIndex by mutableIntStateOf(0)
     var onHotRow by mutableStateOf(false)
-    /** 快进链路的诊断 tag：真机上"按了没反应"只能靠这条日志分清是按键没到、还是 seek 没落地。 */
-    private val SEEK_TAG = "WeftSeek"
 
     /** 是否在控制条的按钮选择态（左右键归按钮）。见 [PlayerKeyState.onBar]。 */
     var onBar by mutableStateOf(false)
@@ -154,7 +152,13 @@ internal class PlayerController(
         }
         // HUD 是「大字 + 右侧小字」两段：左侧标题、右侧方向，少写右边会留下上一帧的 "--:--"
         showHud(headline = target.title, detail = if (delta > 0) "下一个" else "上一个")
-        onSwitch(target)
+        emitSwitch(target)
+    }
+
+    /** 把当前会话队列与新下标交给外层：重建播放页后 UP/DOWN 仍在同一条序列上。 */
+    private fun emitSwitch(target: MediaItem) {
+        val s = vm.state.value
+        onSwitch(target, s.queue, s.queueIndex)
     }
 
     /** 落盘位置优先取播放器实时值：刚拖动完、500ms 的 tick 还没刷新缓存位置时也准确。 */
@@ -211,7 +215,6 @@ internal class PlayerController(
         pendingSeekSince = System.currentTimeMillis()
         pendingSeekTries = 0
         player?.seekTo(wanted)
-        Log.i(SEEK_TAG, "seekTo want=$wanted from=${positionMs} dur=$durationMs player=${player != null}")
     }
 
     /**
@@ -346,11 +349,9 @@ internal class PlayerController(
         if (want >= 0) {
             val now = System.currentTimeMillis()
             if (kotlin.math.abs(exo.currentPosition - want) <= 2_500L) {
-                Log.i(SEEK_TAG, "seek 落地 want=$want at=${exo.currentPosition}")
                 pendingSeekMs = -1
                 pendingSeekTries = 0
             } else if (now - pendingSeekSince > 700 && pendingSeekTries < 6) {
-                Log.i(SEEK_TAG, "seek 补发 want=$want at=${exo.currentPosition} try=$pendingSeekTries")
                 exo.seekTo(want)
                 pendingSeekSince = now
                 pendingSeekTries++
@@ -408,14 +409,18 @@ internal class PlayerController(
             onPlayNext(next)
             return
         }
-        val follow = vm.autoplayTarget()
-        if (follow != null) {
-            showHud(headline = follow.title, detail = "连播")
-            onSwitch(follow)
-        } else {
-            ended = true
-            controlsVisible = true
+        // 相关推荐连播复用换台的同一套队列推进（含 autoplayNext 开关），
+        // 避免「自动连播」和「手动 DOWN」各用一套下标、重建后错位。
+        if (vm.state.value.autoplayNext) {
+            val follow = vm.switchTarget(1)
+            if (follow != null) {
+                showHud(headline = follow.title, detail = "连播")
+                emitSwitch(follow)
+                return
+            }
         }
+        ended = true
+        controlsVisible = true
     }
 
     // ————————————————— 遥控器 —————————————————
@@ -446,10 +451,7 @@ internal class PlayerController(
             ),
             actionDown = action == KeyEvent.ACTION_DOWN,
         )
-        if (!result.consumed) {
-            Log.i(SEEK_TAG, "key=$keyCode 未消费 state=$state")
-            return false
-        }
+        if (!result.consumed) return false
         controlsVisible = result.state.controlsVisible
         if (!result.state.panelOpen && panel != null) panel = null
         panelIndex = result.state.panelIndex
@@ -458,12 +460,6 @@ internal class PlayerController(
         onHotRow = result.state.onHotRow
         onBar = result.state.onBar
         if (result.interacted) touch()
-        Log.i(
-            SEEK_TAG,
-            "key=$keyCode cmd=${result.command} onBar=${result.state.onBar} " +
-                "controls=${result.state.controlsVisible} panel=${result.state.panelOpen} " +
-                "pos=${positionMs} dur=$durationMs player=${player != null}",
-        )
         when (val command = result.command) {
             PlayerCommand.TogglePlay -> togglePlay()
             is PlayerCommand.Seek -> seekBy(command.deltaMs)

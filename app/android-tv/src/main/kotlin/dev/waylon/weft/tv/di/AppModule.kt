@@ -6,6 +6,7 @@ import dev.waylon.weft.ai.openai.OpenAiIntentParser
 import dev.waylon.weft.core.ai.Curator
 import dev.waylon.weft.core.ai.IntentParser
 import dev.waylon.weft.core.model.MediaId
+import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.composeTitle
 import dev.waylon.weft.core.model.isGenericEpisodeTitle
 import dev.waylon.weft.core.network.WeftHttp
@@ -119,6 +120,23 @@ data class PlayerRequest(
     val episodeTitle: String? = null,
     /** 落库用的封面：没有它，「继续观看」卡片只能退回程序化海报。 */
     val coverUrl: String? = null,
+    /**
+     * 进入播放页时控制条是否默认展开。首次从详情播放为 true（展示按键说明与控件）；
+     * 播放中按上下键「换台」会整体重建播放页，此时必须保持收起——否则重建后控制条误亮，
+     * 再按上键会被状态机当成「进入控制条选择」而不是「切回上一个视频」，左右也变成移动按钮。
+     */
+    val startControlsVisible: Boolean = true,
+    /** 是否在进入时弹一次按键说明 HUD；换台重建时不弹，避免盖掉「上一个/下一个」标题提示。 */
+    val showKeyHint: Boolean = true,
+    /**
+     * 上下键换台的会话队列（含当前视频）与当前下标。
+     *
+     * 跨视频换台会整体重建播放页与 ViewModel，队列必须随请求带回来，否则新页面只用当前
+     * 视频的相关推荐重置队列，按「上一个」永远越界、切不回刚看的视频。空列表表示首次进入，
+     * 由 PlayerViewModel 拉相关推荐初始化。仅在内存总线流转，不进导航参数、无需序列化。
+     */
+    val queue: List<MediaItem> = emptyList(),
+    val queueIndex: Int = 0,
 ) {
     fun next(): PlayerRequest? {
         if (episodes.size < 2) return null

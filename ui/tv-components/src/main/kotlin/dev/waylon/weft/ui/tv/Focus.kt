@@ -270,7 +270,9 @@ fun FocusableSurface(
                 },
             )
             .onFocusChanged {
-                if (focusedState != it.isFocused) FocusMemory.onContentFocus(focusNodeId, it.isFocused)
+                if (focusedState != it.isFocused) {
+                    FocusMemory.onContentFocus(focusNodeId, it.isFocused)
+                }
                 FocusMemory.debugSink?.invoke(
                     "focus key=$focusKey node=${System.identityHashCode(focusNodeId)} on=${it.isFocused}",
                 )

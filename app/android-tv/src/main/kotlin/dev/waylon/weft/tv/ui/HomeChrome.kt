@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -79,7 +80,10 @@ internal fun HomeTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = pad, end = pad, top = if (compact) 8.dp else 14.dp, bottom = 2.dp),
+            .padding(start = pad, end = pad, top = if (compact) 8.dp else 14.dp, bottom = 2.dp)
+            // 区域判定直接看焦点树（hasFocus 含后代），不走 FocusableSurface 被输入模式
+            // 门控的视觉回调：BACK 程序化移焦时也能立刻把"焦点在顶栏"同步给返回栈。
+            .onFocusChanged { if (it.hasFocus) onZone(HomeZone.Chrome) },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(22.dp),
     ) {
@@ -98,7 +102,6 @@ internal fun HomeTopBar(
                         selected = id == activeSource,
                         onClick = { onSelectSource(id) },
                         focusRequester = if (id == activeSource) sourceRequester else null,
-                        onFocus = { onZone(HomeZone.Chrome) },
                         keyModifier = Modifier.focusProperties {
                             down = chipRequester
                             // 只在最右一枚声明向右的边界桥，避免抢走行内每一次 →。
@@ -120,14 +123,12 @@ internal fun HomeTopBar(
             label = "搜索",
             onClick = onSearch,
             focusRequester = searchRequester,
-            onFocus = { onZone(HomeZone.Chrome) },
             keyModifier = Modifier.focusProperties { down = chipRequester },
         )
         IconAction(
             icon = Icons.Rounded.People,
             label = "我的",
             onClick = onMine,
-            onFocus = { onZone(HomeZone.Chrome) },
             keyModifier = Modifier.focusProperties { down = chipRequester },
             accentTint = mineLoggedIn,
             badge = mineLoggedIn,
@@ -136,7 +137,6 @@ internal fun HomeTopBar(
             icon = Icons.Rounded.Settings,
             label = "设置",
             onClick = onSettings,
-            onFocus = { onZone(HomeZone.Chrome) },
             keyModifier = Modifier.focusProperties { down = chipRequester },
         )
     }
@@ -155,7 +155,6 @@ private fun SourceChip(
     selected: Boolean,
     onClick: () -> Unit,
     focusRequester: FocusRequester? = null,
-    onFocus: (() -> Unit)? = null,
     keyModifier: Modifier = Modifier,
 ) {
     var focusedRaw by remember { mutableStateOf(false) }
@@ -178,10 +177,7 @@ private fun SourceChip(
         glow = false,
         chrome = false,
         focusRequester = focusRequester,
-        onFocused = {
-            focusedRaw = it
-            if (it) onFocus?.invoke()
-        },
+        onFocused = { focusedRaw = it },
         modifier = Modifier
             .then(keyModifier)
             .height(34.dp)
@@ -230,7 +226,6 @@ private fun IconAction(
     label: String,
     onClick: () -> Unit,
     focusRequester: FocusRequester? = null,
-    onFocus: (() -> Unit)? = null,
     keyModifier: Modifier = Modifier,
     /** 非聚焦时用强调色点亮（如已登录的账号入口）。 */
     accentTint: Boolean = false,
@@ -249,10 +244,7 @@ private fun IconAction(
         glow = false,
         chrome = false,
         focusRequester = focusRequester,
-        onFocused = {
-            focusedRaw = it
-            if (it) onFocus?.invoke()
-        },
+        onFocused = { focusedRaw = it },
         modifier = Modifier
             .size(38.dp)
             .clip(RoundedCornerShape(50))
@@ -327,7 +319,9 @@ internal fun ChipRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = pad, end = pad, top = 2.dp, bottom = 2.dp),
+            .padding(start = pad, end = pad, top = 2.dp, bottom = 2.dp)
+            // 分区行区域：chip 与「更多」任一枚持焦都算 Chip 层，BACK 统一回顶栏源行。
+            .onFocusChanged { if (it.hasFocus) onZone(HomeZone.Chip) },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -343,10 +337,8 @@ internal fun ChipRow(
                 tier = PillTier.Chip,
                 keyModifier = verticalBridge,
                 focusRequester = if (section.key == selectedKey) chipRequester else null,
-                onFocus = {
-                    onZone(HomeZone.Chip)
-                    onChipFocus(section.key)
-                },
+                // 区域上报已上移到 ChipRow 容器；这里只保留"焦点即切分区"的防抖逻辑。
+                onFocus = { onChipFocus(section.key) },
             )
         }
         // 面板入口常驻行末，用图标 + 「更多」和分区区分开，不会被当成"又一个频道"。
@@ -357,7 +349,6 @@ internal fun ChipRow(
             onClick = onMore,
             tier = PillTier.Chip,
             keyModifier = verticalBridge,
-            onFocus = { onZone(HomeZone.Chip) },
         )
     }
 }
