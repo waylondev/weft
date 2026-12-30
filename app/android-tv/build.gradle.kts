@@ -113,6 +113,7 @@ dependencies {
     implementation(project(":provider:playlist"))
     implementation(project(":provider:bilibili"))
     implementation(project(":provider:peertube"))
+    implementation(project(":provider:subscription"))
     implementation(project(":ui:design-tokens"))
     // 二维码编码：纯 Java 无 Android 依赖，只为把登录 URL 画成码
     implementation("com.google.zxing:core:3.5.3")

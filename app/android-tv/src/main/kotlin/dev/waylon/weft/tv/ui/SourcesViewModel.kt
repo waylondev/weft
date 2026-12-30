@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dev.waylon.weft.core.provider.ProviderDescriptor
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.store.PlaylistConfig
+import dev.waylon.weft.core.store.SubscriptionConfig
 import dev.waylon.weft.core.store.WeftStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +22,8 @@ class SourcesViewModel(
         val providers: List<ProviderDescriptor> = emptyList(),
         val enabled: Map<String, Boolean> = emptyMap(),
         val playlists: List<PlaylistConfig> = emptyList(),
+        val subscriptions: List<SubscriptionConfig> = emptyList(),
+        val subscriptionInput: String = "",
         val input: String = "",
         val message: String? = null,
     )
@@ -36,6 +39,7 @@ class SourcesViewModel(
                     providers = hub.descriptors(),
                     enabled = effectiveEnabled(),
                     playlists = store.settings.value.playlists,
+                    subscriptions = store.settings.value.subscriptions,
                 )
             }
         }
@@ -98,6 +102,44 @@ class SourcesViewModel(
         viewModelScope.launch {
             store.removePlaylist(id)
             _state.update { it.copy(playlists = store.settings.value.playlists) }
+        }
+    }
+
+    fun onSubscriptionInputChange(value: String) {
+        _state.update { it.copy(subscriptionInput = value) }
+    }
+
+    /**
+     * 添加订阅源。
+     *
+     * 格式判断只看地址：`.json` 结尾按 TVBox / LibreTV 订阅配置处理，其余当作 CMS 采集接口。
+     * 不做"探测一下再决定"——探测一个连不上的地址要等十秒，用户会以为按钮坏了。
+     */
+    fun addSubscription() {
+        val url = _state.value.subscriptionInput.trim()
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            _state.update { it.copy(message = "请填完整的订阅地址（http/https 开头）") }
+            return
+        }
+        val kind = if (url.substringBefore('?').endsWith(".json", ignoreCase = true)) "TVBOX" else "CMS"
+        viewModelScope.launch {
+            val config = store.addSubscription(url = url, kind = kind)
+            store.setProviderEnabled("subscription", true)
+            _state.update {
+                it.copy(
+                    subscriptions = store.settings.value.subscriptions,
+                    enabled = effectiveEnabled(),
+                    subscriptionInput = "",
+                    message = "已添加「${config.name}」，去首页看看",
+                )
+            }
+        }
+    }
+
+    fun removeSubscription(id: String) {
+        viewModelScope.launch {
+            store.removeSubscription(id)
+            _state.update { it.copy(subscriptions = store.settings.value.subscriptions) }
         }
     }
 

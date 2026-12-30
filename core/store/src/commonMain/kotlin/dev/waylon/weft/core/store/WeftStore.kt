@@ -211,6 +211,27 @@ class WeftStore(
     }
 
     /**
+     * 加一条订阅源。[kind] 由界面按地址后缀判断（`.json` 视为 TVBox 订阅，其余按 CMS 接口），
+     * 名字不填就取主机名，和播单一致。
+     */
+    suspend fun addSubscription(url: String, kind: String = "CMS"): SubscriptionConfig = mutateReturning {
+        val config = SubscriptionConfig(
+            id = "sub-" + Random.nextLong(1_000_000).toString(36),
+            name = displayNameFor(url),
+            url = url.trim(),
+            kind = kind,
+        )
+        val next = _settings.value.copy(subscriptions = _settings.value.subscriptions + config)
+        _settings.value = next
+        write(FILE_SETTINGS, next)
+        config
+    }
+
+    suspend fun removeSubscription(id: String) = updateSettings {
+        it.copy(subscriptions = it.subscriptions.filterNot { config -> config.id == id })
+    }
+
+    /**
      * 写操作一律跑在 [NonCancellable] 里。
      *
      * 起因是一个真机问题：播放页把弹幕开关的落盘放在 PlayerViewModel 的 viewModelScope 里，

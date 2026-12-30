@@ -78,6 +78,21 @@ data class PlaylistConfig(
 )
 
 /**
+ * 一条订阅源：用户自己填的采集接口地址，或 TVBox / LibreTV 那种 JSON 订阅配置。
+ *
+ * 和播单一样，Weft 只提供"能读这种格式"的能力，不内置任何地址、不分发内容。
+ */
+@Serializable
+data class SubscriptionConfig(
+    val id: String,
+    val name: String,
+    val url: String,
+    /** `CMS` = 直接是可播放采集接口；`TVBOX` = JSON 订阅，里面 `sites[].api` 才是接口。 */
+    val kind: String = "CMS",
+    val enabled: Boolean = true,
+)
+
+/**
  * AI 助手的配置。默认全空且关闭——应用不内置任何密钥，也不替用户做选择。
  *
  * 三项内容都填了才算可用：少一项只会得到 401，界面上不如根本不出现入口。
@@ -101,6 +116,8 @@ data class AppSettings(
     val autoplayNext: Boolean = true,
     val providerEnabled: Map<String, Boolean> = emptyMap(),
     val playlists: List<PlaylistConfig> = emptyList(),
+    /** 用户自填的订阅源（CMS 采集接口 / TVBox 配置）。默认空，开箱没有任何内置地址。 */
+    val subscriptions: List<SubscriptionConfig> = emptyList(),
     val showDemoSource: Boolean = true,
     /** 第三方源的登录态（如 bili 的 SESSDATA cookie）。按 providerId 存，Provider 自己不认识存储。 */
     val providerSessions: Map<String, String> = emptyMap(),

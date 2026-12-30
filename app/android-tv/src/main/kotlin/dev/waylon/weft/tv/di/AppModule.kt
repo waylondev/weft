@@ -13,8 +13,13 @@ import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.provider.VideoProvider
 import dev.waylon.weft.core.store.WeftStore
 import dev.waylon.weft.provider.acfun.AcFunProvider
+import dev.waylon.weft.provider.archive.ArchiveProvider
+import dev.waylon.weft.provider.peertube.PeerTubeProvider
 import dev.waylon.weft.provider.bilibili.BiliProvider
 import dev.waylon.weft.provider.playlist.PlaylistProvider
+import dev.waylon.weft.provider.subscription.SubscriptionProvider
+import dev.waylon.weft.provider.subscription.SubscriptionKind
+import dev.waylon.weft.provider.subscription.SubscriptionRef
 import dev.waylon.weft.provider.playlist.PlaylistRef
 import okio.Path.Companion.toPath
 import org.koin.android.ext.koin.androidContext
@@ -82,16 +87,42 @@ val appModule = module {
 
     single {
         val store: WeftStore = get()
+        SubscriptionProvider(
+            subscriptions = {
+                store.settings.value.subscriptions.map {
+                    SubscriptionRef(
+                        id = it.id,
+                        name = it.name,
+                        url = it.url,
+                        kind = if (it.kind == "TVBOX") SubscriptionKind.TVBOX_JSON else SubscriptionKind.CMS,
+                        enabled = it.enabled,
+                    )
+                }
+            },
+            http = get(),
+            clock = { System.currentTimeMillis() },
+        )
+    }
+
+    single { PeerTubeProvider(http = get()) }
+
+    single { ArchiveProvider(http = get()) }
+
+    single {
+        val store: WeftStore = get()
         ProviderHub(
             providers = listOf<VideoProvider>(
-                // 真源只有三个：B 站（内容全、画质/弹幕/评论可用）、A 站（第二内容源，
-                // 排行+搜索实测可用，弹幕接口未通所以不声明 DANMAKU）、用户自建播单。
-                // 演示源、PeerTube 实例、Internet Archive 实测都不合格：
-                // 前两者不稳定，archive 单次检索常要十几秒并把首屏一起拖慢，画质多为 480p。
-                // 模块都还在，需要时一行装配即可加回。
+                // 真源四个：B 站（内容全、画质/弹幕/评论可用）、A 站（排行+搜索可用，
+                // 弹幕接口未通所以不声明 DANMAKU）、用户自建播单、用户自填订阅源。
+                // 订阅源默认没有任何地址——能力在，内容由用户自己决定要不要接。
+                // PeerTube 与 Internet Archive 重新装配回来，但默认关闭、只作可选源：
+                // 它们的画质与检索速度实测比不上国内源，用户想用再在「源管理」里打开。
                 get<BiliProvider>(),
                 get<AcFunProvider>(),
                 get<PlaylistProvider>(),
+                get<SubscriptionProvider>(),
+                get<PeerTubeProvider>(),
+                get<ArchiveProvider>(),
             ),
             enabledIds = { store.settings.value.enabledProviderIds },
         )
