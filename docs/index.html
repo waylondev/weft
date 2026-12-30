@@ -7,10 +7,18 @@
 <meta name="description" content="Weft 是电视优先的 Android 多源播放器：源是插件（一个模块 + 一行注册），遥控器焦点链路显式写死，数据全部留在本机，AI 只把人话翻成检索词。同一份 APK 电视与手机通用。" />
 <meta name="theme-color" content="#06070a" />
 <meta property="og:type" content="website" />
+<meta property="og:site_name" content="Weft" />
+<meta property="og:locale" content="zh_CN" />
+<meta property="og:url" content="https://waylondev.github.io/weft/" />
 <meta property="og:title" content="Weft — 把多个视频源，织进一块屏幕" />
 <meta property="og:description" content="电视优先的 Android 多源播放器：源是插件、遥控器优先、本地优先、AI 只做翻译。44 秒看完真实界面。" />
-<meta property="og:image" content="img/home.webp" />
+<!-- 分享卡片必须有绝对地址 + 位图：webp 与相对路径在微信 / X / Discord 上经常抓不到图 -->
+<meta property="og:image" content="https://waylondev.github.io/weft/img/social-preview.jpg" />
+<meta property="og:image:width" content="1280" />
+<meta property="og:image:height" content="640" />
+<meta property="og:image:alt" content="Weft 首页：源切换、推荐 / 热门分区行与一屏内容墙" />
 <meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:image" content="https://waylondev.github.io/weft/img/social-preview.jpg" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2306070A'/%3E%3Ctext x='32' y='44' font-size='34' font-family='monospace' fill='%235BE0BE' text-anchor='middle'%3EW%3C/text%3E%3C/svg%3E" />
 
 <style>
@@ -167,6 +175,38 @@
 
   .lede b { color: var(--text); font-weight: 620; }
 
+  /* 首屏三条卖点：一行一条，手机上也不糊成一段 */
+  .points {
+    list-style: none;
+    margin: 0 0 28px;
+    padding: 0;
+    display: grid;
+    gap: 9px;
+    max-width: 34em;
+  }
+
+  .points li {
+    font-size: 14.5px;
+    color: var(--text-2);
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+    line-height: 1.55;
+  }
+
+  .points li::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 10px rgba(91, 224, 190, 0.8);
+    flex: none;
+    transform: translateY(-2px);
+  }
+
+  .points b { color: var(--text); font-weight: 620; }
+
   .cta { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
 
   .btn {
@@ -202,12 +242,12 @@
     font-size: 13px;
     color: var(--text-3);
     display: flex;
-    gap: 16px;
+    gap: 8px 18px;
     flex-wrap: wrap;
   }
 
-  .meta span::before { content: "· "; color: var(--text-3); }
-  .meta span:first-child::before { content: ""; }
+  /* 换行时不留下孤零零的分隔点，只用间距分隔 */
+  .meta span { white-space: nowrap; }
 
   /* 电视框（演示视频） */
   .tv {
@@ -427,7 +467,8 @@
   .shot img {
     display: block;
     width: 100%;
-    aspect-ratio: 16 / 9;
+    /* 源图是 1440×693：按原比例锁高，cover 才不会裁掉界面边缘 */
+    aspect-ratio: 1440 / 693;
     object-fit: cover;
     background: #0b0d12;
   }
@@ -555,8 +596,30 @@
     .bar nav a[href="#eng"] { display: none; }
     .meta { font-size: 12.5px; gap: 6px 14px; }
     .meta span::before { content: ""; }
+    /* 手机首屏：正文再收一点，保证标题、三条卖点、下载按钮和演示画面同屏可见 */
+    .lede { font-size: 15px; margin-bottom: 22px; }
+    .points { gap: 7px; margin-bottom: 22px; }
+    .points li { font-size: 13.5px; }
+    .hero { padding-top: 36px; }
   }
 </style>
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Weft",
+  "alternateName": "weft 电视端多源播放器",
+  "applicationCategory": "MultimediaApplication",
+  "operatingSystem": "Android 8.0+",
+  "url": "https://waylondev.github.io/weft/",
+  "downloadUrl": "https://github.com/waylondev/weft/releases/latest",
+  "codeRepository": "https://github.com/waylondev/weft",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "description": "电视优先的 Android 多源视频播放器：Provider 插件化、遥控器焦点链路显式化、收藏与历史只存本机。",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" }
+}
+</script>
 </head>
 
 <body>
@@ -584,21 +647,24 @@
       <div class="eyebrow">Android TV · 多源播放器 · Apache-2.0</div>
       <h1>把多个视频源，<br /><em>织进一块屏幕</em></h1>
       <p class="lede">
-        源是插件：<b>接一个新源只加一个模块、一行注册</b>，首页、搜索、详情、播放全部自动共享。
-        首页是「源切换 + 分区行 + 内容墙」：默认推荐流，其余分区按源各自提供，不把十几个分区各推一遍；B站、A站的分区按源分开、不混排。
-        遥控器的每一次按键都有确定落点；<b>收藏、历史、缓存只留在本机</b>；
-        AI 是可选增强，不配接口就完全不出现；屏幕上每个封面都来自真实接口、真的能播。
+        电视优先的 Android 播放器：薄宿主 + 可插拔 Provider，业务逻辑全在纯 Kotlin 层。
+        同一个 APK，电视和手机都能装。
       </p>
+      <ul class="points">
+        <li><span><b>源是插件</b>：接一个新源只加一个模块、一行注册，首页 / 搜索 / 详情 / 播放全站共享</span></li>
+        <li><span><b>遥控器有确定落点</b>：焦点链路显式写死并带单测，不靠系统几何推导猜</span></li>
+        <li><span><b>数据只在本机</b>：收藏、历史、缓存不上传；AI 可选，不配接口就完全不出现</span></li>
+      </ul>
       <div class="cta">
         <a class="btn btn-primary" href="https://github.com/waylondev/weft/releases/latest">下载 APK</a>
         <a class="btn btn-ghost" href="https://github.com/waylondev/weft">看源码</a>
         <a class="btn btn-ghost" href="#demo">▶ 观看演示</a>
       </div>
       <div class="meta">
+        <span>最新 0.64.0（2026-12-30）</span>
         <span>16 个 Gradle 模块</span>
         <span>460 个单测，CI 全绿</span>
-        <span>minSdk 26 · 电视 / 手机同包</span>
-        <span>Apache-2.0</span>
+        <span>minSdk 26 · Apache-2.0</span>
       </div>
     </div>
 
@@ -640,12 +706,12 @@
         <tr>
           <td>遥控器</td>
           <td>靠系统焦点几何推导，按几下就跳项、进不去页内按钮</td>
-          <td>焦点链路显式写死：导航、行间、行内、入口落点；浮层自己持有游标，按键统一走 <code>TvKeyBus</code></td>
+          <td>焦点链路显式写死：导航、行间、行内、入口落点；浮层自持游标，按键统一走 <code>TvKeyBus</code>，可单测</td>
         </tr>
         <tr>
           <td>首页</td>
           <td>十几个分区各推一遍，首屏发一串请求</td>
-          <td>只有两级——<b>推荐</b>（真推荐流）/ <b>热门</b>（选分区）；首屏只发一个请求，单源失败不盖整页</td>
+          <td>只有两级——<b>推荐</b> / <b>热门</b>（选分区）；首屏只发一个请求，单源失败不盖整页</td>
         </tr>
         <tr>
           <td>AI</td>
@@ -655,7 +721,7 @@
         <tr>
           <td>数据</td>
           <td>收藏、历史、观看记录上传云端</td>
-          <td>统一留在本机（条目带 <code>providerId</code>）；AI 只收你当次输入的那一句话（≤200 字）</td>
+          <td>全留本机，条目带 <code>providerId</code>；源的云端库只读不反向覆盖</td>
         </tr>
       </table>
     </div>
@@ -668,19 +734,14 @@
 
     <div class="grid g3">
       <div class="card">
-        <h3><span class="dot"></span>两级首页，一屏内容墙</h3>
-        <p>首页是<b>源切换 + 分区行 + 内容墙</b>：<b>推荐</b>是真推荐流，其余分区按源各自提供的排行挑选（B站、A站分区分开不混排，可展开全部）。首屏只发一个请求，单源失败不盖整页。</p>
-        <p>看过的不再回到列表；继续观看与观看记录收在「我的」里，首页专心做内容发现。</p>
-      </div>
-      <div class="card">
-        <h3><span class="dot"></span>搜索极简，源在最外层</h3>
-        <p>不做各源结果混排：在首页左上角选好当前源，搜索就只搜这一个源，搜索页里不再放切换器。排序紧凑收在搜索框同一行（综合 / 最多播放 / 最新发布 / 最多弹幕），不占整屏。</p>
-        <p>滑到底自动续页并按 id 去重，上游忽略页码重复返回时立刻提示到底，绝不拿重复内容凑加载；某源没有热搜就诚实留白，不补假榜单。空态保留最近搜索与热搜，进页就有东西可点。</p>
+        <h3><span class="dot"></span>搜索：只搜当前源</h3>
+        <p>在首页左上角选好源，搜索就只搜这一个源，页内不再放切换器；排序收在搜索框同一行（综合 / 最多播放 / 最新发布 / 最多弹幕）。</p>
+        <p>滑到底按 id 去重续页，上游重复返回时直接提示到底，不拿重复内容凑加载；空态给最近搜索与热搜，进页就有东西可点。</p>
       </div>
       <div class="card">
         <h3><span class="dot"></span>播放与降级</h3>
         <p>Media3 + 候选地址编排：解码失败换码率、网络抖动重试、DRM 明确拒绝。断点续播、倍速、清晰度、字幕轨。</p>
-        <p>还有卡顿看门狗：<b>缓冲 12 秒没进展自动走候选恢复</b>，切后台或被杀进程时续播进度立即落盘。</p>
+        <p>缓冲 12 秒没进展自动走候选恢复；切后台或进程被杀，续播进度立即落盘。</p>
       </div>
       <div class="card">
         <h3><span class="dot"></span>弹幕</h3>
@@ -688,23 +749,15 @@
       </div>
       <div class="card">
         <h3><span class="dot"></span>高能时刻</h3>
-        <p>端侧按弹幕密度算出最热的几段，控制条上一键跳过去——<b>纯本地计算</b>，不需要账号、不需要 AI。</p>
+        <p>端侧按弹幕密度算出最热的几段，控制条上一键跳过去——纯本地计算，不需要账号、不需要 AI。</p>
       </div>
       <div class="card">
         <h3><span class="dot"></span>直播与多 P</h3>
-        <p>直播分区进首页，HLS 拉流；未开播 / 无码流 / 网络失败三种情况分开说明，不混成一句"加载失败"。多 P 分集各自取地址。</p>
+        <p>直播进首页，HLS 拉流；未开播 / 无码流 / 网络失败三种情况分开说明，不混成一句"加载失败"。多 P 分集各取地址。</p>
       </div>
       <div class="card">
         <h3><span class="dot"></span>我的：收藏 / 缓存 / 记录</h3>
-        <p>三样都在本机。缓存显示占用并可一键清空；收藏按最近排序、支持单条删除与批量清空；观看记录是流水，超出上限自动裁剪。</p>
-      </div>
-      <div class="card">
-        <h3><span class="dot"></span>源管理</h3>
-        <p>开关 + 能力标注（首页 / 搜索 / 直播 / 字幕 / 弹幕）。M3U 播单自己贴，不内置任何播单，也不对播单内容授权负责。</p>
-      </div>
-      <div class="card">
-        <h3><span class="dot"></span>手机同包</h3>
-        <p>同一个 APK 装到手机：单击显隐控制条、双击播放暂停、横向拖动进度。横屏使用，界面按 TV 尺度设计，不为手机另做一套。</p>
+        <p>三样都在本机，不上传。缓存显示占用可一键清空；收藏按最近排序、单条删除与批量清空；观看记录是流水，超出上限自动裁剪。</p>
       </div>
     </div>
   </section>
@@ -788,20 +841,8 @@
         <figcaption>弹幕 · 自绘弹幕层，颜色、密度跟源站一致</figcaption>
       </figure>
       <figure class="shot" style="margin:0">
-        <img src="img/player-controls.webp" alt="播放控制条：清晰度、倍速、弹幕开关与高能时刻" loading="lazy" />
-        <figcaption>播放控制 · 清晰度 / 倍速 / 弹幕开关 / 进度，高能时刻一键跳转</figcaption>
-      </figure>
-      <figure class="shot" style="margin:0">
         <img src="img/search.webp" alt="搜索页：单源搜索、紧凑排序与热搜" loading="lazy" />
         <figcaption>搜索 · 只搜当前源，排序与搜索框同行，进页有最近搜索与热搜</figcaption>
-      </figure>
-      <figure class="shot" style="margin:0">
-        <img src="img/mine.webp" alt="我的：收藏、离线缓存与本地数据" loading="lazy" />
-        <figcaption>我的 · 收藏 / 缓存 / 记录都在本机</figcaption>
-      </figure>
-      <figure class="shot" style="margin:0">
-        <img src="img/home.webp" alt="Weft 首页：推荐 / 热门 两级 + 一屏内容墙" loading="lazy" />
-        <figcaption>首页 · 推荐 / 热门 两级，一屏内容墙</figcaption>
       </figure>
     </div>
   </section>
@@ -831,18 +872,13 @@
         <p><code>WEFT_SCREENSHOT=1</code> 会用 Robolectric + Compose UI Test 把真实组件渲染成 1920×1080 PNG——没设备也能看到改动后的界面。</p>
       </div>
     </div>
-
-    <pre style="margin-top:16px"><span class="c"># 全部 KMP 模块单测 / app 层单测 / 出包</span>
-./gradlew allTests
-./gradlew :app:android-tv:testDebugUnitTest
-./gradlew :app:android-tv:assembleRelease   <span class="c"># 需自备 keystore</span></pre>
   </section>
 
   <section id="start">
     <div class="kicker">开始</div>
     <h2>两行命令装到电视上</h2>
 
-    <pre><span class="c"># 从 Releases 下载后（版本号以 Releases 里最新那个为准）</span>
+    <pre><span class="c"># 先从 Releases 下载对应版本</span>
 adb connect &lt;电视IP&gt;:5555
 adb install -r weft-0.64.0-release.apk</pre>
 
@@ -853,14 +889,21 @@ adb install -r weft-0.64.0-release.apk</pre>
 
     <h3 style="font-size:16px;margin:34px 0 14px">内置源</h3>
     <div class="src">
-      <div class="src-item"><span class="pill">默认开</span><div><b>哔哩哔哩</b><br /><span>真实推荐流与热门分区排行（接口支持的分区都可选，默认展示常见项、可展开全部）、直播、相关推荐、分段弹幕、评论、多 P；扫码登录后可用云端收藏 / 稍后再看 / 历史与点赞（未登录播放最高 720P）</span></div></div>
-      <div class="src-item"><span class="pill">默认开</span><div><b>A站</b><br /><span>十余个频道排行 + 搜索；频道榜每日 / 每周各 10 条、去重后一次给完，不假装能翻页；搜索按 pCursor 真实分页（每页 30 条，到底诚实停止）；HLS 多档直链、弹幕分页拉全量（高级弹幕不渲染）、多 P 分集各取各的地址</span></div></div>
+      <div class="src-item"><span class="pill">默认开</span><div><b>哔哩哔哩</b><br /><span>推荐与热门分区排行（接口支持的分区都可选）、直播、相关推荐、分段弹幕、评论（只读浏览）、多 P；扫码登录后可在「我的库」浏览该账号的稍后再看、收藏夹（只读）、点赞与观看历史（未登录播放最高 720P）</span></div></div>
+      <div class="src-item"><span class="pill">默认开</span><div><b>A站</b><br /><span>十余个频道排行 + 搜索；频道榜每日 / 每周各 10 条一次给完，不假装能翻页；搜索按真实游标分页（30 条 / 页，到底即停）；HLS 多档直链、弹幕分页拉全量（高级弹幕不渲染）、多 P 各取各的地址</span></div></div>
       <div class="src-item"><span class="pill off">默认关</span><div><b>我的播单</b><br /><span>自己贴 M3U；不内置任何播单，不对播单内容授权负责</span></div></div>
     </div>
     <p class="sub" style="margin-top:16px;font-size:13.5px;color:var(--text-3)">
       仓库里还有演示源、PeerTube、Internet Archive 的模块，实测不稳定或画质不足，默认不装配；
       需要时在 <code>di/AppModule.kt</code> 里加回一行即可——这就是"源是插件"的意思。
     </p>
+
+    <h3 style="font-size:16px;margin:34px 0 14px">装之前常问的三件事</h3>
+    <ul class="points" style="margin-bottom:0">
+      <li><span><b>装完为什么没内容？</b>不内置片源。它只调用所接入平台的公开接口，播单由你自己贴。</span></li>
+      <li><span><b>要不要登录？</b>不要。B站登录是可选增强，只为看云端库和点赞，不设登录墙。</span></li>
+      <li><span><b>收费吗？</b>免费开源，Apache-2.0，无内购、无广告。</span></li>
+    </ul>
   </section>
 
   <footer>
