@@ -143,8 +143,8 @@ data class AppSettings(
     val danmakuAreaTuned: Boolean = false,
 ) {
     /**
-     * 启用判定只有这一处：装完即可播（内置演示源默认开），
-     * 其余源默认关，由用户在「源管理」里自己决定。
+     * 启用判定只有这一处：装完即可播，内置真源默认全开，
+     * 用户在「源管理」里可以逐源关掉。
      * 任何页面都不得再写一套自己的默认值，否则首屏和源管理会互相打脸。
      */
     fun isProviderEnabled(providerId: String): Boolean =
@@ -157,15 +157,21 @@ data class AppSettings(
         const val RECENT_SEARCH_LIMIT = 8
 
         /**
-         * 首装默认开的真源：B 站 + A 站。
+         * 首装默认开的源：所有真内容源全开，只有演示源默认关。
          *
-         * 0.49 及以前这里带着 demo，结果新用户第一屏就是 Big Buck Bunny 那只兔子——
-         * 演示源本来是给「离线验证播放链路」用的，不该出现在片单里。现在它仍然内置、
-         * 仍然可手动打开（断网排查时有用），但默认关。
+         * 理由：源开关是"给用户一个关掉的按钮"，不是"给用户一个打开的门槛"。
+         * 装完还要先去源管理里逐个打开，等于把内容藏起来——用户会以为这个源没有内容。
          *
-         * A 站默认开：它是第二个真内容源，不默认开就等于用户装了也看不见——
-         * 而它的排行/搜索都是实测可用的，没有理由藏着。
+         * - `bili` / `acfun`：两个主内容源，画质与能力都实测可用；
+         * - `subscription`：默认没有任何地址（不内置采集源），开着也不会多发一个请求，
+         *   用户一旦在源管理里贴了地址，首页立刻就有新类别；
+         * - `playlist`：同上，空播单时 home/catalog 都是空列表；
+         * - `peertube` / `archive`：画质与检索速度不如国内源，但用户明确要求默认开——
+         *   慢是它们自己那一栏慢，首页首屏只拉当前源的第一栏，不会拖累别人。
+         * - `demo`：仍然默认关。它是 Big Buck Bunny 那套离线样片，不是内容源，
+         *   出现在片单里只会让用户以为这就是产品内容。
          */
-        val DEFAULT_ENABLED_PROVIDERS: Set<String> = setOf("bili", "acfun")
+        val DEFAULT_ENABLED_PROVIDERS: Set<String> =
+            setOf("bili", "acfun", "subscription", "playlist", "peertube", "archive")
     }
 }
