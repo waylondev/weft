@@ -3,6 +3,7 @@ package dev.waylon.weft.tv.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,19 +45,11 @@ import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.ButtonTone
-import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.WeftButton
 
 /**
- * AI 助手设置页。
- *
- * 设计上三条原则：
- * 1. **默认关闭**，且不预填任何地址与密钥——谁的服务谁付账，应用不替用户做主；
- * 2. 兼容 OpenAI 协议即可，地址可以填到 `/v1`，也容忍带 `/chat/completions` 的写法；
- * 3. 必须能给一次真实回执：点「测试」真发一次请求，把理解结果原样显示，
- *    否则用户配错了也无从知晓（搜索页按设计会静默降级）。
- *
- * 电视上打字不便，这几个框主要是"一次性配置"；手机端用触屏输入更顺手，同一份代码。
+ * AI 助手设置页。默认关闭、不预填地址密钥；兼容 OpenAI 协议；
+ * 「测试一次」真实发请求，配错时能立刻看到回执。
  */
 @Composable
 fun AiScreen(vm: AiViewModel, onBack: () -> Unit = {}) {
@@ -73,7 +66,7 @@ fun AiScreen(vm: AiViewModel, onBack: () -> Unit = {}) {
         Text("AI 助手", style = WeftType.Display.copy(fontSize = 42.sp), color = WeftColors.TextPrimary)
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "只用来把一句话翻成检索条件或片单骨架。不猜片名、不编内容，看到的每一行都来自真实搜索；不上传观看历史。",
+            text = "把一句话变成搜索条件，结果仍来自真实搜索。",
             style = WeftType.Body,
             color = WeftColors.TextSecondary,
         )
@@ -87,7 +80,7 @@ fun AiScreen(vm: AiViewModel, onBack: () -> Unit = {}) {
                 onClick = { vm.setEnabled(!state.ai.enabled) },
             )
             Text(
-                text = "关闭时所有 AI 入口都不出现，搜索照旧按关键词工作",
+                text = "关闭后搜索照常使用",
                 style = WeftType.Body,
                 color = WeftColors.TextDisabled,
             )
@@ -96,7 +89,7 @@ fun AiScreen(vm: AiViewModel, onBack: () -> Unit = {}) {
         Spacer(Modifier.height(26.dp))
         Field(
             label = "接口地址",
-            hint = "https://api.openai.com/v1 · 任何 OpenAI 兼容网关都行",
+            hint = "OpenAI 兼容地址，可填到 /v1",
             value = state.ai.baseUrl,
             onValueChange = vm::setBaseUrl,
         )
@@ -110,7 +103,7 @@ fun AiScreen(vm: AiViewModel, onBack: () -> Unit = {}) {
         Spacer(Modifier.height(14.dp))
         Field(
             label = "API Key",
-            hint = "只保存在这台设备的设置文件里，随请求发给上面这个地址",
+            hint = "仅保存在本机",
             value = state.ai.apiKey,
             onValueChange = vm::setApiKey,
             secret = true,
@@ -127,7 +120,7 @@ fun AiScreen(vm: AiViewModel, onBack: () -> Unit = {}) {
                 onClick = vm::test,
                 tone = ButtonTone.Ghost,
             )
-            WeftButton(text = "返回设置", icon = Icons.Rounded.ArrowBack, tone = ButtonTone.Ghost, onClick = onBack)
+            WeftButton(text = "返回", icon = Icons.Rounded.ArrowBack, tone = ButtonTone.Ghost, onClick = onBack)
         }
 
         Spacer(Modifier.height(16.dp))
@@ -154,12 +147,11 @@ fun AiScreen(vm: AiViewModel, onBack: () -> Unit = {}) {
         }
 
         Spacer(Modifier.height(30.dp))
-        Text("隐私边界", style = WeftType.Title, color = WeftColors.TextPrimary)
+        Text("隐私", style = WeftType.Title, color = WeftColors.TextPrimary)
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "· 只发送你这一句话（截断到 200 字）；观看历史、收藏、登录态都不外发。\n" +
-                "· 解析超时 1.5 秒即放弃，回退成按原话检索——AI 不在链路上时搜索完全不受影响。\n" +
-                "· 换设备需要重新填：配置只保存在这台设备上。",
+            text = "仅发送你的搜索词；观看历史、收藏、登录态不会上传。\n" +
+                "1.5 秒无响应自动改用普通搜索。",
             style = WeftType.Body,
             color = WeftColors.TextSecondary,
         )
@@ -183,44 +175,38 @@ private fun Field(
             Text(hint, style = WeftType.Mono.copy(fontSize = 13.sp), color = WeftColors.TextDisabled)
         }
         Spacer(Modifier.height(8.dp))
-        FocusableSurface(
-            onClick = {},
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp),
-            focusScale = 1.0f,
-            glow = false,
+        // 直接用边框 Box 承载输入框，不再套一层空点击的可聚焦表面，
+        // 否则遥控器焦点会先停在没有动作的外层，确认键进不了输入框。
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(
+                    width = if (focused) 2.dp else 1.dp,
+                    color = if (focused) WeftColors.Accent else WeftColors.Outline,
+                    shape = RoundedCornerShape(10.dp),
+                )
+                .background(WeftColors.Surface, RoundedCornerShape(10.dp))
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            contentAlignment = Alignment.CenterStart,
         ) {
-            Row(
+            if (value.isEmpty()) {
+                Text("（未填写）", style = WeftType.Body, color = WeftColors.TextDisabled)
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = TextStyle(color = WeftColors.TextPrimary, fontSize = 17.sp),
+                cursorBrush = SolidColor(WeftColors.Accent),
+                visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (secret) KeyboardType.Password else KeyboardType.Uri,
+                    imeAction = ImeAction.Done,
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(
-                        width = if (focused) 2.dp else 1.dp,
-                        color = if (focused) WeftColors.Accent else WeftColors.Outline,
-                        shape = RoundedCornerShape(10.dp),
-                    )
-                    .background(WeftColors.Surface, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (value.isEmpty()) {
-                    Text("（未填写）", style = WeftType.Body, color = WeftColors.TextDisabled)
-                }
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    singleLine = true,
-                    textStyle = TextStyle(color = WeftColors.TextPrimary, fontSize = 17.sp),
-                    cursorBrush = SolidColor(WeftColors.Accent),
-                    visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = if (secret) KeyboardType.Password else KeyboardType.Uri,
-                        imeAction = ImeAction.Done,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onFocusChanged { focused = it.isFocused },
-                )
-            }
+                    .onFocusChanged { focused = it.isFocused },
+            )
         }
     }
 }

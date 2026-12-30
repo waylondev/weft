@@ -1,6 +1,7 @@
 package dev.waylon.weft.tv.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -90,6 +91,9 @@ internal fun HomeContent(
     /** 光标在第一排再往上：交回上面的分区行/页签。 */
     onWallExit: () -> Unit = {},
     loadingMore: Boolean,
+    /** 续页失败/超时：墙尾给触摸可点的重试；TV 滚到底会自动重试，不进遥控器焦点链。 */
+    loadMoreError: Boolean = false,
+    onRetryLoadMore: () -> Unit = {},
     /** 这一屏的第一页还在路上。 */
     loadingSection: Boolean = false,
     /** 这一区已经翻到上游给不出下一页：墙尾如实说一句，别让用户以为翻页坏了。 */
@@ -272,7 +276,9 @@ internal fun HomeContent(
 
         // 游标那一排必须**整排**可见：高亮只要被裁掉一半，电视上看着就等于"高亮没了"。
         // 用卡片实测几何（offset/size）算精确位移，不再用"行数 × 行高"估——估算会半排半排地偏。
-        LaunchedEffect(cursor, cardCount) {
+        // 只跟随「游标移动」（遥控器方向键）。分页 append 会让 cardCount 变化，
+        // 若把它也当 key，触摸滑到底加载后会用停在顶部的旧游标把画面猛拉回顶（真机复现的「加载后跳回顶端」）。
+        LaunchedEffect(cursor) {
             if (cardCount == 0) return@LaunchedEffect
             val cols = columns.coerceAtLeast(1)
             val gridIndex = headerCount + cursor
@@ -304,7 +310,7 @@ internal fun HomeContent(
                     val firstCard = visible.firstOrNull { it.index >= headerCount }?.index
                     if (firstCard != null) {
                         val rows = cursor / cols - (firstCard - headerCount).coerceAtLeast(0) / cols
-                        if (rows != 0) gridState.scrollBy((rows * rowPx).toFloat())
+                        if (rows != 0) gridState.scrollBy(rows * rowPx)
                     }
                 }
                 withFrameNanos { }
@@ -394,6 +400,19 @@ internal fun HomeContent(
                 }
             }
 
+            if (loadMoreError && !loadingMore) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "加载失败，点此重试",
+                            style = WeftType.Body,
+                            color = WeftColors.Accent,
+                            modifier = Modifier.clickable(onClick = onRetryLoadMore),
+                        )
+                    }
+                }
+            }
+
             // 单个源挂了不盖整页，只在末尾交代一句「谁没来」，点一下重试。
             if (failedSources.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -418,7 +437,7 @@ internal fun HomeContent(
         val lastCardVisible = gridState.layoutInfo.visibleItemsInfo
             .any { it.index == lastCardGridIndex }
         val reachedEnd = cursor >= lastRowStart || lastCardVisible
-        if (endHint != null && items.isNotEmpty() && !loadingMore && reachedEnd) {
+        if (endHint != null && items.isNotEmpty() && !loadingMore && !loadMoreError && reachedEnd) {
             Text(
                 text = endHint,
                 style = WeftType.Mono,

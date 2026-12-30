@@ -37,6 +37,7 @@ fun HomeScreen(
     reselectTick: Int = 0,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val mineLoggedIn by vm.accountLoggedIn.collectAsStateWithLifecycle()
     /** 「更多 N」展开的类别面板：纯界面状态，不进 VM，退出首页自然收起。 */
     var categoriesOpen by remember { mutableStateOf(false) }
     /** 面板里的遥控器游标。放在这里而不是面板内部：状态跟着"面板是否打开"走才不会被重组重建。 */
@@ -249,6 +250,7 @@ fun HomeScreen(
                 onMine = onMine,
                 onSettings = onSettings,
                 compact = shortViewport,
+                mineLoggedIn = mineLoggedIn,
                 // 顶栏内部的上下左右全由上面的 topKey 分派，不再挂几何桥。
                 onExitDown = null,
                 // 源选择：顶栏左侧唯一的"看哪家"，与右侧动作分成两簇。
@@ -304,21 +306,17 @@ fun HomeScreen(
                 onWallExit = { leaveWall() },
                 loadingMore = chosenKey in state.loadingMore,
                 // 固定榜单/必刷是一次性全量，滚到末尾给一句真实条数；真分页源到底只说一句。
-                endHint = when {
-                    chosenKey !in state.endedKeys -> null
-                    // 界面 key 带源前缀（如 bili/rank_anime），判断分区类型要先还原成源内 key。
-                    FeedKeys.local(chosenKey).startsWith("rank_") ->
-                        "榜单共 ${shownSection?.items?.size ?: 0} 条，已到底"
-                    FeedKeys.local(chosenKey) == "precious" ->
-                        "入站必刷共 ${shownSection?.items?.size ?: 0} 条，已到底"
-                    else -> "已经到底了"
-                },
+                // 所有列表到底统一一句话：用户不关心榜单具体多少条，也保证 B站 / A站表现一致。
+                endHint = if (chosenKey in state.endedKeys) "已经到底了" else null,
                 loadingSection = sectionLoading,
                 emptyHint = when {
                     chosenKey in state.emptyKeys -> "这个分区暂时没有内容"
                     else -> "没取到这个分区，检查网络后重试"
                 },
-                onLoadMore = { section?.let { vm.loadMore(it.key) } },
+                // 直接用稳定的 chosenKey，不捕获可能在切分区加载窗口里为 null 的 section。
+                onLoadMore = { if (chosenKey.isNotBlank()) vm.loadMore(chosenKey) },
+                loadMoreError = chosenKey in state.loadMoreError,
+                onRetryLoadMore = { if (chosenKey.isNotBlank()) vm.loadMore(chosenKey) },
                 error = state.error,
                 // 空态的「重试」只该重取这一区：接整页刷新时它只抓推荐区，
                 // 在别的分区按下去画面一动不动（真机复现），看起来就是按钮坏了。

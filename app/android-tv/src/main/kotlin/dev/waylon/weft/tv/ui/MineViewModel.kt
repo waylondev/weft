@@ -10,9 +10,11 @@ import dev.waylon.weft.tv.download.OfflineDownloads
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -28,6 +30,19 @@ class MineViewModel(
         val favorites: List<MediaItem> = emptyList(),
         val history: List<MediaItem> = emptyList(),
         val sourceOptions: List<SourceOption> = emptyList(),
+    )
+
+    /**
+     * 顶部账号头像行：没有任何源支持登录时为 null（整块隐藏，不放假入口）。
+     * 登录态只看本机凭证是否存在；昵称 / 头像异步用 [AccountProvider.me] 补全，
+     * 登录、退出都会让 settings 发射，头像行随之刷新，无需手动通知。
+     */
+    data class AccountHeader(
+        val providerId: String,
+        val providerName: String,
+        val loggedIn: Boolean,
+        val name: String?,
+        val avatarUrl: String?,
     )
 
     val state: StateFlow<UiState> = combine(store.favorites, store.history) { favorites, history ->
@@ -47,6 +62,16 @@ class MineViewModel(
     /** 离线缓存清单：独立于数据库，直接订阅仓库。 */
     val downloads: StateFlow<List<DownloadEntry>> get() = OfflineDownloads.items
 
+    /**
+     * 顶部账号行：只列「当前已启用且支持登录」的源，每个源一行（当前仅哔哩哔哩）。
+     * 没有任何可登录源时为空，整块不出现，不放假入口。
+     */
+    private val _accounts = MutableStateFlow<List<AccountHeader>>(emptyList())
+    val accounts: StateFlow<List<AccountHeader>> = _accounts.asStateFlow()
+
+    /** 已拉取过昵称头像的凭证：同一登录态不随设置其它字段变化重复请求。 */
+    private val fetchedSessions = HashMap<String, String>()
+
     /** 离线目录实际占用；仅在清单条目/状态变化时重新统计，不跟随下载进度高频刷盘。 */
     private val _downloadBytes = MutableStateFlow(0L)
     val downloadBytes: StateFlow<Long> = _downloadBytes
@@ -64,6 +89,57 @@ class MineViewModel(
 
     init {
         viewModelScope.launch { store.load() }
+        viewModelScope.launch {
+            store.settings.collect { settings ->
+                val enabled = settings.enabledProviderIds
+                val pairs = hub.accounts().filter { (providerId, _) -> providerId in enabled }
+                if (pairs.isEmpty()) {
+                    fetchedSessions.clear()
+                    _accounts.value = emptyList()
+                    return@collect
+                }
+                // 先用本机凭证同步占位；昵称头像网络回来再补，避免界面空等，也不抹掉已拿到的资料。
+                val previous = _accounts.value.associateBy { it.providerId }
+                _accounts.value = pairs.map { (providerId, _) ->
+                    val providerName = hub.provider(providerId)?.displayName ?: providerId
+                    val session = settings.providerSessions[providerId]
+                    val loggedIn = !session.isNullOrBlank()
+                    val old = previous[providerId]
+                    AccountHeader(
+                        providerId = providerId,
+                        providerName = providerName,
+                        loggedIn = loggedIn,
+                        name = if (loggedIn) old?.name else null,
+                        avatarUrl = if (loggedIn) old?.avatarUrl else null,
+                    )
+                }
+                pairs.forEach { (providerId, account) ->
+                    val session = settings.providerSessions[providerId]
+                    if (session.isNullOrBlank()) {
+                        fetchedSessions.remove(providerId)
+                        return@forEach
+                    }
+                    if (fetchedSessions[providerId] == session) return@forEach
+                    fetchedSessions[providerId] = session
+                    val me = runCatching {
+                        account.restoreSession(session)
+                        account.me()
+                    }.getOrNull() ?: return@forEach
+                    _accounts.update { list ->
+                        list.map { header ->
+                            if (header.providerId == providerId && header.loggedIn) {
+                                header.copy(
+                                    name = me.name?.takeIf { it.isNotBlank() },
+                                    avatarUrl = me.avatarUrl,
+                                )
+                            } else {
+                                header
+                            }
+                        }
+                    }
+                }
+            }
+        }
         viewModelScope.launch {
             OfflineDownloads.items.collect { list ->
                 // 进度字节在下载中每 400ms 变一次，但状态始终是 DOWNLOADING；

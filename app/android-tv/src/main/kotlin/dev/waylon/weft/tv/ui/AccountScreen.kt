@@ -69,7 +69,7 @@ fun AccountScreen(vm: AccountViewModel) {
         Text("账号", style = WeftType.Display.copy(fontSize = 34.sp), color = WeftColors.TextPrimary)
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "扫码登录${vm.providerName} · 登录态只保存在这台设备，可随时退出",
+            text = "扫码登录${vm.providerName}",
             style = WeftType.Body,
             color = WeftColors.TextSecondary,
         )
@@ -81,14 +81,17 @@ fun AccountScreen(vm: AccountViewModel) {
             ScanPanel(state, onRefresh = vm::requestQr, providerName = vm.providerName)
         }
 
-        Spacer(Modifier.height(16.dp))
-        Text(
-            text = vm.loginHint
-                ?: "登录凭证只保存在这台设备，可随时退出；不同站点支持的云端能力以「我的库」为准，不登录也能看全部视频。",
-            style = WeftType.Mono.copy(fontSize = 13.sp),
-            color = WeftColors.TextDisabled,
-            maxLines = 2,
-        )
+        // 仅展示源自己给出的能力 / 限制提示（如画质边界）；没有就不占行，不写通用免责长句。
+        val hint = vm.loginHint
+        if (!hint.isNullOrBlank()) {
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = hint,
+                style = WeftType.Mono.copy(fontSize = 13.sp),
+                color = WeftColors.TextDisabled,
+                maxLines = 4,
+            )
+        }
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -320,16 +323,15 @@ private fun LoggedInPanel(state: AccountViewModel.UiState, onLogout: () -> Unit)
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = if (user != null && user.id.isNotBlank()) {
-                        "UID ${user.id} · 云端收藏夹、稍后再看与观看历史可用"
-                    } else {
-                        "云端收藏夹、稍后再看与观看历史可用"
-                    },
-                    style = WeftType.Mono.copy(fontSize = 14.sp),
-                    color = WeftColors.TextSecondary,
-                )
+                val uid = user?.id?.takeIf { it.isNotBlank() }
+                if (uid != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "UID $uid",
+                        style = WeftType.Mono.copy(fontSize = 14.sp),
+                        color = WeftColors.TextSecondary,
+                    )
+                }
             }
             Spacer(Modifier.width(20.dp))
             WeftButton(

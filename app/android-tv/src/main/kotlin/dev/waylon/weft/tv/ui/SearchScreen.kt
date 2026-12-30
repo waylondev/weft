@@ -118,6 +118,12 @@ fun SearchScreen(
         }
     }
 
+    // 切换排序 / 筛选等于换一份结果：立刻回顶部；分页加载更多不递增，滚动位置保持。
+    val filterTick by vm.filterTick.collectAsStateWithLifecycle()
+    LaunchedEffect(filterTick) {
+        if (filterTick > 0) runCatching { gridState.scrollToItem(0) }
+    }
+
     // 返回键只管「回上一页」，不再兼职"清空关键词"。
     // 之前这里吞掉返回键去 clearQuery：关键词一清，结果墙还在，画面几乎没变化，
     // 用户的原话就是"搜索进来之后点返回没有反应"。要清词，框里那枚「清除」就在手边。

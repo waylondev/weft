@@ -262,8 +262,7 @@ class BiliProvider(
     override val displayName: String = "哔哩哔哩"
 
     override val loginHint: String =
-        "登录后可同步哔哩哔哩收藏夹、稍后再看与观看历史，并支持点赞。" +
-            "当前版本播放最高 720P，大会员画质暂不支持，本应用不会绕过平台限制。"
+        "当前版本播放最高 720P，大会员画质暂不支持，本应用不会绕过平台限制。"
 
     override val capabilities: Set<Capability> =
         setOf(

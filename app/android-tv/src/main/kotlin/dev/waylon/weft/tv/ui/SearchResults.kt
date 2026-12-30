@@ -154,7 +154,6 @@ internal fun ResultsBlock(
                     loadingMore = state.loadingMore,
                     loadMoreError = state.loadMoreError,
                     hasMore = state.hasMore,
-                    page = state.page,
                     onRetryLoadMore = vm::loadMore,
                 )
             }
@@ -176,14 +175,13 @@ private fun SearchListFooter(
     loadingMore: Boolean,
     loadMoreError: Boolean,
     hasMore: Boolean,
-    page: Int,
     onRetryLoadMore: () -> Unit,
 ) {
     val footer: Triple<String, Boolean, (() -> Unit)?>? = when {
         loadingMore -> Triple("正在加载更多…", false, null)
         loadMoreError -> Triple("加载失败，点此重试", true, onRetryLoadMore)
-        // 第一页就到底（如 A站单页）不提示，避免多余噪音；翻到第 2 页后到底才明确告知。
-        !hasMore && page >= 2 -> Triple("没有更多了", false, null)
+        // 到底文案全站统一：footer 在列表末尾、滚到底才可见，第一页就到底也明确告知，避免误以为卡住。
+        !hasMore -> Triple("已经到底了", false, null)
         else -> null
     }
 
