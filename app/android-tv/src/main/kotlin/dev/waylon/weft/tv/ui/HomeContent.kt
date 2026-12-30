@@ -176,9 +176,10 @@ internal fun HomeContent(
                         },
                         width = cellWidth,
                         coverHeight = coverHeight,
-                        // 第一张卡承担冷启动入口；从分区行 DOWN 也由它接管。
+                        // 第一张卡供分区行 DOWN 进入与详情返回恢复；冷启动入口由 HomeScreen
+                        // 统一落到分区 chip（简单行节点，比懒加载首卡更易拿到真实焦点），
+                        // 这里不再用 entryFocus 自绘假高亮，避免"看着有框、方向键却乱跳"。
                         focusRequester = if (index == 0) firstCardRequester else null,
-                        entryFocus = index == 0,
                         focusIndex = index,
                         showBadge = false,
                         onFocused = { focused ->

@@ -24,8 +24,17 @@ fun FocusOnReady(
     key: Any?,
     attempts: Int = FocusOnReady.DEFAULT_ATTEMPTS,
     intervalMs: Long = FocusOnReady.DEFAULT_INTERVAL_MS,
+    /**
+     * 可选的「目标已真实持有焦点」判据。
+     *
+     * 真机（MI 系列）上 `requestFocus()` 可能不抛异常、却没把焦点真正给节点，只看异常会在
+     * 第一次就误判成功、不再重试。提供本判据后以真实焦点为准，没拿到就继续重试。
+     * 不传时沿用旧行为：`requestFocus()` 不抛异常即视为成功（搜索页等已验证场景）。
+     */
+    isFocused: (() -> Boolean)? = null,
 ) {
     val latestRequester by rememberUpdatedState(requester)
+    val latestIsFocused by rememberUpdatedState(isFocused)
     LaunchedEffect(key, requester) {
         if (key == null) return@LaunchedEffect
         // 这一页是"返回"回来的：焦点该还给离开时那张卡，首卡不能先把它抢走
@@ -35,14 +44,21 @@ fun FocusOnReady(
         repeat(attempts) {
             // requestFocus 在节点还没挂上时可能抛 IllegalStateException，也可能"成功但没焦点"，
             // 两种都只当"这次没成"，下一次再来。
-            val focused = try {
+            val threw = try {
                 target.requestFocus()
-                true
-            } catch (error: IllegalStateException) {
                 false
+            } catch (error: IllegalStateException) {
+                true
             }
-            if (focused) return@LaunchedEffect
-            delay(intervalMs)
+            if (!threw) {
+                val check = latestIsFocused
+                // 没传真实焦点判据：沿用"不抛异常即成功"。
+                if (check == null) return@LaunchedEffect
+                delay(intervalMs)
+                if (check.invoke()) return@LaunchedEffect
+            } else {
+                delay(intervalMs)
+            }
         }
     }
 }

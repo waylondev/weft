@@ -25,6 +25,8 @@ import kotlinx.coroutines.launch
 import dev.waylon.weft.core.model.FeedSection
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.ui.tv.AmbientBackdrop
+import dev.waylon.weft.ui.tv.FocusMemory
+import dev.waylon.weft.ui.tv.FocusOnReady
 
 @Composable
 fun HomeScreen(
@@ -165,6 +167,14 @@ fun HomeScreen(
                     onZone = { homeZone = it },
                 )
             }
+            // 冷启动入口：分区行挂好后把真实系统焦点落到当前 chip（简单行节点，比懒加载首卡
+            // 更易在真机拿到焦点）。key 取首个分区，列表就绪/切源后触发；详情返回时 key 不变
+            // 且 restorePending=true，FocusOnReady 内部直接让位给"恢复原卡"，不会抢焦。
+            FocusOnReady(
+                requester = chipRequester,
+                key = sourceSections.firstOrNull()?.key,
+                isFocused = { FocusMemory.hasContentFocus() },
+            )
             if (sectionLoading && shownSection != null && shownSection !== section) {
                 // 细进度条：告诉用户"正在换，上一屏先留着"，而不是整片变空。
                 SwitchProgressBar()
