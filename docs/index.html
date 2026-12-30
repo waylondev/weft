@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#06070a" />
 <meta property="og:type" content="website" />
 <meta property="og:title" content="Weft — 把多个视频源，织进一块屏幕" />
-<meta property="og:description" content="电视优先的 Android 多源播放器：源是插件、遥控器优先、本地优先、AI 只做翻译。35 秒看完真实界面。" />
+<meta property="og:description" content="电视优先的 Android 多源播放器：源是插件、遥控器优先、本地优先、AI 只做翻译。44 秒看完真实界面。" />
 <meta property="og:image" content="img/home.webp" />
 <meta name="twitter:card" content="summary_large_image" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2306070A'/%3E%3Ctext x='32' y='44' font-size='34' font-family='monospace' fill='%235BE0BE' text-anchor='middle'%3EW%3C/text%3E%3C/svg%3E" />
@@ -585,7 +585,7 @@
       <h1>把多个视频源，<br /><em>织进一块屏幕</em></h1>
       <p class="lede">
         源是插件：<b>接一个新源只加一个模块、一行注册</b>，首页、搜索、详情、播放全部自动共享。
-        首页只有「推荐 / 热门」两级，热门再按分区挑，不把十几个分区各推一遍；B站、A站的分区按源分开、不混排。
+        首页是「源切换 + 分区行 + 内容墙」：默认推荐流，其余分区按源各自提供，不把十几个分区各推一遍；B站、A站的分区按源分开、不混排。
         遥控器的每一次按键都有确定落点；<b>收藏、历史、缓存只留在本机</b>；
         AI 是可选增强，不配接口就完全不出现；屏幕上每个封面都来自真实接口、真的能播。
       </p>
@@ -596,7 +596,7 @@
       </div>
       <div class="meta">
         <span>16 个 Gradle 模块</span>
-        <span>441 个单测，CI 全绿</span>
+        <span>460 个单测，CI 全绿</span>
         <span>minSdk 26 · 电视 / 手机同包</span>
         <span>Apache-2.0</span>
       </div>
@@ -613,8 +613,8 @@
         playsinline
         preload="metadata"
         controls
-        aria-label="Weft 界面演示：首页、详情、播放与弹幕、搜索、我的、评论"></video>
-      <figcaption><span class="live"></span> 35 秒实机界面 · 全部画面来自真实运行，不是效果图</figcaption>
+        aria-label="Weft 界面演示：首页滚动、搜索排序、详情、播放弹幕、我的"></video>
+      <figcaption><span class="live"></span> 44 秒实机界面 · 真实接口、真实播放，不是效果图</figcaption>
     </figure>
   </div>
 
@@ -669,7 +669,7 @@
     <div class="grid g3">
       <div class="card">
         <h3><span class="dot"></span>两级首页，一屏内容墙</h3>
-        <p>首页只有两级：<b>推荐</b>（真推荐流）与<b>热门</b>（按源各自提供的分区排行挑选，B站、A站分区分开不混排，可展开全部）。首屏只发一个请求，单源失败不盖整页。</p>
+        <p>首页是<b>源切换 + 分区行 + 内容墙</b>：<b>推荐</b>是真推荐流，其余分区按源各自提供的排行挑选（B站、A站分区分开不混排，可展开全部）。首屏只发一个请求，单源失败不盖整页。</p>
         <p>看过的不再回到列表；继续观看与观看记录收在「我的」里，首页专心做内容发现。</p>
       </div>
       <div class="card">
@@ -788,8 +788,8 @@
         <figcaption>弹幕 · 自绘弹幕层，颜色、密度跟源站一致</figcaption>
       </figure>
       <figure class="shot" style="margin:0">
-        <img src="img/comments.webp" alt="评论页：一级评论、点赞与回复数" loading="lazy" />
-        <figcaption>评论 · 一级评论 + 点赞 / 回复数，一屏可读</figcaption>
+        <img src="img/player-controls.webp" alt="播放控制条：清晰度、倍速、弹幕开关与高能时刻" loading="lazy" />
+        <figcaption>播放控制 · 清晰度 / 倍速 / 弹幕开关 / 进度，高能时刻一键跳转</figcaption>
       </figure>
       <figure class="shot" style="margin:0">
         <img src="img/search.webp" alt="搜索页：单源搜索、紧凑排序与热搜" loading="lazy" />
@@ -816,8 +816,8 @@
 
     <div class="stats">
       <div class="stat"><b>16</b><span>Gradle 模块：core / ui / provider / app 分层</span></div>
-      <div class="stat"><b>441</b><span>单元测试，CI 每次 push 全量跑</span></div>
-      <div class="stat"><b>29.3k</b><span>行纯 Kotlin 主代码</span></div>
+      <div class="stat"><b>460</b><span>单元测试，CI 每次 push 全量跑</span></div>
+      <div class="stat"><b>30.2k</b><span>行纯 Kotlin 主代码（不含测试）</span></div>
       <div class="stat"><b>2+1</b><span>默认在线：哔哩哔哩 / A站；M3U 播单可选开启</span></div>
     </div>
 
@@ -844,7 +844,7 @@
 
     <pre><span class="c"># 从 Releases 下载后（版本号以 Releases 里最新那个为准）</span>
 adb connect &lt;电视IP&gt;:5555
-adb install -r weft-0.63.99-release.apk</pre>
+adb install -r weft-0.64.0-release.apk</pre>
 
     <p class="sub" style="margin-top:22px">
       手机直接安装同一个包即可（横屏）。仓库里不放 keystore：私钥入库等于把升级签名的控制权公开，
@@ -854,7 +854,7 @@ adb install -r weft-0.63.99-release.apk</pre>
     <h3 style="font-size:16px;margin:34px 0 14px">内置源</h3>
     <div class="src">
       <div class="src-item"><span class="pill">默认开</span><div><b>哔哩哔哩</b><br /><span>真实推荐流与热门分区排行（接口支持的分区都可选，默认展示常见项、可展开全部）、直播、相关推荐、分段弹幕、评论、多 P；扫码登录后可用云端收藏 / 稍后再看 / 历史与点赞（未登录播放最高 720P）</span></div></div>
-      <div class="src-item"><span class="pill">默认开</span><div><b>A站</b><br /><span>十余个频道排行 + 搜索；频道榜单固定每页 10 条、不假装能翻页，搜索单页即到底；HLS 多档直链、弹幕分页拉全量（高级弹幕不渲染）、多 P 分集各取各的地址</span></div></div>
+      <div class="src-item"><span class="pill">默认开</span><div><b>A站</b><br /><span>十余个频道排行 + 搜索；频道榜每日 / 每周各 10 条、去重后一次给完，不假装能翻页；搜索按 pCursor 真实分页（每页 30 条，到底诚实停止）；HLS 多档直链、弹幕分页拉全量（高级弹幕不渲染）、多 P 分集各取各的地址</span></div></div>
       <div class="src-item"><span class="pill off">默认关</span><div><b>我的播单</b><br /><span>自己贴 M3U；不内置任何播单，不对播单内容授权负责</span></div></div>
     </div>
     <p class="sub" style="margin-top:16px;font-size:13.5px;color:var(--text-3)">

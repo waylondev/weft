@@ -69,7 +69,7 @@ AI 意图/片单解析容错、遥控器九键状态机、控制条自动收起�
 
 ## 文档
 
-- [产品主页](https://waylondev.github.io/weft/) — 一页看完全部能力与取舍（首屏嵌了一条 35 秒的实机界面演示）
+- [产品主页](https://waylondev.github.io/weft/) — 一页看完全部能力与取舍（首屏嵌了一条 44 秒的实机界面演示）
 - `docs/media/weft-demo.mp4` — 主页那条演示视频；换同名文件即更新，`docs/index.html` 不用改
 - `docs/provider-contract.md` — 接新源只看这份
 - `docs/bilibili-api-reference.md` — 哔哩哔哩接口速查
