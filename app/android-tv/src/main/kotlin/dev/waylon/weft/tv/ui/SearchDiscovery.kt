@@ -40,7 +40,6 @@ import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.EmptyPane
 import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.KeywordChip
-import dev.waylon.weft.ui.tv.MetaChip
 import dev.waylon.weft.ui.tv.WeftButton
 
 /**
@@ -78,7 +77,7 @@ internal fun DiscoveryPane(
             .verticalScroll(rememberScrollState()),
     ) {
         if (recent.isNotEmpty()) {
-            DiscoveryHeader(title = "最近搜索", count = recent.size) {
+            DiscoveryHeader(title = "最近搜索") {
                 WeftButton(
                     text = "清空",
                     onClick = onClearRecent,
@@ -106,7 +105,7 @@ internal fun DiscoveryPane(
         if (hot.isNotEmpty()) {
             // 只展示前 12 条：两列各 6 条，横屏一屏能看全，再多就要滚，反而像没做完。
             val shown = hot.take(12)
-            DiscoveryHeader(title = "大家都在搜", count = shown.size)
+            DiscoveryHeader(title = "大家都在搜")
             Spacer(Modifier.height(14.dp))
             HotRanking(
                 hot = shown,
@@ -172,7 +171,6 @@ private fun Modifier.upToInput(onUp: () -> Unit): Modifier = this.onPreviewKeyEv
 @Composable
 internal fun DiscoveryHeader(
     title: String,
-    count: Int? = null,
     trailing: @Composable (() -> Unit)? = null,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -185,11 +183,7 @@ internal fun DiscoveryHeader(
         )
         Spacer(Modifier.width(10.dp))
         Text(title, style = WeftType.Headline.copy(fontSize = 22.sp), color = WeftColors.TextPrimary)
-        if (count != null) {
-            Spacer(Modifier.width(10.dp))
-            MetaChip(text = "$count 条")
-        }
-        // 尾部操作紧跟标题与数量，不用 weight 推到行尾：否则它会停在很宽的右缘，
+        // 尾部操作紧跟标题，不用 weight 推到行尾：否则它会停在很宽的右缘，
         // 和远处的内容标题处在同一基线，看起来像别的分区的操作（真机反馈归属歧义）。
         if (trailing != null) {
             Spacer(Modifier.width(12.dp))

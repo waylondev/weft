@@ -30,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.LaunchedEffect
@@ -48,7 +49,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -147,7 +148,6 @@ internal fun HomeContent(
         val cardCount = items.size
         // 「错误条」是整行 item，卡片在网格里的序号要加上它。
         val headerCount = if (error != null) 1 else 0
-        val rowPx = with(LocalDensity.current) { (coverHeight + WeftDimen.CardTextBlock + gapV).toPx() }
         // 从详情/播放返回要落回"原来那张卡"：记的是首页自己的游标，不借系统焦点。
         //
         // 以前这里靠 FocusMemory 的返回标志，而首页的光标是应用自持的（卡片不再拿系统焦点），
@@ -157,6 +157,11 @@ internal fun HomeContent(
             mutableIntStateOf(if (HomeSpot.key == section?.key) HomeSpot.cursor else 0)
         }
         val latestCursor by rememberUpdatedState(cursor)
+        // 仅当用户用手指拖动过网格时，下一次遥控器按键才把游标对齐到当前可见排。
+        // 遥控器逐行下移造成的滚动不算“触摸滚走”：绝不能用可见区反推游标，否则目标排在
+        // 视口外、尚未组合时，游标会被第一可见卡拉回去，在最后可见排与第一排之间振荡，
+        // 画面反复跳顶，看起来像“加载后又回到开头、内容重复”。
+        var userTouched by remember { mutableStateOf(false) }
         // cursor 会随 section.key 变化被 remember 重建（启动时 section 为 null、内容到达后 key 才确定，
         // 至少重建一次），而按键 handler 常驻在 DisposableEffect(wallActive) 里、不会跟着重注册；
         // 直接在 handler 里写 cursor 可能写到已废弃的旧 state，UI 仍读新 state，表现为方向键全无反应、
@@ -215,16 +220,18 @@ internal fun HomeContent(
                 if (total == 0) return@handler false
                 val cols = latestColumns.coerceAtLeast(1)
                 val rawCur = latestCursor.coerceIn(0, total - 1)
-                // 触摸滑动只滚画面、不移动自持游标：旧游标卡被滚出视口后，若仍按旧值算下一格，
-                // "整排可见"跟随会把画面猛拉回顶部。按键瞬间做一次锚定：旧卡仍可见（遥控器正常
-                // 导航时游标行整排可见）就完全不动；只有它已被滚走，才以当前第一可见卡为起点，
-                // 不监听滚动、也不与跟随 effect 互相改写游标。
+                // 触摸滑动只滚画面、不移动自持游标：只有“刚用手指拖过”才在按键瞬间把游标
+                // 对齐到当前可见排的排首。遥控器自己逐行移动时，目标排可能还在视口外、尚未
+                // 组合，这里绝不能拿第一可见卡反推重置，否则游标会在最后可见排与第一排之间
+                // 振荡，画面反复跳回顶部，看起来像“加载后又回到开头、内容重复”。
                 val visibleCards = gridState.layoutInfo.visibleItemsInfo
                     .mapNotNull { vi -> (vi.index - headerCount).takeIf { it >= 0 } }
-                val cur = if (rawCur in visibleCards) {
-                    rawCur
+                val cur = if (userTouched) {
+                    userTouched = false
+                    val firstVisible = visibleCards.minOrNull() ?: rawCur
+                    (firstVisible / cols * cols).coerceIn(0, total - 1)
                 } else {
-                    (visibleCards.minOrNull() ?: rawCur).coerceIn(0, total - 1)
+                    rawCur
                 }
                 when (keyCode) {
                     android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
@@ -306,12 +313,9 @@ internal fun HomeContent(
                     if (delta == 0) return@LaunchedEffect
                     gridState.scrollBy(delta.toFloat())
                 } else {
-                    // 目标卡还没进组合（跳得远）：先按行差滚一次，下一帧再精修。
-                    val firstCard = visible.firstOrNull { it.index >= headerCount }?.index
-                    if (firstCard != null) {
-                        val rows = cursor / cols - (firstCard - headerCount).coerceAtLeast(0) / cols
-                        if (rows != 0) gridState.scrollBy(rows * rowPx)
-                    }
+                    // 目标卡还没进组合（刚跨到视口外的下一排，或快速移动）：按行高估算会有偏差，
+                    // 直接把目标格滚进视口，下一帧再做最小位移精修，避免下一次按键时它仍不可见。
+                    gridState.scrollToItem(gridIndex)
                 }
                 withFrameNanos { }
             }
@@ -320,7 +324,11 @@ internal fun HomeContent(
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
             state = gridState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectDragGestures { _, _ -> userTouched = true }
+                },
             contentPadding = PaddingValues(start = pad, end = pad, top = 6.dp, bottom = 48.dp),
             horizontalArrangement = Arrangement.spacedBy(gap),
             verticalArrangement = Arrangement.spacedBy(gapV),

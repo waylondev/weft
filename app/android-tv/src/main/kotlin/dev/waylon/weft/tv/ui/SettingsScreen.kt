@@ -83,18 +83,18 @@ fun SettingsScreen(
             onClick = onOpenSources,
         )
 
-        Spacer(Modifier.height(34.dp))
-        Text("AI 助手", style = WeftType.Title, color = WeftColors.TextPrimary)
-        Spacer(Modifier.height(12.dp))
-        SettingRow(
-            title = "自然语言检索",
-            value = when {
-                settings.ai.usable -> "已开启"
-                settings.ai.configured -> "未开启"
-                else -> "未配置"
-            },
-            onClick = onOpenAi,
-        )
+        // AI 是可选项：从没填过地址/密钥就整块不出现，避免普通用户被"未配置"干扰；
+        // 只要配置过（哪怕暂时关闭）就保留入口，方便进去启用或修改。
+        if (settings.ai.configured) {
+            Spacer(Modifier.height(34.dp))
+            Text("AI 助手", style = WeftType.Title, color = WeftColors.TextPrimary)
+            Spacer(Modifier.height(12.dp))
+            SettingRow(
+                title = "自然语言检索",
+                value = if (settings.ai.usable) "已开启" else "未开启",
+                onClick = onOpenAi,
+            )
+        }
 
         Spacer(Modifier.height(40.dp))
         Text("关于", style = WeftType.Title, color = WeftColors.TextPrimary)

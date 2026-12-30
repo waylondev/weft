@@ -38,7 +38,7 @@ android {
         applicationId = "dev.waylon.weft.tv"
         minSdk = 26
         targetSdk = 37
-        versionCode = 315
+        versionCode = 318
         versionName = "0.64.1"
     }
 
