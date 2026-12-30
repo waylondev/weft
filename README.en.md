@@ -16,7 +16,7 @@ Three things that actually differ on a TV:
 
 - **Remote control:** every key press has a deterministic landing. Focus chains are written down explicitly (navigation, row-to-row, in-row, entry landing) and unit-tested instead of being inferred from layout geometry.
 - **Sources are plugins:** a new source is one module plus one registration line in `di/AppModule.kt`; home / search / detail / player are shared, and the UI never changes.
-- **Data stays local:** favourites, history and offline cache live in one local store; the Bilibili cloud is an optional adapter that never syncs back over it.
+- **Data stays local:** favourites, history and offline cache live in one local store. Once you sign in to Bilibili, favouriting also writes to your default cloud folder (write-only, failures never roll back the local state); nothing is ever pulled back over the local store.
 
 Install: grab `weft-*-release.apk` from Releases, or `adb install -r weft-<version>-release.apk`. The same APK installs on phones.
 
@@ -32,7 +32,7 @@ Install: grab `weft-*-release.apk` from Releases, or `adb install -r weft-<versi
 | Remote control | Focus inferred from layout geometry | Focus chains are explicit (navigation, row-to-row, in-row, entry landing) and unit-tested |
 | Home | A dozen sections, each fetching its own feed | Two levels only: **Recommended** (real upstream feed) / **Trending** (pick a category) — one request on first paint |
 | AI | A chat box that hands you made-up titles | Only "human sentence → search terms"; every item on screen comes from a real search |
-| Data | History and favourites live in the cloud | A local unified store is the single source of truth; Bilibili cloud is an optional adapter, never a two-way sync |
+| Data | History and favourites live in the cloud | A local unified store is the single source of truth; cloud folders are an optional write-only adapter, never a two-way sync |
 
 ## What it does
 
