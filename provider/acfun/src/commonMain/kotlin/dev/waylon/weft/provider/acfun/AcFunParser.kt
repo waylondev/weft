@@ -92,6 +92,12 @@ internal data class AcFunSearchPage(
     val totalNum: Int = 0,
 )
 
+/** 一页频道视频流 + 上游总量（部分大类总量封顶 10000，仅作参考，分页以"是否满页"为准）。 */
+internal data class AcFunChannelPage(
+    val cards: List<AcFunCard>,
+    val total: Int = 0,
+)
+
 /**
  * A 站解析。全部是纯函数，不碰网络，测试只喂字符串。
  *
@@ -157,6 +163,41 @@ internal object AcFunParser {
             else -> root.int("pageNum") ?: 0
         }
         return AcFunSearchPage(cards, totalPages, totalNum)
+    }
+
+    /**
+     * 频道视频流：`POST /rest/pc-direct/channel/resource/query/match`。
+     *
+     * 顶层 `feed[]`，每页 30；越界页码上游返回 `result=21` 且没有 `feed`，这里统一解析成空页，
+     * 由调用方按"空页即到底"处理。作者在嵌套 `user.name`，子分区名在 `channel.name`，
+     * 时长是毫秒（`durationMillis`）。
+     */
+    fun parseChannelFeed(body: String): AcFunChannelPage {
+        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+            ?: return AcFunChannelPage(emptyList())
+        val total = root.int("total") ?: 0
+        val list = root["feed"]?.jsonArray ?: return AcFunChannelPage(emptyList(), total)
+        val cards = list.mapNotNull { element ->
+            val item = runCatching { element.jsonObject }.getOrNull() ?: return@mapNotNull null
+            val id = item.str("dougaId") ?: item.str("contentId") ?: item.str("videoId")
+                ?: return@mapNotNull null
+            val title = item.str("title")?.let { stripTags(it) } ?: return@mapNotNull null
+            val author = item["user"]?.let { u -> runCatching { u.jsonObject.str("name") }.getOrNull() }
+                ?: item.str("userName")
+            val subChannel = item["channel"]
+                ?.let { c -> runCatching { c.jsonObject.str("name") }.getOrNull() }
+            AcFunCard(
+                id = id,
+                title = title,
+                cover = item.str("coverUrl"),
+                author = author,
+                durationMs = item.long("durationMillis"),
+                views = item.long("viewCount"),
+                danmaku = item.long("danmakuCount"),
+                channel = subChannel,
+            )
+        }
+        return AcFunChannelPage(cards, total)
     }
 
     /**

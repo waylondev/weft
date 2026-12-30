@@ -8,6 +8,7 @@ import dev.waylon.weft.core.model.MediaDetail
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.ProviderError
+import dev.waylon.weft.core.provider.CloudFavoriteProvider
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.provider.ReactionProvider
 import dev.waylon.weft.core.store.FavoriteEntry
@@ -31,6 +32,8 @@ class DetailViewModel(
         val loading: Boolean = true,
         val detail: MediaDetail? = null,
         val favorite: Boolean = false,
+        /** 云端收藏写进行中：只用于忽略连点，按钮外观不变化（和点赞同一道闸）。 */
+        val favoritePending: Boolean = false,
         val error: String? = null,
         val resumeMs: Long = 0,
         /** 该源是否声明了评论能力，决定详情页显不显示「评论」入口。 */
@@ -156,7 +159,10 @@ class DetailViewModel(
 
     fun toggleFavorite(source: MediaItem? = null) {
         val detail = _state.value.detail ?: return
+        // 云端写要发网络请求，进行中忽略连点，避免 add/del 乱序（和点赞同一道闸）。
+        if (_state.value.favoritePending) return
         viewModelScope.launch {
+            _state.update { it.copy(favoritePending = true) }
             val added = store.toggleFavorite(
                 FavoriteEntry(
                     providerId = mediaId.providerId,
@@ -174,7 +180,24 @@ class DetailViewModel(
                         ?: detail.episodes.firstOrNull { it.durationMs != null }?.durationMs,
                 ),
             )
+            // 本地先落盘并即时反馈：本地收藏是全源唯一事实源，云端成败都不回滚这个状态。
             _state.update { it.copy(favorite = added) }
+
+            // 仅「登录态 + 该源实现云端收藏」时，把这一下同步到源自己的收藏夹（目前只有 B 站）。
+            // 未登录或其他源静默只写本地；按钮文案/图标不出现任何「本地/云端」字样。
+            val cloud = hub.provider(mediaId.providerId) as? CloudFavoriteProvider
+            val loggedIn = !store.settings.value.providerSessions[mediaId.providerId].isNullOrBlank()
+            if (cloud != null && loggedIn) {
+                val ok = runCatching { cloud.setCloudFavorite(mediaId, added) }.getOrDefault(false)
+                if (!ok) {
+                    _state.update {
+                        it.copy(
+                            notice = if (added) "已收藏，云端同步未成功" else "已取消，云端同步未成功",
+                        )
+                    }
+                }
+            }
+            _state.update { it.copy(favoritePending = false) }
         }
     }
 }

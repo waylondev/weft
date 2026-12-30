@@ -12,6 +12,7 @@ import dev.waylon.weft.core.model.PlaybackCandidate
 import dev.waylon.weft.core.model.PlaybackSpec
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
+import dev.waylon.weft.core.provider.CloudFavoriteProvider
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.provider.RelatedProvider
 import dev.waylon.weft.core.provider.VideoProvider
@@ -55,7 +56,12 @@ class DetailViewModelTest {
         private val relatedFails: Boolean = false,
         private val related: List<MediaItem> = emptyList(),
         private val comment: Boolean = true,
-    ) : VideoProvider, RelatedProvider {
+        private val cloudResult: Boolean = true,
+        private val cloudThrows: Boolean = false,
+    ) : VideoProvider, RelatedProvider, CloudFavoriteProvider {
+
+        /** 每次云端收藏同步的目标状态（true=收藏，false=取消）。 */
+        val cloudCalls = mutableListOf<Boolean>()
 
         override val id: String = "fake"
         override val displayName: String = "假源"
@@ -82,6 +88,12 @@ class DetailViewModelTest {
             if (relatedFails) error("相关推荐炸了")
             return related
         }
+
+        override suspend fun setCloudFavorite(id: MediaId, added: Boolean): Boolean {
+            cloudCalls += added
+            if (cloudThrows) error("云端收藏炸了")
+            return cloudResult
+        }
     }
 
     private fun store() = WeftStore(
@@ -93,9 +105,9 @@ class DetailViewModelTest {
         provider: FakeProvider = FakeProvider(),
         store: WeftStore = store(),
         id: MediaId = MediaId("fake", "BV1"),
-    ): Pair<DetailViewModel, WeftStore> {
+    ): Triple<DetailViewModel, WeftStore, FakeProvider> {
         val hub = ProviderHub(listOf(provider), enabledIds = { setOf(provider.id) })
-        return DetailViewModel(hub, store, id) to store
+        return Triple(DetailViewModel(hub, store, id), store, provider)
     }
 
     @Test
@@ -200,5 +212,66 @@ class DetailViewModelTest {
         viewModel.toggleFavorite()
         advanceUntilIdle()
         assertTrue(store.favoriteKeys().isEmpty(), "详情没拿到就没有可收藏的标题，不该写脏数据")
+    }
+
+    @Test
+    fun `logged in favorite syncs to cloud on add and remove`() = runTest(dispatcher) {
+        val store = store()
+        store.load()
+        store.setProviderSession("fake", "SESSDATA=x; bili_jct=y")
+        val (viewModel, _, provider) = vm(store = store)
+        advanceUntilIdle()
+
+        viewModel.toggleFavorite()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.favorite)
+        assertEquals(listOf(true), provider.cloudCalls, "收藏这一下要同步到云端")
+
+        viewModel.toggleFavorite()
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.favorite)
+        assertEquals(listOf(true, false), provider.cloudCalls, "取消收藏也要同步移除")
+    }
+
+    @Test
+    fun `anonymous favorite stays local and never calls cloud`() = runTest(dispatcher) {
+        val (viewModel, _, provider) = vm()
+        advanceUntilIdle()
+
+        viewModel.toggleFavorite()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.favorite)
+        assertTrue(provider.cloudCalls.isEmpty(), "未登录只写本地，不发起云端写")
+    }
+
+    @Test
+    fun `cloud failure keeps local favorite and shows a notice`() = runTest(dispatcher) {
+        val store = store()
+        store.load()
+        store.setProviderSession("fake", "SESSDATA=x; bili_jct=y")
+        val (viewModel, _, _) = vm(FakeProvider(cloudResult = false), store)
+        advanceUntilIdle()
+
+        viewModel.toggleFavorite()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.favorite, "云端失败不能回滚本地收藏")
+        assertTrue("fake:BV1" in store.favoriteKeys())
+        val notice = viewModel.state.value.notice
+        assertNotNull(notice)
+        assertTrue(notice!!.contains("云端"), "失败要就地说明，实际：$notice")
+    }
+
+    @Test
+    fun `cloud exception does not break local favorite`() = runTest(dispatcher) {
+        val store = store()
+        store.load()
+        store.setProviderSession("fake", "SESSDATA=x; bili_jct=y")
+        val (viewModel, _, _) = vm(FakeProvider(cloudThrows = true), store)
+        advanceUntilIdle()
+
+        viewModel.toggleFavorite()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.favorite)
+        assertNotNull(viewModel.state.value.notice)
     }
 }

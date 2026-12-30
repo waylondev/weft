@@ -122,6 +122,10 @@ class SearchViewModel(
     private val _submitSeq = MutableStateFlow(0)
     val submitSeq: StateFlow<Int> = _submitSeq.asStateFlow()
 
+    /** 用户主动切换排序 / 筛选的次数：界面据此把结果墙滚回顶部（换新列表，不是加载更多）。 */
+    private val _filterTick = MutableStateFlow(0)
+    val filterTick: StateFlow<Int> = _filterTick.asStateFlow()
+
     /** 第一页查询（输入防抖 / 回车 / 切源 / 改筛选 / AI）共用一个 Job，新查询取代旧查询。 */
     private var searchJob: Job? = null
 
@@ -314,6 +318,8 @@ class SearchViewModel(
         val next = _state.value.filter.copy(sort = sort)
         if (next == _state.value.filter) return
         commitFilter(next)
+        // 排序是重新加载的一批结果：通知列表回到顶部，避免停在旧结果的滚动位置。
+        _filterTick.value++
         resubmit()
     }
 
@@ -322,6 +328,7 @@ class SearchViewModel(
         val next = _state.value.filter.copy(sort = SearchSort.Relevance)
         if (next == _state.value.filter) return
         commitFilter(next)
+        _filterTick.value++
         resubmit()
     }
 

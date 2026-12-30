@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -38,6 +40,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -62,12 +65,6 @@ fun SourcesScreen(vm: SourcesViewModel) {
     ) {
         Spacer(Modifier.height(40.dp))
         Text("源管理", style = WeftType.Display.copy(fontSize = 42.sp), color = WeftColors.TextPrimary)
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "内容来自插件化的视频源，开关与播单都由你决定",
-            style = WeftType.Body,
-            color = WeftColors.TextSecondary,
-        )
 
         Spacer(Modifier.height(28.dp))
         state.providers.forEach { provider ->
@@ -82,15 +79,15 @@ fun SourcesScreen(vm: SourcesViewModel) {
         }
 
         Spacer(Modifier.height(30.dp))
-        Text("导入 M3U 播单", style = WeftType.Title, color = WeftColors.TextPrimary)
+        Text("添加播单", style = WeftType.Title, color = WeftColors.TextPrimary)
         Spacer(Modifier.height(6.dp))
         Text(
-            "把公开播单地址粘进来即可。Weft 不内置任何播单，也不对播单内容的授权负责。",
+            "粘贴 M3U 播单地址即可添加",
             style = WeftType.Body,
             color = WeftColors.TextSecondary,
         )
         Spacer(Modifier.height(14.dp))
-        Text("推荐播单（公开列表，一键加入）", style = WeftType.Label, color = WeftColors.TextSecondary)
+        Text("推荐播单", style = WeftType.Label, color = WeftColors.TextSecondary)
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SUGGESTED_PLAYLISTS.forEach { (label, url) ->
@@ -145,7 +142,7 @@ fun SourcesScreen(vm: SourcesViewModel) {
                 )
             }
             Spacer(Modifier.width(14.dp))
-            WeftButton(text = "添加播单", icon = Icons.Rounded.Add, onClick = vm::addPlaylist)
+            WeftButton(text = "添加", icon = Icons.Rounded.Add, onClick = vm::addPlaylist)
         }
 
         state.message?.let { message ->
@@ -159,9 +156,21 @@ fun SourcesScreen(vm: SourcesViewModel) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     MetaChip("M3U")
                     Spacer(Modifier.width(12.dp))
-                    Text(playlist.name, style = WeftType.Body, color = WeftColors.TextPrimary)
+                    Text(
+                        playlist.name,
+                        style = WeftType.Body,
+                        color = WeftColors.TextPrimary,
+                        maxLines = 1,
+                    )
                     Spacer(Modifier.width(12.dp))
-                    Text(playlist.url, style = WeftType.Mono, color = WeftColors.TextDisabled)
+                    Text(
+                        playlist.url,
+                        style = WeftType.Mono,
+                        color = WeftColors.TextDisabled,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
                     Spacer(Modifier.width(16.dp))
                     WeftButton(
                         text = "移除",
@@ -178,57 +187,21 @@ fun SourcesScreen(vm: SourcesViewModel) {
     }
 }
 
-/**
- * 推荐播单只收录「公开托管、地址长期稳定」的 IPTV 列表。
- * weft 不镜像、不内置这些内容，授权与可用性由列表维护方负责。
- */
+/** 推荐播单只收录公开托管、地址长期稳定的 IPTV 列表；Weft 不镜像、不内置内容。 */
 private val SUGGESTED_PLAYLISTS = listOf(
     "iptv-org 中国" to "https://iptv-org.github.io/iptv/countries/cn.m3u",
     "iptv-org 全球" to "https://iptv-org.github.io/iptv/index.m3u",
     "Free-TV" to "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8",
 )
 
-/**
- * 每个源的一句话定位。
- *
- * 放在 UI 而不是 ProviderDescriptor 里：这是「给用户看的卖点」，不是能力契约，
- * 由产品侧维护更合适；新源忘了写也只是少一行说明，不影响功能。
- */
-/**
- * 内容质量档位。首屏观感几乎完全由「开了哪些源」决定，
- * 与其让用户自己试出来哪个源画质烂，不如在启用前就说清楚。
- * 只有 [Tier.Main] 会进默认体验；其余都是「你自己知道自己在干嘛」时才开。
- */
-private enum class Tier(val label: String) {
-    Main("主源"),
-    Supplement("补充"),
-    Own("自建"),
-    Debug("仅调试"),
-}
-
-private val PROVIDER_TIER = mapOf(
-    "bili" to Tier.Main,
-    "acfun" to Tier.Supplement,
-    "archive" to Tier.Supplement,
-    "peertube" to Tier.Supplement,
-    "playlist" to Tier.Own,
-    "demo" to Tier.Debug,
-)
-
-private val TIER_COLOR = mapOf(
-    Tier.Main to WeftColors.Accent,
-    Tier.Supplement to WeftColors.Cyan,
-    Tier.Own to WeftColors.Violet,
-    Tier.Debug to WeftColors.TextDisabled,
-)
-
+/** 每个源的一句话定位：只讲用户能得到什么，不写技术架构。 */
 private val PROVIDER_BLURB = mapOf(
-    "bili" to "哔哩哔哩 · 分区排行、多 P、弹幕评论，扫码可同步云端收藏",
-    "acfun" to "A站 · 分区排行与弹幕，内容量较少，按需开启",
-    "archive" to "Internet Archive · 公共领域老片，画质参差，按需开",
-    "peertube" to "PeerTube · 联邦式开源平台，需要填实例地址",
-    "playlist" to "M3U 播单 · 你自己导入的 IPTV / 直播列表",
-    "demo" to "演示源 · 离线样例，画质低，只用来查播放链路",
+    "bili" to "哔哩哔哩 · 分区、搜索、弹幕、直播",
+    "acfun" to "A站 · 分区、搜索、弹幕",
+    "archive" to "Internet Archive · 公共领域影片",
+    "peertube" to "PeerTube · 需填写实例地址",
+    "playlist" to "M3U 播单 · 自建直播与片单",
+    "demo" to "演示源 · 离线样片",
 )
 
 /** 能力枚举 → 用户看得懂的中文。枚举名直接上屏是开发者视角，不是产品视角。 */
@@ -241,6 +214,30 @@ private val CAPABILITY_LABEL = mapOf(
     "PGC" to "影视库",
     "DOWNLOAD" to "离线",
 )
+
+/**
+ * 开关外观：纯展示、不单独抢焦点。整行 [FocusableSurface] 已可点击切换，
+ * 再放一个可聚焦 Switch 会造成一行两个焦点、遥控器焦点链混乱。
+ */
+@Composable
+private fun SwitchVisual(enabled: Boolean) {
+    Box(
+        modifier = Modifier
+            .width(52.dp)
+            .height(30.dp)
+            .clip(RoundedCornerShape(50))
+            .background(if (enabled) WeftColors.AccentDeep else WeftColors.SurfaceHigh),
+        contentAlignment = if (enabled) Alignment.CenterEnd else Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(3.dp)
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(if (enabled) WeftColors.Accent else WeftColors.TextSecondary),
+        )
+    }
+}
 
 @Composable
 private fun ProviderRow(
@@ -266,21 +263,6 @@ private fun ProviderRow(
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(name, style = WeftType.Title.copy(fontSize = 20.sp), color = WeftColors.TextPrimary)
-                    PROVIDER_TIER[id]?.let { tier ->
-                        Spacer(Modifier.width(10.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(TIER_COLOR.getValue(tier).copy(alpha = 0.14f))
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                        ) {
-                            Text(
-                                text = tier.label,
-                                style = WeftType.Mono.copy(fontSize = 11.sp),
-                                color = TIER_COLOR.getValue(tier),
-                            )
-                        }
-                    }
                     PROVIDER_BLURB[id]?.let { blurb ->
                         Spacer(Modifier.width(14.dp))
                         Text(
@@ -288,6 +270,8 @@ private fun ProviderRow(
                             style = WeftType.Body.copy(fontSize = 14.sp),
                             color = WeftColors.TextDisabled,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
@@ -298,22 +282,14 @@ private fun ProviderRow(
                     }
                 }
             }
-            Box(
-                modifier = Modifier
-                    .width(84.dp)
-                    .height(34.dp)
-                    .background(
-                        if (enabled) WeftColors.AccentDeep else WeftColors.SurfaceHigh,
-                        RoundedCornerShape(50),
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = if (enabled) "已启用" else "已关闭",
-                    style = WeftType.Label,
-                    color = if (enabled) WeftColors.Accent else WeftColors.TextSecondary,
-                )
-            }
+            Spacer(Modifier.width(18.dp))
+            Text(
+                text = if (enabled) "已启用" else "已关闭",
+                style = WeftType.Label,
+                color = if (enabled) WeftColors.Accent else WeftColors.TextSecondary,
+            )
+            Spacer(Modifier.width(12.dp))
+            SwitchVisual(enabled)
         }
     }
 }

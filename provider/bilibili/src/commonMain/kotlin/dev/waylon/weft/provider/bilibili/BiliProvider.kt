@@ -24,6 +24,7 @@ import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.network.WeftHttp
 import dev.waylon.weft.core.provider.CommentSort
 import dev.waylon.weft.core.provider.AccountProvider
+import dev.waylon.weft.core.provider.CloudFavoriteProvider
 import dev.waylon.weft.core.provider.DanmakuProvider
 import dev.waylon.weft.core.provider.FilterableSearch
 import dev.waylon.weft.core.provider.LibraryFolder
@@ -49,7 +50,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class BiliProvider(
     private val http: WeftHttp = WeftHttp(),
 ) : VideoProvider, AccountProvider, SearchDiscovery, FilterableSearch, DanmakuProvider, SubtitleProvider, RelatedProvider,
-    LibraryProvider, WatchReporter, ReactionProvider {
+    LibraryProvider, WatchReporter, ReactionProvider, CloudFavoriteProvider {
 
     private val api = BiliApi(http)
 
@@ -262,8 +263,7 @@ class BiliProvider(
     override val displayName: String = "哔哩哔哩"
 
     override val loginHint: String =
-        "登录后可同步哔哩哔哩收藏夹、稍后再看与观看历史，并支持点赞。" +
-            "当前版本播放最高 720P，大会员画质暂不支持，本应用不会绕过平台限制。"
+        "当前版本播放最高 720P，大会员画质暂不支持，本应用不会绕过平台限制。"
 
     override val capabilities: Set<Capability> =
         setOf(
@@ -545,6 +545,28 @@ class BiliProvider(
     } catch (t: Throwable) {
         // 吞异常但不吞原因：真机排查时"什么都没有"是最贵的
         log.w { "setLiked 抛异常 bvid=${id.value} ${t::class.simpleName}: ${t.message}" }
+        false
+    }
+
+    /**
+     * 登录态下把「在 Weft 收藏 / 取消收藏」同步到 B 站默认收藏夹。
+     * 本地收藏才是全源事实源，这里只是可选的云端副作用：aid 优先用列表/详情已缓存的，
+     * 拿不到再回查一次 view；任何失败都返回 false，由详情页给弱提示，绝不回滚本地。
+     */
+    override suspend fun setCloudFavorite(id: MediaId, added: Boolean): Boolean = try {
+        if (!api.hasSession) return false
+        val bvid = bvidOf(id.value)
+        val aid = meta[bvid]?.aid?.takeIf { it > 0 }
+            ?: runCatching { api.view(bvid)?.aid }.getOrNull()
+            ?: 0L
+        if (aid <= 0L) {
+            log.w { "cloudFav skipped bvid=$bvid aid 未知" }
+            false
+        } else {
+            api.favorite(aid, added)
+        }
+    } catch (t: Throwable) {
+        log.w { "setCloudFavorite 异常 bvid=${id.value} ${t::class.simpleName}: ${t.message}" }
         false
     }
 

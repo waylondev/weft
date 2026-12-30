@@ -7,13 +7,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import android.widget.Toast
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import dev.waylon.weft.core.model.FeedKeys
 import dev.waylon.weft.core.model.FeedSection
 import dev.waylon.weft.core.model.MediaItem
@@ -37,6 +42,7 @@ fun HomeScreen(
     reselectTick: Int = 0,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val mineLoggedIn by vm.accountLoggedIn.collectAsStateWithLifecycle()
     /** 「更多 N」展开的类别面板：纯界面状态，不进 VM，退出首页自然收起。 */
     var categoriesOpen by remember { mutableStateOf(false) }
     /** 面板里的遥控器游标。放在这里而不是面板内部：状态跟着"面板是否打开"走才不会被重组重建。 */
@@ -100,17 +106,25 @@ fun HomeScreen(
     var topLevel by remember { mutableStateOf(TopLevel.Chip) }
     var chromeCursor by remember { mutableIntStateOf(0) }
     var chipCursor by remember { mutableIntStateOf(0) }
+    // 分区"左右移动即切"的防抖：快速横扫只在停下 180ms 后发最后一次请求。
+    val switchScope = rememberCoroutineScope()
+    var chipSwitchJob by remember { mutableStateOf<Job?>(null) }
+    // 从分区行按 ↓ 主动进墙时递增：让内容墙回到第一排第一张（详情返回的位置恢复不受影响）。
+    var wallEntryTick by remember { mutableIntStateOf(0) }
+    // 顶层再按一次返回才退出：第一次只提示，2 秒内第二次才 finish。
+    var exitArmed by remember { mutableStateOf(false) }
+    var exitArmedAt by remember { mutableStateOf(0L) }
+    val context = LocalContext.current
     // 顶部两行的焦点入口：源行 → 分区行 → 内容墙首卡。
     // 每一行都是独立的懒列表，Compose 的几何焦点搜索跨不过去（真机上从源行按 ↓ 会
     // 在两枚源胶囊之间横跳，永远下不到分区行），所以下行一律显式接。
     val sourceRequester = remember { FocusRequester() }
     val chipRequester = remember { FocusRequester() }
     val searchRequester = remember { FocusRequester() }
-    // ---- 不再"焦点即切" ----
-    // 分区改成"焦点只表示我在哪，按确定才切"。
-    // 以前遥控器移到哪一枚就先切到哪一枚、防抖 180ms：从内容墙往上回到顶栏时，
-    // 系统几何导航经常把后继焦点丢在最近的胶囊上，于是只想往右挪一格的用户，
-    // 整屏内容被换掉了；分区行则是"一路扫过去"连发几次加载，进度条冲出去又弹回来。
+    // ---- 分区：左右移动即切（防抖），程序化定位不触发 ----
+    // 只在用户主动按 ←/→ 移动游标时调度切换；从内容墙 ↑ 回分区行、源行 ↓ 进分区行都是
+    // 把游标程序化定位到"当前选中项"，不走左右键，因此不会误切。早先"焦点即切"被诟病，
+    // 是因为系统几何焦点残留把光标丢到最近胶囊、onFocus 回调误触发；现在只认用户的左右键。
     // ---- 切分区时不清空列表 ----
     // 新内容回来之前继续显示上一屏（顶部一条细进度），否则每次换分区都是"先白一下再出图"。
     var lastSection by remember { mutableStateOf<FeedSection?>(null) }
@@ -133,6 +147,15 @@ fun HomeScreen(
     // 某个屏幕上没显示的分区——用户原话"点完分区还是那几条内容"。
     val chipList = remember(sourceSections, chosenKey) { chipSlots(sourceSections, chosenKey) }
     val chipCount = chipList.size + 1
+    // 左右移动即切的实际调度：行末「更多」不是分区（getOrNull 为 null），不触发。
+    fun scheduleChipSwitch(index: Int) {
+        val key = chipList.getOrNull(index)?.key ?: return
+        chipSwitchJob?.cancel()
+        chipSwitchJob = switchScope.launch {
+            delay(180)
+            vm.selectHotKey(key)
+        }
+    }
     // 换源/换分区后条目数会变：游标夹回合法范围，别指到已经不存在的格子上。
     LaunchedEffect(chromeCount, chipCount) {
         chromeCursor = chromeCursor.coerceIn(0, (chromeCount - 1).coerceAtLeast(0))
@@ -143,6 +166,32 @@ fun HomeScreen(
         val ok = keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
             keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
             keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+        // 返回键逐级原路返回：分区行 → 源行；源行已是最顶层，再按一次才退出（防误触）。
+        if (keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+            when (topLevel) {
+                TopLevel.Chip -> {
+                    topLevel = TopLevel.Chrome
+                    chromeCursor = sourceList.indexOfFirst { it.first == activeSource }.coerceAtLeast(0)
+                }
+                TopLevel.Chrome -> {
+                    val now = System.currentTimeMillis()
+                    if (exitArmed && now - exitArmedAt < 2000L) {
+                        (context as? android.app.Activity)?.finish()
+                    } else {
+                        exitArmed = true
+                        exitArmedAt = now
+                        Toast.makeText(context, "再按一次返回键退出", Toast.LENGTH_SHORT).show()
+                        switchScope.launch {
+                            delay(2000)
+                            exitArmed = false
+                        }
+                    }
+                }
+            }
+            return@rememberUpdatedState true
+        }
+        // 任意方向/确认操作都取消"再按一次退出"的待发状态。
+        exitArmed = false
         when (topLevel) {
             TopLevel.Chrome -> when {
                 keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
@@ -177,10 +226,12 @@ fun HomeScreen(
             TopLevel.Chip -> when {
                 keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
                     chipCursor = (chipCursor - 1).coerceAtLeast(0)
+                    scheduleChipSwitch(chipCursor)
                     true
                 }
                 keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     chipCursor = (chipCursor + 1).coerceAtMost(chipCount - 1)
+                    scheduleChipSwitch(chipCursor)
                     true
                 }
                 // 往上 = 顶栏（有源就是当前源那枚，没源就是「搜索」）。
@@ -189,12 +240,14 @@ fun HomeScreen(
                     chromeCursor = sourceList.indexOfFirst { it.first == activeSource }.coerceAtLeast(0)
                     true
                 }
-                // 往下 = 进内容墙。
+                // 往下 = 进内容墙，并回到第一排第一张（避免停在上次逛到的第二排）。
                 keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
                     wallActive = true
+                    wallEntryTick += 1
                     true
                 }
                 ok -> {
+                    chipSwitchJob?.cancel()
                     val picked = chipList.getOrNull(chipCursor)
                     if (picked != null) {
                         vm.selectHotKey(picked.key)
@@ -225,8 +278,14 @@ fun HomeScreen(
     // 首卡往上 / 第一排往上：两条路都要回到分区行，且都是"写游标"而不是要系统焦点。
     val leaveWall: () -> Boolean = {
         android.util.Log.i("WeftKey", "leaveWall")
-        topLevel = TopLevel.Chip
-        chipCursor = chipList.indexOfFirst { it.key == chosenKey }.coerceAtLeast(0)
+        if (hasChipRow) {
+            topLevel = TopLevel.Chip
+            chipCursor = chipList.indexOfFirst { it.key == chosenKey }.coerceAtLeast(0)
+        } else {
+            // 没有分区行的源（整页渲染老路径）：墙往上/返回直接回顶栏，别停在不可见的分区层。
+            topLevel = TopLevel.Chrome
+            chromeCursor = sourceList.indexOfFirst { it.first == activeSource }.coerceAtLeast(0)
+        }
         wallActive = false
         true
     }
@@ -249,6 +308,7 @@ fun HomeScreen(
                 onMine = onMine,
                 onSettings = onSettings,
                 compact = shortViewport,
+                mineLoggedIn = mineLoggedIn,
                 // 顶栏内部的上下左右全由上面的 topKey 分派，不再挂几何桥。
                 onExitDown = null,
                 // 源选择：顶栏左侧唯一的"看哪家"，与右侧动作分成两簇。
@@ -265,6 +325,11 @@ fun HomeScreen(
                 sourceOnExitLeft = null,
                 sourceOnExitUp = null,
                 sourceOnExitDown = null,
+                onChromeFocus = {
+                    // 系统焦点一旦落到顶栏，就把按键权从内容墙收回来，避免 ↓ 被墙吞掉、跳过分区行。
+                    wallActive = false
+                    topLevel = TopLevel.Chrome
+                },
                 chromeActive = !wallActive && topLevel == TopLevel.Chrome,
                 cursor = if (!wallActive && topLevel == TopLevel.Chrome) chromeCursor else -1,
             )
@@ -283,6 +348,10 @@ fun HomeScreen(
                     // 上下左右同样由 topKey 分派：分区行往上才是顶栏、往下才是内容墙。
                     onExitUp = null,
                     onExitDown = null,
+                    onChromeFocus = {
+                        wallActive = false
+                        topLevel = TopLevel.Chip
+                    },
                     chromeActive = !wallActive && topLevel == TopLevel.Chip,
                     cursor = if (!wallActive && topLevel == TopLevel.Chip) chipCursor else -1,
                 )
@@ -300,25 +369,22 @@ fun HomeScreen(
                 // 首卡往上：回分区行（几何搜索跨不出 LazyGrid，必须显式接）。
                 headerExitUp = if (hasChipRow) ({ leaveWall() }) else null,
                 wallActive = wallActive,
+                entryTick = wallEntryTick,
                 // 第一排再往上：把遥控器交回分区行，并放开游标。
                 onWallExit = { leaveWall() },
                 loadingMore = chosenKey in state.loadingMore,
                 // 固定榜单/必刷是一次性全量，滚到末尾给一句真实条数；真分页源到底只说一句。
-                endHint = when {
-                    chosenKey !in state.endedKeys -> null
-                    // 界面 key 带源前缀（如 bili/rank_anime），判断分区类型要先还原成源内 key。
-                    FeedKeys.local(chosenKey).startsWith("rank_") ->
-                        "榜单共 ${shownSection?.items?.size ?: 0} 条，已到底"
-                    FeedKeys.local(chosenKey) == "precious" ->
-                        "入站必刷共 ${shownSection?.items?.size ?: 0} 条，已到底"
-                    else -> "已经到底了"
-                },
+                // 所有列表到底统一一句话：用户不关心榜单具体多少条，也保证 B站 / A站表现一致。
+                endHint = if (chosenKey in state.endedKeys) "已经到底了" else null,
                 loadingSection = sectionLoading,
                 emptyHint = when {
                     chosenKey in state.emptyKeys -> "这个分区暂时没有内容"
                     else -> "没取到这个分区，检查网络后重试"
                 },
-                onLoadMore = { section?.let { vm.loadMore(it.key) } },
+                // 直接用稳定的 chosenKey，不捕获可能在切分区加载窗口里为 null 的 section。
+                onLoadMore = { if (chosenKey.isNotBlank()) vm.loadMore(chosenKey) },
+                loadMoreError = chosenKey in state.loadMoreError,
+                onRetryLoadMore = { if (chosenKey.isNotBlank()) vm.loadMore(chosenKey) },
                 error = state.error,
                 // 空态的「重试」只该重取这一区：接整页刷新时它只抓推荐区，
                 // 在别的分区按下去画面一动不动（真机复现），看起来就是按钮坏了。

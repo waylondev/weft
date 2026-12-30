@@ -40,6 +40,8 @@ class HomeViewModel(
         val error: String? = null,
         /** 正在续页的分区 key，内容墙尾部状态条用得到。 */
         val loadingMore: Set<String> = emptySet(),
+        /** 续页失败/超时的分区 key：墙尾显示「加载失败，点此重试」，与「已经到底了」互斥。 */
+        val loadMoreError: Set<String> = emptySet(),
         /** 正在取第一页的分区 key（切到哪个区才取哪个）。 */
         val loadingSections: Set<String> = emptySet(),
         /** 本轮没给出内容的源（显示名）。行级提示用，不是整页错误。 */
@@ -130,6 +132,13 @@ class HomeViewModel(
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
+    /**
+     * 右上角「我的」图标是否点亮：任一支持登录的源（当前仅哔哩哔哩）已有本机凭证。
+     * 多源时代码无需改 UI，只要有一个源登录就亮；登录 / 退出随 settings 流自动刷新。
+     */
+    private val _accountLoggedIn = MutableStateFlow(false)
+    val accountLoggedIn: StateFlow<Boolean> = _accountLoggedIn.asStateFlow()
+
     /** 刷新可能在切换源时被连点几次，旧的那次必须停，否则两次快照会打架。 */
     private var refreshJob: Job? = null
 
@@ -155,6 +164,19 @@ class HomeViewModel(
                     rawItems.clear()
                     refresh()
                 }
+        }
+        // 右上角账号图标点亮：只看本机凭证是否存在，不发起网络请求。
+        viewModelScope.launch {
+            val accountIds = hub.accounts().map { it.first }.toSet()
+            if (accountIds.isNotEmpty()) {
+                store.settings.collect { settings ->
+                    // 只统计「已启用」源的登录态：在源管理关掉某个源后，右上角多人图标随之熄灭。
+                    val enabled = settings.enabledProviderIds
+                    _accountLoggedIn.value = accountIds.any {
+                        it in enabled && !settings.providerSessions[it].isNullOrBlank()
+                    }
+                }
+            }
         }
     }
 
@@ -207,7 +229,14 @@ class HomeViewModel(
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
             _state.update {
-                it.copy(loading = true, error = null, failedSources = emptyList(), emptyKeys = emptySet(), loadingSections = emptySet())
+                it.copy(
+                    loading = true,
+                    error = null,
+                    failedSources = emptyList(),
+                    emptyKeys = emptySet(),
+                    loadingSections = emptySet(),
+                    loadMoreError = emptySet(),
+                )
             }
             store.load()
             val catalog = hub.catalog()
@@ -419,8 +448,14 @@ class HomeViewModel(
         if (sectionKey in _state.value.loadingMore) return
         var next = (pageOf[sectionKey] ?: 1) + 1
         Diag.log("home", "loadMore $sectionKey -> p$next n=${rawItems[sectionKey]?.size}")
-        _state.update { it.copy(loadingMore = it.loadingMore + sectionKey) }
+        _state.update {
+            it.copy(
+                loadingMore = it.loadingMore + sectionKey,
+                loadMoreError = it.loadMoreError - sectionKey,
+            )
+        }
         viewModelScope.launch {
+            var failed = false
             try {
             // 续页只看上游给的 nextPage：上游真分页就一直往下接（热门 pn、推荐 fresh_idx、
             // 搜索 page 都是真的），上游把页码当摆设（分区榜一张榜、newlist 忽略 pn）就停。
@@ -435,8 +470,12 @@ class HomeViewModel(
             var fetched: Int? = null
             var tries = 0
             while (merged.size < 8 && more && tries < 4) {
+                // Hub 把超时/异常收成 null；provider 正常但无更多时返回的是空 FeedPage（非 null）。
                 val page = hub.sectionPage(providerId, sectionKey, next)
-                if (page == null) break
+                if (page == null) {
+                    failed = true
+                    break
+                }
                 fetched = next
                 var added = 0
                 page.items.forEach { if (seen.add(it.id.toString())) { merged.add(it); added++ } }
@@ -453,8 +492,16 @@ class HomeViewModel(
                 pageOf[sectionKey] = fetched
                 rawItems[sectionKey] = rawItems[sectionKey].orEmpty() + merged
             }
-            hasMore[sectionKey] = more
-            Diag.log("home", "more $sectionKey page=$fetched +${merged.size} more=$more tries=$tries")
+            if (failed) {
+                // 超时/断网：不能把它误判成"到底"（否则永远不再加载），也不能假装成功。
+                // 保留 hasMore=true，墙尾给「加载失败，点此重试」；TV 停在底部再滚动会自动重试。
+                hasMore[sectionKey] = true
+                _state.update { it.copy(loadMoreError = it.loadMoreError + sectionKey) }
+                Diag.log("home", "more $sectionKey 失败/超时，保留重试 page=$fetched +${merged.size}")
+            } else {
+                hasMore[sectionKey] = more
+                Diag.log("home", "more $sectionKey page=$fetched +${merged.size} more=$more tries=$tries")
+            }
             publish()
             } finally {
                 // 取页里任何一步抛错都不能把这只锁留在身上：留着就是"永远不再续页"。

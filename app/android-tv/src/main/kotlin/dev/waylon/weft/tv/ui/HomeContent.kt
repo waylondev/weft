@@ -1,6 +1,7 @@
 package dev.waylon.weft.tv.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.LaunchedEffect
@@ -47,7 +49,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,9 +89,14 @@ internal fun HomeContent(
     headerExitUp: (() -> Boolean)? = null,
     /** 内容墙是否接管遥控器（自持游标）。由首页在"进内容区/回顶部"时切换。 */
     wallActive: Boolean = false,
+    /** 从分区行按 ↓ 主动进墙时递增：强制回到第一排第一张（详情返回的位置恢复不受影响）。 */
+    entryTick: Int = 0,
     /** 光标在第一排再往上：交回上面的分区行/页签。 */
     onWallExit: () -> Unit = {},
     loadingMore: Boolean,
+    /** 续页失败/超时：墙尾给触摸可点的重试；TV 滚到底会自动重试，不进遥控器焦点链。 */
+    loadMoreError: Boolean = false,
+    onRetryLoadMore: () -> Unit = {},
     /** 这一屏的第一页还在路上。 */
     loadingSection: Boolean = false,
     /** 这一区已经翻到上游给不出下一页：墙尾如实说一句，别让用户以为翻页坏了。 */
@@ -143,7 +150,6 @@ internal fun HomeContent(
         val cardCount = items.size
         // 「错误条」是整行 item，卡片在网格里的序号要加上它。
         val headerCount = if (error != null) 1 else 0
-        val rowPx = with(LocalDensity.current) { (coverHeight + WeftDimen.CardTextBlock + gapV).toPx() }
         // 从详情/播放返回要落回"原来那张卡"：记的是首页自己的游标，不借系统焦点。
         //
         // 以前这里靠 FocusMemory 的返回标志，而首页的光标是应用自持的（卡片不再拿系统焦点），
@@ -153,6 +159,11 @@ internal fun HomeContent(
             mutableIntStateOf(if (HomeSpot.key == section?.key) HomeSpot.cursor else 0)
         }
         val latestCursor by rememberUpdatedState(cursor)
+        // 仅当用户用手指拖动过网格时，下一次遥控器按键才把游标对齐到当前可见排。
+        // 遥控器逐行下移造成的滚动不算“触摸滚走”：绝不能用可见区反推游标，否则目标排在
+        // 视口外、尚未组合时，游标会被第一可见卡拉回去，在最后可见排与第一排之间振荡，
+        // 画面反复跳顶，看起来像“加载后又回到开头、内容重复”。
+        var userTouched by remember { mutableStateOf(false) }
         // cursor 会随 section.key 变化被 remember 重建（启动时 section 为 null、内容到达后 key 才确定，
         // 至少重建一次），而按键 handler 常驻在 DisposableEffect(wallActive) 里、不会跟着重注册；
         // 直接在 handler 里写 cursor 可能写到已废弃的旧 state，UI 仍读新 state，表现为方向键全无反应、
@@ -197,6 +208,15 @@ internal fun HomeContent(
             }
         }
 
+        // 从分区行按 ↓ 主动进墙：无论之前停在第几排，都回到这一区第一排第一张并滚到顶。
+        // 只由显式 entryTick 触发；从详情/播放返回靠 HomeSpot 恢复原卡，不能被这里清零。
+        LaunchedEffect(entryTick) {
+            if (entryTick > 0) {
+                cursor = 0
+                runCatching { gridState.scrollToItem(0) }
+            }
+        }
+
         // 滚动画面上已经由上面的 cursor 初值 + 下面的"整排可见"跟随逻辑负责，
         // 这里不再有任何"恢复时把画面顶回去"的代码。
 
@@ -211,16 +231,18 @@ internal fun HomeContent(
                 if (total == 0) return@handler false
                 val cols = latestColumns.coerceAtLeast(1)
                 val rawCur = latestCursor.coerceIn(0, total - 1)
-                // 触摸滑动只滚画面、不移动自持游标：旧游标卡被滚出视口后，若仍按旧值算下一格，
-                // "整排可见"跟随会把画面猛拉回顶部。按键瞬间做一次锚定：旧卡仍可见（遥控器正常
-                // 导航时游标行整排可见）就完全不动；只有它已被滚走，才以当前第一可见卡为起点，
-                // 不监听滚动、也不与跟随 effect 互相改写游标。
+                // 触摸滑动只滚画面、不移动自持游标：只有“刚用手指拖过”才在按键瞬间把游标
+                // 对齐到当前可见排的排首。遥控器自己逐行移动时，目标排可能还在视口外、尚未
+                // 组合，这里绝不能拿第一可见卡反推重置，否则游标会在最后可见排与第一排之间
+                // 振荡，画面反复跳回顶部，看起来像“加载后又回到开头、内容重复”。
                 val visibleCards = gridState.layoutInfo.visibleItemsInfo
                     .mapNotNull { vi -> (vi.index - headerCount).takeIf { it >= 0 } }
-                val cur = if (rawCur in visibleCards) {
-                    rawCur
+                val cur = if (userTouched) {
+                    userTouched = false
+                    val firstVisible = visibleCards.minOrNull() ?: rawCur
+                    (firstVisible / cols * cols).coerceIn(0, total - 1)
                 } else {
-                    (visibleCards.minOrNull() ?: rawCur).coerceIn(0, total - 1)
+                    rawCur
                 }
                 when (keyCode) {
                     android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
@@ -261,6 +283,11 @@ internal fun HomeContent(
                         latestItems.getOrNull(cur)?.let { markAndOpen(it, cur) }
                         true
                     }
+                    android.view.KeyEvent.KEYCODE_BACK -> {
+                        // 内容墙内返回：先回分区行并放开墙按键，不直接退出应用。
+                        latestWallExit()
+                        true
+                    }
                     else -> false
                 }
             }
@@ -272,7 +299,9 @@ internal fun HomeContent(
 
         // 游标那一排必须**整排**可见：高亮只要被裁掉一半，电视上看着就等于"高亮没了"。
         // 用卡片实测几何（offset/size）算精确位移，不再用"行数 × 行高"估——估算会半排半排地偏。
-        LaunchedEffect(cursor, cardCount) {
+        // 只跟随「游标移动」（遥控器方向键）。分页 append 会让 cardCount 变化，
+        // 若把它也当 key，触摸滑到底加载后会用停在顶部的旧游标把画面猛拉回顶（真机复现的「加载后跳回顶端」）。
+        LaunchedEffect(cursor) {
             if (cardCount == 0) return@LaunchedEffect
             val cols = columns.coerceAtLeast(1)
             val gridIndex = headerCount + cursor
@@ -300,12 +329,9 @@ internal fun HomeContent(
                     if (delta == 0) return@LaunchedEffect
                     gridState.scrollBy(delta.toFloat())
                 } else {
-                    // 目标卡还没进组合（跳得远）：先按行差滚一次，下一帧再精修。
-                    val firstCard = visible.firstOrNull { it.index >= headerCount }?.index
-                    if (firstCard != null) {
-                        val rows = cursor / cols - (firstCard - headerCount).coerceAtLeast(0) / cols
-                        if (rows != 0) gridState.scrollBy((rows * rowPx).toFloat())
-                    }
+                    // 目标卡还没进组合（刚跨到视口外的下一排，或快速移动）：按行高估算会有偏差，
+                    // 直接把目标格滚进视口，下一帧再做最小位移精修，避免下一次按键时它仍不可见。
+                    gridState.scrollToItem(gridIndex)
                 }
                 withFrameNanos { }
             }
@@ -314,7 +340,11 @@ internal fun HomeContent(
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
             state = gridState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectDragGestures { _, _ -> userTouched = true }
+                },
             contentPadding = PaddingValues(start = pad, end = pad, top = 6.dp, bottom = 48.dp),
             horizontalArrangement = Arrangement.spacedBy(gap),
             verticalArrangement = Arrangement.spacedBy(gapV),
@@ -394,6 +424,19 @@ internal fun HomeContent(
                 }
             }
 
+            if (loadMoreError && !loadingMore) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "加载失败，点此重试",
+                            style = WeftType.Body,
+                            color = WeftColors.Accent,
+                            modifier = Modifier.clickable(onClick = onRetryLoadMore),
+                        )
+                    }
+                }
+            }
+
             // 单个源挂了不盖整页，只在末尾交代一句「谁没来」，点一下重试。
             if (failedSources.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -418,7 +461,7 @@ internal fun HomeContent(
         val lastCardVisible = gridState.layoutInfo.visibleItemsInfo
             .any { it.index == lastCardGridIndex }
         val reachedEnd = cursor >= lastRowStart || lastCardVisible
-        if (endHint != null && items.isNotEmpty() && !loadingMore && reachedEnd) {
+        if (endHint != null && items.isNotEmpty() && !loadingMore && !loadMoreError && reachedEnd) {
             Text(
                 text = endHint,
                 style = WeftType.Mono,

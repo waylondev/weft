@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,11 +50,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.ui.tokens.WeftColors
@@ -78,8 +80,8 @@ fun MineScreen(
     scrollState: ScrollState = rememberScrollState(),
     /** 再点一次「我的」= 回顶。 */
     reselectTick: Int = 0,
-    /** 第一个支持登录的源名（当前为哔哩哔哩）；没有任何可登录源时为 null，说明文案换成通用版。 */
-    cloudSourceName: String? = null,
+    /** 点头像行：未登录去扫码，已登录进账号页（可查看 / 退出）。 */
+    onOpenAccount: (providerId: String) -> Unit,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
@@ -126,34 +128,39 @@ fun MineScreen(
     ) {
         Spacer(Modifier.height(28.dp))
         Text("我的", style = WeftType.Display.copy(fontSize = 40.sp), color = WeftColors.TextPrimary)
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "收藏、离线缓存与观看记录都保存在这台设备",
-            style = WeftType.Body,
-            color = WeftColors.TextSecondary,
-        )
 
-        // 云端库入口做成全宽横幅：本机内容为空时，它是这一屏最主要的下一步；
-        // 以前一个小按钮加一行灰字会被当成普通说明忽略（真机反馈"我的页空、不知道能点哪"）。
-        Spacer(Modifier.height(24.dp))
-        // 这一页唯一的"下一次动作"就是「打开我的库」。焦点必须主动要回来：
-        // 手指点导航栏进来时，Compose 不会把焦点放到内容区，
-        // 空焦点下第一个确认键要么没反应，要么把手势交给导航栏（于是跳回首页）。
+        // 账号入口只在头像行：每个已启用且可登录的源一行；未登录是「扫码登录」，
+        // 已登录是头像 + 用户名。没有可登录源时整块不出现。
+        val accounts by vm.accounts.collectAsStateWithLifecycle()
+        val hasCloud = accounts.any { it.loggedIn }
+        if (accounts.isNotEmpty()) {
+            Spacer(Modifier.height(20.dp))
+            accounts.forEachIndexed { index, header ->
+                if (index > 0) Spacer(Modifier.height(10.dp))
+                val entry = index == 0 && !hasCloud
+                AccountHeaderRow(
+                    header = header,
+                    entryFocus = entry,
+                    entryPrimary = entry,
+                    onClick = { onOpenAccount(header.providerId) },
+                )
+            }
+        }
+
+        // 「我的库」是已登录源的云端内容入口；未登录不显示，避免点进去又是登录页
+        // （登录已由头像行承担）。登录后它是首屏主入口，焦点主动落到这张卡。
         val libraryEntry = remember { FocusRequester() }
-        dev.waylon.weft.ui.tv.EntryFocusEffect(libraryEntry)
-        CloudLibraryBanner(
-            sourceName = cloudSourceName,
-            focusRequester = libraryEntry,
-            onClick = onOpenLibrary,
-        )
+        if (hasCloud) {
+            Spacer(Modifier.height(14.dp))
+            dev.waylon.weft.ui.tv.EntryFocusEffect(libraryEntry)
+            CloudLibraryBanner(
+                focusRequester = libraryEntry,
+                onClick = onOpenLibrary,
+            )
+        }
 
-        // 三个本地板块全空时，用一行三列说明卡填满首屏，避免标题加三行灰字纵向堆出大片空白；
-        // 任一板块有内容，就回到原来的「标题 + 网格」布局。
-        val allEmpty = state.favorites.isEmpty() && downloads.isEmpty() && state.history.isEmpty()
-        if (allEmpty) {
-            Spacer(Modifier.height(22.dp))
-            EmptyOverviewCards()
-        } else {
+        // 收藏 / 缓存 / 记录三个板块始终按同一套「标题 + 内容或极简空态」渲染，
+        // 不再为全空状态单独做一套说明卡，避免重复解释和布局跳动。
         Spacer(Modifier.height(26.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("收藏 · ${state.favorites.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
@@ -177,7 +184,7 @@ fun MineScreen(
         if (managing && state.favorites.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             Text(
-                "管理模式：按确认键删除这一项，再按「完成」退出",
+                "按确认键删除",
                 style = WeftType.Body,
                 color = WeftColors.TextSecondary,
             )
@@ -207,11 +214,11 @@ fun MineScreen(
         Spacer(Modifier.height(14.dp))
         when {
             state.favorites.isEmpty() -> InlineHint(
-                text = "还没有收藏 · 在详情页点「收藏」，这里按最近收藏排序",
+                text = "还没有收藏",
                 icon = Icons.Rounded.FavoriteBorder,
             )
             visibleFavorites.isEmpty() -> InlineHint(
-                text = "这个来源还没有收藏 · 换个来源看看",
+                text = "该来源暂无收藏",
                 icon = Icons.Rounded.FavoriteBorder,
             )
             else -> {
@@ -254,7 +261,7 @@ fun MineScreen(
 
         Spacer(Modifier.height(32.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("离线缓存 · ${downloads.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
+            Text("缓存 · ${downloads.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
             if (downloads.isNotEmpty() && downloadBytes > 0L) {
                 Spacer(Modifier.width(12.dp))
                 Text(formatBytes(downloadBytes), style = WeftType.Body, color = WeftColors.TextDisabled)
@@ -271,7 +278,7 @@ fun MineScreen(
         Spacer(Modifier.height(14.dp))
         if (downloads.isEmpty()) {
             InlineHint(
-                text = "还没有缓存 · 从详情页「缓存」开始，下完断网也能看",
+                text = "还没有缓存",
                 icon = Icons.Rounded.Download,
             )
         } else {
@@ -313,7 +320,7 @@ fun MineScreen(
         Spacer(Modifier.height(14.dp))
         if (state.history.isEmpty()) {
             InlineHint(
-                text = "还没有观看记录 · 播放任意内容后，这里会出现看到一半的位置",
+                text = "还没有观看记录",
                 icon = Icons.Rounded.History,
             )
         } else {
@@ -334,7 +341,6 @@ fun MineScreen(
                 }
             }
         }
-        } // 非全空：本机收藏 / 离线缓存 / 观看记录三个板块
         Spacer(Modifier.height(60.dp))
     }
 }
@@ -398,15 +404,103 @@ private fun ArmableButton(
 private const val ARM_AUTO_RESET_MS = 3_000L
 
 /**
- * 顶部全宽云端入口横幅。
+ * 顶部账号行：头像即登录入口。
  *
- * 整卡可聚焦、按确认即进「我的库」，右侧「打开我的库」只是视觉引导（不再嵌套一个
- * 可聚焦按钮，避免一张卡里两个焦点）。[sourceName] 为 null 表示当前没有任何源支持登录，
- * 文案退化为通用说明，不给无能力的源造入口。
+ * 未登录显示默认人像 + 「扫码登录」；已登录显示真实头像（取不到时用昵称首字）+ 用户名。
+ * 整行可聚焦、按确认进账号页（扫码 / 退出），不再在别处重复放登录按钮与说明长文。
+ */
+@Composable
+private fun AccountHeaderRow(
+    header: MineViewModel.AccountHeader,
+    onClick: () -> Unit,
+    entryFocus: Boolean = false,
+    entryPrimary: Boolean = false,
+) {
+    FocusableSurface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(WeftDimen.RadiusPanel),
+        focusScale = 1.02f,
+        glow = false,
+        entryFocus = entryFocus,
+        entryPrimary = entryPrimary,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(listOf(WeftColors.SurfaceHigh, WeftColors.Surface)),
+                    RoundedCornerShape(WeftDimen.RadiusPanel),
+                )
+                .padding(horizontal = 22.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .background(WeftColors.Accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                when {
+                    header.loggedIn && !header.avatarUrl.isNullOrBlank() ->
+                        AsyncImage(
+                            model = header.avatarUrl,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape),
+                        )
+                    header.loggedIn && !header.name.isNullOrBlank() ->
+                        Text(
+                            text = header.name.take(1),
+                            style = WeftType.Headline.copy(fontSize = 24.sp),
+                            color = WeftColors.Accent,
+                        )
+                    else ->
+                        Icon(
+                            imageVector = Icons.Rounded.Person,
+                            contentDescription = null,
+                            tint = WeftColors.Accent,
+                            modifier = Modifier.size(26.dp),
+                        )
+                }
+            }
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = if (!header.loggedIn) "扫码登录" else header.name ?: "已登录",
+                    style = WeftType.Title.copy(fontSize = 19.sp),
+                    color = WeftColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = if (header.loggedIn) "${header.providerName}账号" else header.providerName,
+                    style = WeftType.Body.copy(fontSize = 13.sp),
+                    color = WeftColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = WeftColors.Accent,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+/**
+ * 「我的库」云端内容入口：整卡可聚焦、按确认进入，不嵌套第二个可聚焦按钮。
+ * 只保留标题与箭头，能力说明交给库内页签，不在入口堆长文。
  */
 @Composable
 private fun CloudLibraryBanner(
-    sourceName: String?,
     focusRequester: FocusRequester,
     onClick: () -> Unit,
 ) {
@@ -423,113 +517,40 @@ private fun CloudLibraryBanner(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.horizontalGradient(listOf(WeftColors.SurfaceHigh, WeftColors.Surface)),
-                    RoundedCornerShape(WeftDimen.RadiusPanel),
-                )
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .background(WeftColors.Surface, RoundedCornerShape(WeftDimen.RadiusPanel))
+                .padding(horizontal = 22.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .size(52.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
-                    .background(WeftColors.Accent.copy(alpha = 0.16f)),
+                    .background(WeftColors.Accent.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.BookmarkBorder,
                     contentDescription = null,
                     tint = WeftColors.Accent,
-                    modifier = Modifier.size(26.dp),
-                )
-            }
-            Spacer(Modifier.width(18.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = sourceName?.let { "$it 云端内容 · 我的库" } ?: "我的库 · 云端内容",
-                    style = WeftType.Title.copy(fontSize = 20.sp),
-                    color = WeftColors.TextPrimary,
-                    maxLines = 1,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = sourceName?.let {
-                        "登录后可查看 $it 账号里的稍后再看、收藏夹、点赞与观看历史；在本应用点的「收藏」保存在这台设备，不会上传"
-                    } ?: "各站点支持的云端能力以「我的库」为准；不登录也能看全部视频，收藏与缓存不受影响",
-                    style = WeftType.Body.copy(fontSize = 14.sp),
-                    color = WeftColors.TextSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.width(16.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "打开我的库",
-                    style = WeftType.Label.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium),
-                    color = WeftColors.Accent,
-                )
-                Spacer(Modifier.width(6.dp))
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = WeftColors.Accent,
                     modifier = Modifier.size(22.dp),
                 )
             }
+            Spacer(Modifier.width(16.dp))
+            Text(
+                text = "我的库",
+                style = WeftType.Title.copy(fontSize = 19.sp),
+                color = WeftColors.TextPrimary,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = WeftColors.TextDisabled,
+                modifier = Modifier.size(22.dp),
+            )
         }
     }
 }
 
-/**
- * 三个本地板块全空时的三列说明卡：把「收藏 / 缓存 / 记录」分别能做什么一次讲清，
- * 填满首屏宽度。纯说明、不可点——没有对应页面就不放假入口。
- */
-@Composable
-private fun EmptyOverviewCards() {
-    data class Overview(val icon: ImageVector, val title: String, val desc: String)
-    val cards = listOf(
-        Overview(Icons.Rounded.FavoriteBorder, "收藏", "详情页点「收藏」，在这里集中查看"),
-        Overview(Icons.Rounded.Download, "离线缓存", "详情页点「缓存」，断网也能继续看"),
-        Overview(Icons.Rounded.History, "观看记录", "播放后自动记录进度，从这里接着看"),
-    )
-    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        cards.forEach { card ->
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(172.dp)
-                    .clip(RoundedCornerShape(WeftDimen.RadiusPanel))
-                    .background(WeftColors.Surface)
-                    .border(
-                        1.dp,
-                        WeftColors.Outline.copy(alpha = 0.5f),
-                        RoundedCornerShape(WeftDimen.RadiusPanel),
-                    )
-                    .padding(horizontal = 22.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Icon(
-                    imageVector = card.icon,
-                    contentDescription = null,
-                    tint = WeftColors.Accent,
-                    modifier = Modifier.size(30.dp),
-                )
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = card.title,
-                    style = WeftType.Title.copy(fontSize = 19.sp),
-                    color = WeftColors.TextPrimary,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = card.desc,
-                    style = WeftType.Body.copy(fontSize = 13.5.sp),
-                    color = WeftColors.TextSecondary,
-                    maxLines = 3,
-                )
-            }
-        }
-    }
-}
+

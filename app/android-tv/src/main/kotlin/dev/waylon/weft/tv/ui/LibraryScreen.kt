@@ -78,7 +78,7 @@ fun LibraryScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.onEnter() }
-    // 「我的库」当前由第一个云端库源提供（哔哩哔哩）；源名全部来自 VM，不在文案里写死。
+    // 「我的库」当前由第一个云端库源提供（哔哩哔哩）；源名来自 VM，空态操作指引里用它。
     val providerLabel = state.providerLabel ?: "哔哩哔哩"
     val inFolder = state.tab == LibraryViewModel.Tab.FOLDERS && state.openFolder != null
     val showGrid = when (state.tab) {
@@ -109,14 +109,7 @@ fun LibraryScreen(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "$providerLabel 账号的云端内容：稍后再看、收藏夹、点赞与观看历史，登录后可跨设备查看；收藏与缓存仍在「我的」",
-            style = WeftType.Body,
-            color = WeftColors.TextSecondary,
-        )
-
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(20.dp))
         // 落点放在页签上（不是"返回"）：进库就是要看内容，返回键本来就能退
         val tabEntry = remember { FocusRequester() }
         dev.waylon.weft.ui.tv.EntryFocusEffect(tabEntry)
@@ -168,7 +161,7 @@ fun LibraryScreen(
         when {
             state.loading -> LoadingPane(label = "正在取我的库…")
 
-            state.needsLogin -> LoginGate(providerName = providerLabel, onLogin = onLogin)
+            state.needsLogin -> LoginGate(onLogin = onLogin)
 
             state.error != null -> ErrorPane(
                 message = state.error.orEmpty(),
@@ -189,7 +182,7 @@ fun LibraryScreen(
                 emptyHint = when {
                     inFolder -> "在 $providerLabel App 里把视频收进这个收藏夹，这里会出现"
                     state.tab == LibraryViewModel.Tab.HISTORY ->
-                        "这是 $providerLabel 账号的云端观看历史，登录后手机与电视看到的是同一份"
+                        "这里是你在 $providerLabel 的观看历史"
                     state.tab == LibraryViewModel.Tab.LIKES ->
                         "在详情页按「点赞」，或者手机 $providerLabel 里点过赞的视频都会出现在这里"
                     else -> "在 $providerLabel App 里点「稍后再看」，或者看完一半的内容会留在这里"
@@ -276,14 +269,11 @@ private fun ItemsGrid(
 }
 
 /**
- * 未登录引导。
- *
- * 不复用 [EmptyPane]：这里必须有一个「去扫码登录」按钮，而 EmptyPane 的 action 是
- * 可选槽位，放在竖向滚动页里容易被挤出可视区——按钮看不见，用户就只能自己去找设置。
- * 自己排版，保证图标、文案、按钮三者一定同屏。
+ * 未登录引导：只给一句内容说明和一个扫码动作，不堆「同步 / 不登录也能看」之类解释。
+ * 账号入口同时收敛在「我的」页头像行，这里保留就地按钮，避免进了库还要返回去找。
  */
 @Composable
-private fun LoginGate(providerName: String, onLogin: () -> Unit) {
+private fun LoginGate(onLogin: () -> Unit) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
@@ -303,18 +293,12 @@ private fun LoginGate(providerName: String, onLogin: () -> Unit) {
             }
             Spacer(Modifier.height(20.dp))
             Text(
-                "需要登录 $providerName 账号",
+                "登录后查看云端内容",
                 style = WeftType.Title.copy(fontSize = 24.sp),
                 color = WeftColors.TextPrimary,
             )
-            Spacer(Modifier.height(10.dp))
-            Text(
-                "登录后，稍后再看与收藏夹会同步到这里；视频本身不登录也能看。",
-                style = WeftType.Body,
-                color = WeftColors.TextSecondary,
-            )
             Spacer(Modifier.height(24.dp))
-            WeftButton(text = "去扫码登录", tone = ButtonTone.Primary, onClick = onLogin)
+            WeftButton(text = "扫码登录", tone = ButtonTone.Primary, onClick = onLogin)
         }
     }
 }

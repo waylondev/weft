@@ -3,7 +3,9 @@ package dev.waylon.weft.ui.tv
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 
 /**
@@ -17,24 +19,29 @@ import androidx.compose.runtime.snapshotFlow
  */
 @Composable
 fun LazyGridState.loadMoreNearEnd(enabled: Boolean, onLoadMore: () -> Unit) {
+    // effect 只按 gridState/enabled 重启；回调必须取最新实例，否则切分区时 effect 在
+    // 「上一屏兜底、新分区数据还没到」的窗口里启动，会永久捕获当时为 null 的 section，
+    // 表现为新分区滚到底既不翻页也无提示。
+    val latestOnLoadMore by rememberUpdatedState(onLoadMore)
     LaunchedEffect(this, enabled) {
         if (!enabled) return@LaunchedEffect
         snapshotFlow {
             val info = layoutInfo
             (info.visibleItemsInfo.lastOrNull()?.index ?: 0) to info.totalItemsCount
-        }.collect { (last, total) -> if (tailReached(last, total)) onLoadMore() }
+        }.collect { (last, total) -> if (tailReached(last, total)) latestOnLoadMore() }
     }
 }
 
 /** 纵向列表（评论）与横向行（首页一排）同一个判据：条数算"最后可见的下标"。 */
 @Composable
 fun LazyListState.loadMoreNearEnd(enabled: Boolean, onLoadMore: () -> Unit) {
+    val latestOnLoadMore by rememberUpdatedState(onLoadMore)
     LaunchedEffect(this, enabled) {
         if (!enabled) return@LaunchedEffect
         snapshotFlow {
             val info = layoutInfo
             (info.visibleItemsInfo.lastOrNull()?.index ?: 0) to info.totalItemsCount
-        }.collect { (last, total) -> if (tailReached(last, total)) onLoadMore() }
+        }.collect { (last, total) -> if (tailReached(last, total)) latestOnLoadMore() }
     }
 }
 

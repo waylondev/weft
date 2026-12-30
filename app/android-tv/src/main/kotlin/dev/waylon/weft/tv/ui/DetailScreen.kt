@@ -354,8 +354,8 @@ fun DetailScreen(
                             modifier = Modifier.crossFocus(Key.DirectionDown) { toRail() },
                             onClick = { vm.toggleFavorite(sourceItem) },
                         )
-                        // 点赞：只给真正的登录态源出现。动作顺序照"播放 → 点赞 → 收藏 → 评论"，
-                        // 点赞是比收藏更轻、更常按的动作，放在最靠近主按钮的位置。
+                        // 点赞：只给真正的登录态源出现。顺序固定为 播放 → 收藏 → 点赞 → 评论 → 缓存：
+                        // 收藏全源可用、是高频动作，放在主按钮之后；点赞是登录后的源专属动作，跟在收藏后面。
                         if (state.likedSupported) {
                             WeftButton(
                                 text = if (state.liked) "已点赞" else "点赞",

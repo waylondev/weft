@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,6 +71,8 @@ fun CommentsScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val backFocus = remember { FocusRequester() }
+    // 切热门/最新是整表重新加载：回到顶部，别停在旧排序的滚动位置。
+    LaunchedEffect(state.sort) { listState.scrollToItem(0) }
     // 首次进入把焦点给「返回」，避免遥控器方向键落在看不见的地方
     FocusOnReady(requester = backFocus, key = Unit)
 
@@ -89,15 +92,10 @@ fun CommentsScreen(
                         style = WeftType.Headline,
                         color = WeftColors.TextPrimary,
                     )
-                    // 标题已经是「评论」，副标题就别再重复一遍；有片名时带上片名，
-                    // 让人一眼知道正在看哪条视频的评论。
-                    val hasName = title.isNotBlank() && title != "评论"
-                    val subtitle = when {
-                        state.total > 0 && hasName -> "共 ${Counts.short(state.total.toLong())} 条 · $title"
-                        state.total > 0 -> "共 ${Counts.short(state.total.toLong())} 条"
-                        hasName -> title
-                        else -> null
-                    }
+                    // 标题已经是「评论」，副标题只在有片名时带上片名，说明正在看哪条视频。
+                    // 不显示"共 N 条"：风控/游客会话里总数常远大于实际能加载的条数，
+                    // 显示出来既误导又增加负担；到底统一用列表末尾的一句话说明。
+                    val subtitle = title.takeIf { it.isNotBlank() && it != "评论" }
                     if (subtitle != null) {
                         Text(
                             text = subtitle,
@@ -234,14 +232,7 @@ private fun CommentCard(comment: MediaComment) {
                         style = WeftType.Label,
                         color = WeftColors.TextDisabled,
                     )
-                    if (comment.replies > 0) {
-                        Spacer(Modifier.width(14.dp))
-                        Text(
-                            text = "${comment.replies} 条回复",
-                            style = WeftType.Label,
-                            color = WeftColors.TextDisabled,
-                        )
-                    }
+                    // 只读浏览、不展开子回复：不展示"X 条回复"，免得用户点了没反应。
                 }
                 Spacer(Modifier.height(8.dp))
                 ExpandableText(

@@ -19,10 +19,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
@@ -68,6 +69,8 @@ internal fun HomeTopBar(
     onMine: () -> Unit,
     onSettings: () -> Unit,
     compact: Boolean,
+    /** 任一视频源账号已登录：「我的」图标点亮并带在线点。 */
+    mineLoggedIn: Boolean = false,
     /** 往下去哪：由首页决定（去分区行）。 */
     onExitDown: (() -> Boolean)? = null,
     /**
@@ -186,12 +189,14 @@ internal fun HomeTopBar(
             forceFocused = cursor == iconBase,
         )
         IconAction(
-            icon = Icons.Rounded.Person,
+            icon = Icons.Rounded.People,
             label = "我的",
             onClick = onMine,
             onChromeFocus = onChromeFocus,
             active = chromeActive,
             forceFocused = cursor == iconBase + 1,
+            accentTint = mineLoggedIn,
+            badge = mineLoggedIn,
         )
         IconAction(
             icon = Icons.Rounded.Settings,
@@ -377,6 +382,10 @@ private fun IconAction(
     active: Boolean = true,
     /** 顶栏游标停在它身上：高亮由游标决定，不等系统焦点。 */
     forceFocused: Boolean = false,
+    /** 非聚焦时用强调色点亮（如已登录的账号入口）。 */
+    accentTint: Boolean = false,
+    /** 图标右下角的在线小圆点。 */
+    badge: Boolean = false,
 ) {
     var focusedRaw by remember { mutableStateOf(false) }
     val focused = (focusedRaw || forceFocused) && active
@@ -413,9 +422,24 @@ private fun IconAction(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (focused) WeftColors.TextPrimary else WeftColors.TextSecondary,
+                tint = when {
+                    focused -> WeftColors.TextPrimary
+                    accentTint -> WeftColors.Accent
+                    else -> WeftColors.TextSecondary
+                },
                 modifier = Modifier.size(19.dp),
             )
+            if (badge) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 7.dp, bottom = 7.dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(WeftColors.Accent)
+                        .border(1.5.dp, WeftColors.Void, CircleShape),
+                )
+            }
         }
     }
 }

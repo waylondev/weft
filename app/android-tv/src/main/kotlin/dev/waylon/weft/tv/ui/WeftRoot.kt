@@ -388,15 +388,11 @@ fun WeftRoot(
                                 initializer { MineViewModel(store = koinGet(), hub = koinGet()) }
                             },
                         )
-                        val cloudHub = koinGet<ProviderHub>()
-                        val cloudSourceName = cloudHub.accounts().firstOrNull()?.let { (id, _) ->
-                            cloudHub.provider(id)?.displayName ?: id
-                        }
                         MineScreen(
                             vm = vm,
                             scrollState = mineScrollState,
                             reselectTick = mineReselectTick,
-                            cloudSourceName = cloudSourceName,
+                            onOpenAccount = { providerId -> push(Destination.Account(providerId)) },
                             onOpenLibrary = { push(Destination.Library) },
                             onOpen = { openDetail(it) },
                             onResume = { item -> play(requestOf(item)) },
@@ -430,14 +426,13 @@ fun WeftRoot(
                     Destination.Settings -> {
                         val vm: SettingsViewModel = viewModel(
                             factory = viewModelFactory {
-                                initializer { SettingsViewModel(store = koinGet(), hub = koinGet()) }
+                                initializer { SettingsViewModel(store = koinGet()) }
                             },
                         )
                         SettingsScreen(
                             vm = vm,
-                            onOpenAccount = { providerId -> push(Destination.Account(providerId)) },
-                            onOpenDiagnostics = { push(Destination.Diagnostics) },
                             onOpenAi = { push(Destination.Ai) },
+                            onOpenSources = { push(Destination.Sources) },
                         )
                     }
     
