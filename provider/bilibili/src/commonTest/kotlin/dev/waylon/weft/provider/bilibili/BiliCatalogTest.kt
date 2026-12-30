@@ -66,6 +66,26 @@ class BiliCatalogTest {
     }
 
     @Test
+    fun `legacy region ranking reads the root array`() = runTest {
+        // ranking/region 的 data 是数组本身（不是 {list:[…]}），字段和排行一致。
+        // 校园学习 208 只有这条接口认；派错端点会静默变成"这个分区没有内容"。
+        val payload = """
+            {"code":0,"data":[
+              {"aid":114280254932329,"bvid":"BV13bZoYYEPh","typename":"校园学习","tname":"校园学习",
+               "title":"【物理试卷】2024福建卷压轴","pic":"http://i1.hdslb.com/b.jpg",
+               "duration":"23:41","pubdate":1730000000,"owner":{"name":"物理老师"},
+               "stat":{"view":52000},"cid":222}
+            ]}
+        """.trimIndent()
+        val videos = api("ranking/region" to payload).regionRanking(rid = 208)
+
+        assertEquals(1, videos.size)
+        assertEquals("BV13bZoYYEPh", videos.first().bvid)
+        assertEquals("校园学习", videos.first().category, "分区名丢了，卡片右上角的分区标就空了")
+        assertEquals(1421, videos.first().durationSec, "分区榜给的是 mm:ss，要换成秒")
+    }
+
+    @Test
     fun `search result strips keyword highlight and parses mm ss duration`() = runTest {
         // 搜索 result 的真实字段是顶层 author / play，不是热门接口的 owner.name / stat.view。
         val payload = """

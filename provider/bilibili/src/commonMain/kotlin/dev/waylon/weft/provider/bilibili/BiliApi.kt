@@ -282,6 +282,20 @@ internal class BiliApi(private val http: WeftHttp) {
         return parseVideoList(body, "data.list").take(ps)
     }
 
+    /**
+     * 老版分区榜 `ranking/region`：`ranking/v2` 只认一级分区（知识 36、科技 188 等），
+     * 二级分区（校园学习 208 等）在 v2 上直接 -400；这条老接口认，而且是真正的分区榜，
+     * 不是拿关键词去搜索冒充分区。`data` 本身就是数组，没有页码。
+     */
+    suspend fun regionRanking(rid: Int, day: Int = 3, ps: Int = 100): List<BiliVideo> {
+        val body = getTextNoRisk("$API/x/web-interface/ranking/region?rid=$rid&day=$day", headers())
+        val root = root(body)
+        val code = root.int("code") ?: -1
+        if (code != 0) throw codeError(code, root.string("message").orEmpty())
+        val list = root["data"] as? JsonArray ?: return emptyList()
+        return list.mapNotNull { (it as? JsonObject)?.let(::videoFrom) }.take(ps)
+    }
+
     suspend fun search(keyword: String, page: Int, filter: SearchFilter = SearchFilter.Default): List<BiliVideo> {
         val extra = BiliSearchParams.extraParams(filter)
         // B 站搜索对连续切排序/翻页很敏感，登录态也会间歇回 -412（HTTP 200 里的业务码）。
@@ -1288,6 +1302,16 @@ internal class BiliApi(private val http: WeftHttp) {
      * @param keep 逐条准入判断。首页推荐流里混着直播/番剧/课程，它们不能当普通视频播，
      *   所以由调用方按 `goto` 过滤，而不是把"不是 av"的条目一路带到播放器再失败。
      */
+    /**
+     * 业务码 → 异常。B 站每个 JSON 都带 `{code, message}`，映射只写这一处，
+     * 免得新端点各自判一次 -412 / -101。
+     */
+    private fun codeError(code: Int, message: String): ProviderError = when (code) {
+        -412 -> ProviderError.RateLimited(message = "风控拦截 $message")
+        -101 -> ProviderError.AuthRequired("需要登录")
+        else -> ProviderError.UpstreamChanged("接口返回 $code $message")
+    }
+
     private fun parseVideoList(
         body: String,
         path: String,
@@ -1295,14 +1319,7 @@ internal class BiliApi(private val http: WeftHttp) {
     ): List<BiliVideo> {
         val root = root(body)
         val code = root.int("code") ?: -1
-        if (code != 0) {
-            val message = root.string("message").orEmpty()
-            throw when (code) {
-                -412 -> ProviderError.RateLimited(message = "风控拦截 $message")
-                -101 -> ProviderError.AuthRequired("需要登录")
-                else -> ProviderError.UpstreamChanged("接口返回 $code $message")
-            }
-        }
+        if (code != 0) throw codeError(code, root.string("message").orEmpty())
         val data = root["data"] as? JsonObject ?: return emptyList()
         val list = when {
             path.endsWith("list") -> data["list"] as? JsonArray
@@ -1318,32 +1335,39 @@ internal class BiliApi(private val http: WeftHttp) {
             }
             return emptyList()
         }
-        return list.mapNotNull { element ->
-            val node = element as? JsonObject ?: return@mapNotNull null
-            if (!keep(node)) return@mapNotNull null
-            val bvid = node.string("bvid")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            BiliVideo(
-                bvid = bvid,
-                // 推荐流用 `id` 放 avid，列表/搜索用 `aid`——两个字段同义，谁有取谁。
-                aid = node.long("aid") ?: node.long("id"),
-                title = node.string("title").orEmpty().replace("<em class=\"keyword\">", "").replace("</em>", ""),
-                cover = node.string("pic").normalizeImageUrl(),
-                // UP 主字段随端点不同：热门 / 排行 / 历史在 owner.name，
-                // 搜索 data.result 直接给顶层 author（字符串）。两个都认，否则搜索卡片只剩日期。
-                owner = (node["owner"] as? JsonObject)?.string("name")
-                    ?.takeIf { it.isNotBlank() }
-                    ?: node.string("author").orEmpty(),
-                durationSec = parseDuration(node.string("duration")),
-                // 播放量同理：热门在 stat.view，搜索在顶层 play（数字或数字字符串）。
-                views = (node["stat"] as? JsonObject)?.long("view") ?: node.long("play"),
-                category = node.string("tname"),
-                pubYear = node.long("pubdate")?.let { epochToYear(it) },
-                pubDate = node.long("pubdate")?.let { isoDate(it) },
-                cid = node.long("cid"),
-                progressSec = node.int("progress"),
-                parts = node.int("videos")?.takeIf { it > 1 },
-            )
-        }
+        return list.mapNotNull { element -> (element as? JsonObject)?.let { videoFrom(it, keep) } }
+    }
+
+    /**
+     * 把一条 B 站视频节点转成 [BiliVideo]。
+     *
+     * 各端点的数组路径不同（`data.list` / `data.result` / `data` 本身），但字段一致，
+     * 所以只在这里读一次；新增端点只要把数组取出来交给它。
+     */
+    private fun videoFrom(node: JsonObject, keep: (JsonObject) -> Boolean = { true }): BiliVideo? {
+        if (!keep(node)) return null
+        val bvid = node.string("bvid")?.takeIf { it.isNotBlank() } ?: return null
+        return BiliVideo(
+            bvid = bvid,
+            // 推荐流用 `id` 放 avid，列表/搜索用 `aid`——两个字段同义，谁有取谁。
+            aid = node.long("aid") ?: node.long("id"),
+            title = node.string("title").orEmpty().replace("<em class=\"keyword\">", "").replace("</em>", ""),
+            cover = node.string("pic").normalizeImageUrl(),
+            // UP 主字段随端点不同：热门 / 排行 / 历史在 owner.name，
+            // 搜索 data.result 直接给顶层 author（字符串）。两个都认，否则搜索卡片只剩日期。
+            owner = (node["owner"] as? JsonObject)?.string("name")
+                ?.takeIf { it.isNotBlank() }
+                ?: node.string("author").orEmpty(),
+            durationSec = parseDuration(node.string("duration")),
+            // 播放量同理：热门在 stat.view，搜索在顶层 play（数字或数字字符串）。
+            views = (node["stat"] as? JsonObject)?.long("view") ?: node.long("play"),
+            category = node.string("tname"),
+            pubYear = node.long("pubdate")?.let { epochToYear(it) },
+            pubDate = node.long("pubdate")?.let { isoDate(it) },
+            cid = node.long("cid"),
+            progressSec = node.int("progress"),
+            parts = node.int("videos")?.takeIf { it > 1 },
+        )
     }
 
     private fun parseDuration(raw: String?): Int {
