@@ -1,0 +1,57 @@
+name: 功能建议 / Feature request
+description: 想加的能力，先在这里对齐它解决哪个真实痛点
+title: "[feat] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这个项目对功能是**减法优先**的：只做电视端的真痛点——播放稳定、遥控器焦点闭环、
+        续播可靠、多源找内容、本地收藏。所以请先写清楚"现在的痛点是什么"，
+        而不是"某个竞品有，所以我也要"。
+  - type: textarea
+    id: pain
+    attributes:
+      label: 真实痛点
+      description: 在什么场景下、哪一步让你难受？现在你要绕几个动作才能做到？
+      placeholder: 从分区进入视频看完退出后，会退回热门顶部而不是原来的分区列表，每次都要重新找位置
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你希望的解法
+      description: 尽量只描述行为，不指定实现
+    validations:
+      required: true
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 影响范围
+      multiple: true
+      options:
+        - 首页 / 信息架构
+        - 遥控器焦点与返回
+        - 播放与续播
+        - 搜索
+        - 多源与 Provider
+        - 本地数据（收藏 / 历史 / 缓存）
+        - AI 入口
+        - 构建与测试
+    validations:
+      required: true
+  - type: textarea
+    id: alternative
+    attributes:
+      label: 有没有更小的做法
+      description: 加一个按钮、改一句文案、调一次落点，能不能解决？能的话优先走小改动。
+    validations:
+      required: false
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 自查
+      options:
+        - label: 这条建议没有依赖"内置内容 / 内置播单"
+          required: true
+        - label: 我接受它可能被判定为"非核心需求"而不做——项目会优先修 P0 缺陷
+          required: true

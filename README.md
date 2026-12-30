@@ -3,6 +3,10 @@
 **把多个视频源织进一块屏幕。** 电视优先的 Android 播放器：薄宿主 + 可插拔 Provider，
 业务逻辑全在纯 Kotlin 层——**接一个新源只加一个模块，UI 一行不改**。同一个 APK 手机也能装。
 
+[English](README.en.md) · 中文
+
+[![Weft 演示](docs/img/demo-preview.gif)](docs/media/weft-demo.mp4)
+
 [![ci](https://github.com/waylondev/weft/actions/workflows/ci.yml/badge.svg)](https://github.com/waylondev/weft/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 ![minSdk](https://img.shields.io/badge/minSdk-26-green.svg)
@@ -84,5 +88,11 @@ AI 意图/片单解析容错、遥控器九键状态机、控制条自动收起�
 ## 关于名字
 
 **weft 是织布机上横穿的那根纬线**：它自己不产生内容，只把一根根线连成一块布。
+
+## 免责声明
+
+- 本项目**不附带任何内容、播单或播放地址**。Provider 只调用所接入平台的公开接口，Weft 是客户端，不是内容服务。
+- M3U 播单由用户自行提供，本项目不托管、不授权、不审核任何播单内容。
+- 各平台名称、标识与内容归各自权利人所有，请按平台条款与所在地法律使用。
 
 Apache-2.0。

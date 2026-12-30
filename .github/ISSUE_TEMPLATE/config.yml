@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 讨论 / 使用问题（Discussions）
+    url: https://github.com/waylondev/weft/discussions
+    about: 装不上、遥控器怎么按、某个源能不能用这类问题请走讨论区，不要开 issue。
+  - name: 下载与版本说明（Releases）
+    url: https://github.com/waylondev/weft/releases
+    about: 先确认你用的是最新 Release，很多问题在新版本里已经修了。
+  - name: 产品主页（能力与取舍）
+    url: https://waylondev.github.io/weft/
+    about: 一分钟看完这个项目做什么、不做什么，比翻代码快。

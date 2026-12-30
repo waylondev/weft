@@ -1,0 +1,86 @@
+name: Bug 报告 / Bug report
+description: 播放、焦点、界面或构建出错，请按这个模板填
+title: "[bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **先说清楚**：这里不收片源、播放地址、破解或"为什么没有内容"的请求。
+        项目不内置任何内容，Provider 只接各平台公开接口。
+
+        填得越具体，修得越快。带版本号和复现步骤的 issue 通常当天就能定位。
+  - type: input
+    id: version
+    attributes:
+      label: Weft 版本
+      description: 设置页可见，或取 APK 文件名里的版本号
+      placeholder: 0.64.0
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 设备与系统
+      description: 电视/盒子/手机的型号与 Android 版本
+      placeholder: 小米电视 6 至尊版 / Android 12
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: 涉及的源
+      multiple: true
+      options:
+        - 哔哩哔哩
+        - A站
+        - 我的播单（M3U）
+        - 与源无关（界面 / 焦点 / 播放器本身）
+        - 多处都有
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从冷启动开始，按遥控器一步步写。例如「首页 → 热门 → 影视 → 第 1 行第 3 张卡 → 确认」
+      placeholder: |
+        1. 冷启动进入首页
+        2. 按 ↓ 到内容墙第 2 张卡
+        3. 按确认进入详情
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望 vs 实际
+      placeholder: |
+        期望：焦点落在「播放」并可以直接按确认播放
+        实际：焦点停在「收藏」，按确认只是收藏
+    validations:
+      required: true
+  - type: dropdown
+    id: reproducible
+    attributes:
+      label: 复现情况
+      options:
+        - 每次都能复现
+        - 偶尔出现
+        - 只出现过一次
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 截图 / 录屏 / 日志
+      description: 拖拽图片进来即可；日志用 `adb logcat -s Weft` 抓。没有留空也行。
+    validations:
+      required: false
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 自查
+      options:
+        - label: 我确认这是 Weft 自身的问题，不是"没有内容 / 没有片源"
+          required: true
+        - label: 我在最新 Release 上验证过（旧版本的问题可能已经修了）
+          required: true
