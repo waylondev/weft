@@ -68,6 +68,16 @@
     3. 清晰度：单候选/单视频轨时按钮仍常驻，面板只有「自动/一档」，属无效入口；应按候选数与解码器真实视频轨数门控，只有多档才显示。
     4. 弹幕开关：`danmakuSupported` 当前是**源级**判定（`hub.provider(providerId) is DanmakuProvider`），不区分点播/直播；B 站源实现了视频弹幕，于是直播也显示「弹幕 开/关」，但 `BiliProvider.danmaku("live:<roomId>")` 走 `cid` 解析必然为空，是假入口。应把弹幕能力细化到 media 级（如 `DanmakuProvider.supports(mediaId)`，默认 `true`；B 站对尚未实现直播弹幕的 `live:` 返回 `false`），将来接入 wss 直播弹幕后对直播返回 `true`，OSD 与面板零改动。
 
+### 1.5 作者投稿与合集（2026-12-31 机房 IP、匿名、桌面 UA 实测；探针 `/home/user/weft-dist/probe_author_collection.py`）
+
+> 「看作者其他视频 / 合集」导航能力的端点摸底，**截至本次尚未接入**。接入必须走可选 Provider 能力接口（仿 `RelatedProvider`，见 §4 架构口径），公共列表/分页/焦点/四态复用现有内核，**不得按 providerId 写 UI 分支**；无能力的源不显示入口。
+
+- 视频详情 `x/web-interface/view?bvid=<bvid>`（匿名 `code=0`）：`data.owner.mid` / `data.owner.name` 是 UP 主；`data.ugc_season` 是该视频所属**合集**（样本 `BV1cv1ZzeER8`：`id=457642`、`title=历史年度混剪`、`ep_count=14`、`sections[].episodes[]`）。注意现行 `BiliApi` 只把 `owner.name` 解析进 `MediaDetail.author`，**未存 `mid`**，接入需补解析（`MediaDetail` 增加可空 `authorId` 或由能力接口内部反查）。
+- 合集归档 `x/polymer/web-space/seasons_archives_list?mid=<mid>&season_id=<sid>&page_num=<n>&page_size=20&sort_reverse=false`（匿名 `code=0`）：`data.archives[]` 与视频列表同构（`bvid/title/pic/owner/stat/duration`），按 `page_num` 真分页，`data.page.total` 给总数；样本首页 14 条 = 合集总数。
+- UP 的合集列表 `x/polymer/web-space/seasons_series_list?mid=<mid>&page_num=1&page_size=20`（匿名 `code=0`）：`data.items_lists.seasons_list[].meta` 含 `season_id/name/total`，可做「该 UP 的全部合集」入口；样本返回 10 个合集。
+- UP 全部投稿 `x/space/wbi/arc/search?mid=<mid>&pn=<n>&ps=20&order=pubdate&platform=web`（需 wbi 签名，沿用搜索的 mixin 算法）：**机房出口 IP 匿名直接 HTTP 412 风控 HTML（非 JSON）**；同次 `x/web-interface/nav` 为 `code=-101`（未登录）。与直播弹幕 `getDanmuInfo=-352`、搜索软风控 `v_voucher` 同类，属出口 IP 风控，**不能据此判定接口不可用**；需在用户家用网络、必要时登录 `SESSDATA` 后复测（扫码登录是可选增强，登录态下 space 接口通常可用）。复测通过前不把「UP 全部投稿」作为承诺能力；**不得用 `search/type?keyword=<UP名>` 冒充作者投稿**（同名/召回不准，违反「不搜索伪装」）。
+- 产品分档：**第一档 B 站合集**（`ugc_season` + 归档 + 合集列表，匿名稳定、有 total、可真分页，且天然是同系列连续观看）；**第二档 UP 全部投稿**（依赖 space 风控，家宽/登录复测后再定，仅登录可用时按可选能力门控、未登录隐藏）。不做粉丝/关注/私信/动态等社交功能，不做跨源「同一作者」自动匹配。
+
 ---
 
 ## 2. A 站（provider/acfun）
@@ -132,6 +142,7 @@ A 站现行一级频道 `channelId`（名称以 `query/match` 的 `channelInfo.n
 ### 2.5.2 相关推荐与已知受限端点
 
 - 官方 `/api/v1/videos/{uuid}/recommendations`、`/api/v1/channels`、`/api/v1/video-tags`、`/api/v1/video-categories` 在 tilvids / framatube / peertube.tv 均返回空 body 或 400（响应头含 `X-SSO-WAT`，疑为 SSO/网关拦截），**不做动态分类、不伪装官方推荐**。
+- 作者/频道与播放列表（2026-12-31 tilvids.com 匿名复测）：标准协议 `GET /api/v1/channels/{id|name}/videos?count=2`、`GET /api/v1/videos/{uuid}/playlists` 均 **HTTP 400 空 body**（与上条同受 `X-SSO-WAT` 网关限制）；`/api/v1/videos` 能正常返回 `channel.id/name`，但频道视频与视频播放列表在当前默认实例不可用，**不接入、不硬凑**；换无网关限制的实例或登录后再复测。
 - 相关推荐兜底：取当前视频**同分类热门流**（`sort=-trending&categoryOneOf=<当前视频分类>`）并排除自己，明确是「同分类热门」而非官方推荐；拿不到分类（无法构造推荐）时返回空页、整块隐藏，不留空白骨架。
 - **相关推荐真分页（2026-12-31 实测）**：复用同分类流的 `start` 偏移与 `total`。以分类 15（科技）为例，`count=14&start=0` 与 `start=14` 各 14 条、**零重叠**，`total=1936` 两页一致；单跳约 4–6s（国外实例偏慢，走独立相关推荐超时预算，不阻塞详情主体）。`PeerTubeProvider.relatedPage` 固定每页 14，`start=(page-1)*14`，按 `start+count<total` 判底（缺 `total` 时退回「本页原始条数满员」）；过滤自己 / 直播不回退 `start`，避免重叠或丢条。详情页横条触底自动加载（公共 `LazyListState.loadMoreNearEnd` + `RailPagedFooter`），翻页失败保留已加载卡片、尾部给「重试」；仅首屏失败整块隐藏。
 - 视频 id 编码为 `host|uuid`；详情/播放走 `https://<host>/api/v1/videos/<uuid>`；播放地址优先 HLS（progressive 常只有 “Audio only” 一条）。
