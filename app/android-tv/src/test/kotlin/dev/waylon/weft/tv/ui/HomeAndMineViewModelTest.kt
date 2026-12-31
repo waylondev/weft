@@ -15,6 +15,7 @@ import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.provider.VideoProvider
 import dev.waylon.weft.core.store.HistoryEntry
 import dev.waylon.weft.core.store.WeftStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -56,7 +57,15 @@ class HomeAndMineViewModelTest {
         override val displayName: String = "假源"
         override val capabilities: Set<Capability> = setOf(Capability.FEED, Capability.SEARCH)
 
+        /** home() 实际请求次数：用于断言“关闭源后不得被重新拉起”。 */
+        var homeCalls = 0
+
+        /** 非 null 时 home() 挂在该闸门上，用于构造“加载途中被关闭”的竞态。 */
+        var gate: CompletableDeferred<List<FeedSection>>? = null
+
         override suspend fun home(): List<FeedSection> {
+            homeCalls++
+            gate?.let { return it.await() }
             if (fail) error("首页炸了")
             return sections
         }
@@ -185,6 +194,104 @@ class HomeAndMineViewModelTest {
         advanceUntilIdle()
         assertEquals("cat", viewModel.state.value.activeProvider)
         assertTrue(viewModel.state.value.sections.any { it.key == "cat/recommend" })
+    }
+
+    @Test
+    fun `toggling a home-only source lists it and disabling the active one falls back without reload`() =
+        runTest(dispatcher) {
+            val store = store()
+            store.load()
+            // cat 非默认源需显式开启；peertube 保持默认关闭，先验证“打开开关后才进切换器”。
+            store.setProviderEnabled("cat", true)
+
+            val home = FakeProvider(id = "peertube", sections = listOf(section("trending", 3)))
+            val catalog = CatalogProvider(listOf("recommend" to "推荐"))
+            // hub 的启用集合与真实 store 同源（生产里就是同一个 settings），开关变化才能被观测到。
+            val hub = ProviderHub(
+                listOf(catalog, home),
+                enabledIds = { store.settings.value.enabledProviderIds },
+            )
+            val viewModel = HomeViewModel(hub, store)
+
+            viewModel.refresh()
+            advanceUntilIdle()
+            assertEquals(
+                listOf("cat"),
+                viewModel.state.value.sourceList.map { it.first },
+                "未开启的整页型源不应出现在左上角切换器",
+            )
+
+            // 打开 peertube：enabledProviderIds 变化触发整轮刷新，切换器立即出现它。
+            store.setProviderEnabled("peertube", true)
+            advanceUntilIdle()
+            assertTrue(viewModel.state.value.sourceList.any { it.first == "peertube" })
+
+            viewModel.selectProvider("peertube")
+            advanceUntilIdle()
+            assertEquals("peertube", viewModel.state.value.activeProvider)
+            val callsWhileActive = home.homeCalls
+            assertTrue(callsWhileActive >= 1)
+            assertTrue(viewModel.state.value.sections.any { it.providerId == "peertube" })
+
+            // 关闭“当前正在看”的整页型源：回退第一个启用源，且不能把它的 home() 再拉起来。
+            store.setProviderEnabled("peertube", false)
+            advanceUntilIdle()
+
+            val after = viewModel.state.value
+            assertEquals("cat", after.activeProvider, "禁用当前源后应回退到第一个启用源")
+            assertTrue(after.sourceList.none { it.first == "peertube" })
+            assertTrue(
+                after.sections.none { it.providerId == "peertube" },
+                "被关闭源的分区不得残留或被重新加载",
+            )
+            assertEquals(
+                callsWhileActive,
+                home.homeCalls,
+                "禁用后不得再次请求已关闭源的 home()",
+            )
+        }
+
+    @Test
+    fun `late home response after disabling the active source is discarded`() = runTest(dispatcher) {
+        val store = store()
+        store.load()
+        store.setProviderEnabled("cat", true)
+        store.setProviderEnabled("peertube", true)
+
+        // home() 会挂在 gate 上，模拟“切到整页源后内容还没回来，用户就去关掉它”。
+        val gate = CompletableDeferred<List<FeedSection>>()
+        val home = FakeProvider(id = "peertube", sections = listOf(section("late", 3))).apply {
+            this.gate = gate
+        }
+        val catalog = CatalogProvider(listOf("recommend" to "推荐"))
+        val hub = ProviderHub(
+            listOf(catalog, home),
+            enabledIds = { store.settings.value.enabledProviderIds },
+        )
+        val viewModel = HomeViewModel(hub, store)
+
+        viewModel.refresh()
+        advanceUntilIdle()
+        viewModel.selectProvider("peertube")
+        advanceUntilIdle() // home() 仍挂起
+        assertEquals("peertube", viewModel.state.value.activeProvider)
+        assertEquals(1, home.homeCalls)
+
+        // 加载途中关闭当前源：refresh 使在途 home 结果过期，并回退 cat。
+        store.setProviderEnabled("peertube", false)
+        advanceUntilIdle()
+        assertEquals("cat", viewModel.state.value.activeProvider)
+        assertTrue(viewModel.state.value.sections.none { it.providerId == "peertube" })
+
+        // 晚到的响应此时才返回：代际已变，不得把 peertube 分区/选中态写回。
+        gate.complete(listOf(section("late", 3)))
+        advanceUntilIdle()
+
+        val after = viewModel.state.value
+        assertEquals("cat", after.activeProvider)
+        assertTrue(after.sections.none { it.providerId == "peertube" })
+        assertTrue(after.sourceList.none { it.first == "peertube" })
+        assertEquals(1, home.homeCalls, "过期响应不应再触发请求，请求次数保持 1")
     }
 
     @Test

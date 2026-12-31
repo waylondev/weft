@@ -86,7 +86,15 @@ fun HomeScreen(
     LaunchedEffect(section) {
         if (section != null && section.items.isNotEmpty()) lastSection = section
     }
-    val shownSection = section ?: if (sectionLoading) lastSection else null
+    // 整页型源换源加载中：上一源卡片与尚未出现的当前源 chip 行不匹配，不保留旧墙，
+    // 让内容区显示“正在加载”，避免用户以为切换没生效（旧源内容还停在屏上）。
+    val homeSourceLoading = state.loadingProvider == activeSource
+    val shownSection = when {
+        homeSourceLoading -> null
+        section != null -> section
+        sectionLoading -> lastSection
+        else -> null
+    }
 
     // 再点一次「首页」= 回顶（外部导航触发）。
     LaunchedEffect(reselectTick) {

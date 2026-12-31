@@ -139,7 +139,8 @@ internal fun HomeContent(
                 }
             }
 
-            if (items.isEmpty()) {
+            // error 非空时顶部 ErrorPane 已带「重试」，这里不再叠加通用空态块，避免两个重试入口。
+            if (items.isEmpty() && error == null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
                         // 正在取第一页时不能说"没有内容"——那句话会让人直接退出去。

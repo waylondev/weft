@@ -158,6 +158,13 @@ class HomeViewModel(
     /** 整页型源 home() 的硬超时：与 ProviderHub.homeTimeoutMs 对齐，超时走错误态而非无限等。 */
     private val homeLoadTimeoutMs = 12_000L
 
+    /**
+     * 整页型源加载代际：每次整轮 refresh 或发起一次新的 home() 都自增。
+     * 旧请求在网络返回后若代际已变（用户切源、或在加载途中关闭该源触发刷新），结果直接丢弃，
+     * 不写分区/选中态，避免“已关闭的源被晚到的响应重新写回”。
+     */
+    private var homeGeneration = 0
+
     init {
         // 在「源管理」里关掉某个源之后，首页必须立刻只剩其余源的内容。
         // 之前只在进首页时刷一次，用户关掉 B 站再退回来，看到的仍是缓存里的 B 站分区。
@@ -229,6 +236,13 @@ class HomeViewModel(
 
     /** 切换当前站点的本地状态与选中分区；[persist] 仅用于外部回灌时避免重复写 store。 */
     private fun applyProvider(providerId: String, persist: Boolean) {
+        // 只允许落到已启用源；外部回灌/连点传到已关闭 id 时回退第一个可用源，避免状态指向禁用源。
+        val active = hub.active()
+        if (providerId !in active.map { it.id }.toSet()) {
+            val fallback = active.firstOrNull()?.id
+            if (fallback != null && fallback != providerId) applyProvider(fallback, persist)
+            return
+        }
         if (persist) viewModelScope.launch { store.setSearchScope(providerId) }
         _state.update { it.copy(activeProvider = providerId) }
         val catalog = hub.provider(providerId)?.catalog().orEmpty()
@@ -257,6 +271,12 @@ class HomeViewModel(
      */
     private fun loadHomeProvider(providerId: String) {
         if (providerId.isBlank()) return
+        // 兜底：已在源管理关闭的整页型源不再加载，交回第一个启用源（正常路径在 refresh/applyProvider 已拦截）。
+        if (hub.active().none { it.id == providerId }) {
+            val fallback = hub.active().firstOrNull()?.id
+            if (fallback != null) applyProvider(fallback, persist = false)
+            return
+        }
         val cached = rawSections.firstOrNull { it.providerId == providerId }
         if (cached != null) {
             _state.update {
@@ -266,6 +286,9 @@ class HomeViewModel(
             return
         }
         val placeholder = "$providerId/__home_loading__"
+        // 同一整页源首屏已在加载（顶栏点击与 searchScope 回灌可能在同一帧各触发一次）：
+        // placeholder 在协程结束前一直占用，直接复用，避免重复 home() 与重复写入。
+        if (placeholder in loadingKeys) return
         loadingKeys += placeholder
         _state.update {
             it.copy(
@@ -277,12 +300,15 @@ class HomeViewModel(
             )
         }
         publish()
+        val gen = ++homeGeneration
         viewModelScope.launch {
             // 超时与异常都收成 null，由下面的错误态统一处理；空列表（未配置播单等）单独走空态。
             val result = runCatching {
                 withTimeoutOrNull(homeLoadTimeoutMs) { hub.provider(providerId)?.home() }
             }.getOrNull()
             loadingKeys -= placeholder
+            // 加载途中发生过整轮 refresh 或切到别的源：本次结果已过期，只清理自己的占位，绝不写状态。
+            if (gen != homeGeneration) return@launch
             val name = displayName(providerId) ?: providerId
             when {
                 result == null -> {
@@ -342,6 +368,8 @@ class HomeViewModel(
 
     fun refresh() {
         refreshJob?.cancel()
+        // 整轮刷新会重建分区：让所有在途的整页型源 home() 结果作废，防止旧响应晚到覆盖新状态。
+        homeGeneration++
         refreshJob = viewModelScope.launch {
             _state.update {
                 it.copy(
@@ -351,6 +379,7 @@ class HomeViewModel(
                     emptyKeys = emptySet(),
                     loadingSections = emptySet(),
                     loadMoreError = emptySet(),
+                    loadingProvider = null,
                 )
             }
             store.load()
@@ -380,8 +409,14 @@ class HomeViewModel(
             publish()
             // 首屏只抓当前站点的第一区（B 站就是「推荐」这一栏）：一个内容请求，而不是二十个。
             // 当前站点失效（源被关）时回退到第一个可用源，并把共享设置纠正过去。
+            // 必须用 hub.active()（已启用且有实例）校验：hub.provider(id) 会返回被禁用的注册源，
+            // 不拦的话，关闭当前整页型源后这里会把它的 home() 重新拉起（源“复活”，chip 行按
+            // 启用源渲染、内容墙却取到被关源的分区，两者错位）。
+            val activeIds = hub.active().map { it.id }.toSet()
             val preferredId = _state.value.activeProvider
                 .ifBlank { store.settings.value.searchScopeProvider.orEmpty() }
+                .takeIf { it in activeIds }
+                ?: hub.active().firstOrNull()?.id.orEmpty()
             // 当前站点是整页型源（PeerTube/Archive/播单）：目录骨架里没有它，改走 home()。
             // 不能让 finishLoading 把“骨架还空着”误判成“内容源无响应”，故自行落 loading=false
             // 后直接返回；加载中/失败/空态都由 loadHomeProvider 收尾。
