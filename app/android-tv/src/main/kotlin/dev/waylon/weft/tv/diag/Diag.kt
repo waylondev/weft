@@ -17,7 +17,7 @@ import java.util.Locale
  */
 object Diag {
 
-    private const val MAX_EVENTS = 400
+    private const val MAX_EVENTS = 2000
     private val lock = Any()
     private val events = ArrayDeque<String>()
     private val clock = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
@@ -171,8 +171,8 @@ object Diag {
         )
         lastExportPath?.let { sb.appendLine("导出文件   $it") }
         sb.appendLine()
-        sb.appendLine("— 日志尾 30 条 / 共 ${eventCount()} —")
-        eventsTail(30).forEach { sb.appendLine(it) }
+        sb.appendLine("— 事件日志（最多 $MAX_EVENTS 条 / 共 ${eventCount()}） —")
+        eventsTail(MAX_EVENTS).forEach { sb.appendLine(it) }
         return sb.toString()
     }
 

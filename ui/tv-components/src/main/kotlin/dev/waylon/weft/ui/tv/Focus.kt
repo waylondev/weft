@@ -437,6 +437,7 @@ object FocusMemory {
 
     /** 还给原卡片这一轮失败（那张卡已经不在了）：收手，让页面按自己的入口逻辑给落点。 */
     fun cancelRestore() {
+        if (restorePending) debugSink?.invoke("restore cancel")
         restorePending = false
     }
 
@@ -487,9 +488,13 @@ object FocusMemory {
 
     /** 返回动作发生时调用：下一次组合里命中 key 的控件会要回焦点。 */
     fun requestRestore() {
-        if (lastKey == null) return
+        if (lastKey == null) {
+            debugSink?.invoke("restore request ignored: no spot")
+            return
+        }
         restorePending = true
         signal += 1
+        debugSink?.invoke("restore request key=$lastKey index=$lastIndex signal=$signal")
     }
 
     /** 同一轮信号只放一张卡认领，避免多行同名 id（同一视频出现在两行）互相抢焦点。 */
@@ -509,6 +514,7 @@ object FocusMemory {
         if (!restorePending || claimedFor == signal) return false
         if (!claimsRestore(lastKey, lastIndex, key, index)) return false
         claimedFor = signal
+        debugSink?.invoke("restore claim key=$key index=$index")
         return true
     }
 
