@@ -302,6 +302,50 @@ class PlayerViewModelTest {
         assertNull(viewModel.nextRequest(), "关掉自动连播就不该自己切")
     }
 
+    @Test
+    fun `live playlist channels form the zapping queue and up-down switches channels`() = runTest(dispatcher) {
+        // M3U 播单：episodes 是整份频道表（id 形如「播单id#频道下标」），直播不会播完。
+        val channels = listOf(
+            PlayerEpisode("p1#0", "CCTV-1"),
+            PlayerEpisode("p1#1", "CCTV-2"),
+            PlayerEpisode("p1#2", "湖南卫视"),
+        )
+        val (viewModel, _, _) = vm(
+            provider = FakeProvider(live = true),
+            request = request(episodeId = "p1#1", episodes = channels),
+        )
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals(3, state.queue.size, "直播播单的频道表就是上下换台队列")
+        assertEquals(1, state.queueIndex, "下标必须定位到当前频道，否则第一次按上下会跳错台")
+        assertEquals("CCTV-2", state.queue[1].title)
+
+        val next = viewModel.switchTarget(1)
+        assertEquals(MediaId("fake", "p1#2"), next?.id, "队列项要带完整频道 MediaId，重建播放页后才能解析取流")
+        assertEquals(2, viewModel.state.value.queueIndex)
+
+        val prev = viewModel.switchTarget(-1)
+        assertEquals(MediaId("fake", "p1#1"), prev?.id)
+        assertEquals(1, viewModel.state.value.queueIndex)
+
+        viewModel.switchTarget(-1) // 1 -> 0
+        assertNull(viewModel.switchTarget(-1), "到第一个频道再按上不应循环回最后一个")
+    }
+
+    @Test
+    fun `vod episodes keep the related queue instead of becoming a zapping list`() = runTest(dispatcher) {
+        // 点播多 P 的手动上下仍走相关推荐队列（本假源无相关推荐，故只有当前项）；
+        // 「下一集」由 nextRequest()/播完连播负责，这里锁定最小改动、不改变既有焦点与连播语义。
+        val episodes = listOf(PlayerEpisode("e1", "第 1 话"), PlayerEpisode("e2", "第 2 话"))
+        val (viewModel, _, _) = vm(
+            provider = FakeProvider(live = false),
+            request = request(episodeId = "e1", episodes = episodes),
+        )
+        advanceUntilIdle()
+        assertEquals(1, viewModel.state.value.queue.size)
+    }
+
     // --- 弹幕与字幕 ----------------------------------------------------------
 
     @Test

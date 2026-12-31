@@ -186,7 +186,7 @@ class PlayerViewModel(
                     // 弹幕与字幕要在 spec 落地之后再拉：热点分窗要用到真实时长
                     loadDanmaku(target)
                     loadSubtitles(target)
-                    loadQueue(target)
+                    loadQueue(target, spec.isLive)
                 }
                 .onFailure { error ->
                     _state.update { it.copy(loading = false, error = error.toUserMessage()) }
@@ -270,12 +270,30 @@ class PlayerViewModel(
      * 队列和下标经 [request] 带回来，这里直接恢复、不再用新视频的推荐覆盖，于是 UP 能原路
      * 退回上一个、DOWN 能继续前进。单集视频没有推荐时队列至少含当前项，换台停在边界。
      */
-    private fun loadQueue(target: MediaId) {
+    private fun loadQueue(target: MediaId, isLive: Boolean = false) {
         viewModelScope.launch {
             val carried = request.queue
             if (carried.isNotEmpty()) {
                 val index = request.queueIndex.coerceIn(0, carried.lastIndex)
                 _state.update { it.copy(queue = carried, queueIndex = index) }
+                return@launch
+            }
+            // 直播播单（如 M3U）的 episodes 是整份频道表，而直播不会播完、不会触发 next()，
+            // PlaylistProvider 也没有相关推荐；若仍走 related，队列只有当前频道，遥控器上下键
+            // 在直播里完全不能换台（真机反馈「直播频道怎么切换」）。用频道表初始化换台队列，
+            // 下标定位到当前频道；换台重建时外层会携带 queue，走上面的恢复分支。
+            if (isLive && request.episodes.size > 1) {
+                val channels = request.episodes.map { episode ->
+                    MediaItem(
+                        id = MediaId(request.mediaId.providerId, episode.id),
+                        title = episode.title,
+                        episodeId = episode.id,
+                        live = true,
+                    )
+                }
+                val currentIndex = channels.indexOfFirst { it.episodeId == request.episodeId }
+                    .let { if (it >= 0) it else 0 }
+                _state.update { it.copy(queue = channels, queueIndex = currentIndex) }
                 return@launch
             }
             // 相关推荐是网络请求：先放当前视频占位，避免返回前快速按 DOWN 撞到空队列。
