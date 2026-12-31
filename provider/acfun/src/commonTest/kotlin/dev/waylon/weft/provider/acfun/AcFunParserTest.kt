@@ -1,7 +1,6 @@
 package dev.waylon.weft.provider.acfun
 
 import dev.waylon.weft.core.model.Capability
-import dev.waylon.weft.core.provider.DanmakuProvider
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -236,7 +235,6 @@ class AcFunParserTest {
     @Test
     fun provider_declares_exactly_the_capabilities_upstream_supports() {
         val provider = AcFunProvider()
-        assertTrue(provider is DanmakuProvider)
         assertEquals(
             setOf(Capability.FEED, Capability.SEARCH, Capability.DANMAKU),
             provider.capabilities,

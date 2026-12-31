@@ -113,11 +113,11 @@ val appModule = module {
         val store: WeftStore = get()
         ProviderHub(
             providers = listOf<VideoProvider>(
-                // 真源四个：B 站（内容全、画质/弹幕/评论可用）、A 站（排行+搜索可用，
-                // 弹幕接口未通所以不声明 DANMAKU）、用户自建播单、用户自填订阅源。
-                // 订阅源默认没有任何地址——能力在，内容由用户自己决定要不要接。
-                // PeerTube 与 Internet Archive 重新装配回来，但默认关闭、只作可选源：
-                // 它们的画质与检索速度实测比不上国内源，用户想用再在「源管理」里打开。
+                // 真源默认全开（见 Entities.DEFAULT_ENABLED_PROVIDERS）：B 站（内容全、画质/弹幕/评论可用）、
+                // A 站（排行+搜索可用，弹幕接口未通所以不声明 DANMAKU）、用户自建播单、用户自填订阅源，
+                // 以及 PeerTube / Internet Archive。订阅源与播单默认没有任何地址——能力在，内容由用户自己接；
+                // PeerTube / Archive 画质与检索速度不如国内源，但只在用户切到该源时才加载，不拖累默认 B 站首屏，
+                // 想关掉可在「源管理」里逐源关闭。
                 get<BiliProvider>(),
                 get<AcFunProvider>(),
                 get<PlaylistProvider>(),

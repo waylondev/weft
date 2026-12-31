@@ -14,6 +14,7 @@
     <application
         android:name=".WeftApplication"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:banner="@drawable/weft_banner"
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"

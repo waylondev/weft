@@ -93,7 +93,7 @@ class AccountViewModelTest {
 
         val state = viewModel.state.value
         assertTrue(state.qrContent != null, "二维码内容为空，status=${state.status}")
-        assertTrue(state.qrContent!!.contains("KEY123"))
+        assertTrue(state.qrContent.contains("KEY123"))
         assertTrue(state.status.contains("扫"))
         assertNull(state.user)
     }
@@ -125,7 +125,7 @@ class AccountViewModelTest {
         val state = viewModel.state.value
         assertTrue(state.status.contains("过期"), "要告诉用户上一张为什么没扫上，status=${state.status}")
         assertTrue(state.qrContent != null, "过期后必须立刻换一张新码，不能让用户对着死码扫")
-        assertTrue(state.qrContent!!.contains("KEY123"))
+        assertTrue(state.qrContent.contains("KEY123"))
         assertTrue(!state.loggedIn)
     }
 

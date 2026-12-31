@@ -124,6 +124,8 @@ fun SourcesScreen(vm: SourcesViewModel) {
                 if (state.input.isEmpty()) {
                     Text("https://example.com/playlist.m3u", style = WeftType.Mono, color = WeftColors.TextDisabled)
                 }
+                // TODO(compose): 迁移到 TextFieldState 重载；涉及输入法/光标与外部清空同步，需真机验证。
+                @Suppress("DEPRECATION")
                 BasicTextField(
                     value = state.input,
                     onValueChange = vm::onInputChange,
@@ -209,6 +211,8 @@ fun SourcesScreen(vm: SourcesViewModel) {
                         color = WeftColors.TextDisabled,
                     )
                 }
+                // TODO(compose): 迁移到 TextFieldState 重载；涉及输入法/光标与外部清空同步，需真机验证。
+                @Suppress("DEPRECATION")
                 BasicTextField(
                     value = state.subscriptionInput,
                     onValueChange = vm::onSubscriptionInputChange,

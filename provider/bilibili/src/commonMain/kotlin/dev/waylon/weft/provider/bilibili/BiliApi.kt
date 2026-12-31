@@ -9,7 +9,6 @@ import dev.waylon.weft.core.provider.CommentSort
 import dev.waylon.weft.core.provider.SearchFilter
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -1237,8 +1236,7 @@ internal class BiliApi(private val http: WeftHttp) {
 
     private suspend fun key(): String {
         val cached = mixinKey
-        val fresh = cached != null && nowMs() - mixinKeyAt < KEY_TTL_MS
-        if (fresh && cached != null) return cached
+        if (cached != null && nowMs() - mixinKeyAt < KEY_TTL_MS) return cached
         val body = http.getText("$API/x/web-interface/nav", headers())
         val wbi = root(body)["data"]?.jsonObject?.get("wbi_img") as? JsonObject
             ?: throw ProviderError.UpstreamChanged("nav 缺少 wbi_img")
@@ -1412,7 +1410,7 @@ internal class BiliApi(private val http: WeftHttp) {
     private fun nowSec(): Long = kotlin.time.Clock.System.now().epochSeconds
 
     private fun JsonObject.string(key: String): String? =
-        (this[key] as? JsonElement)?.let { runCatching { it.jsonPrimitive.content }.getOrNull() }
+        this[key]?.let { runCatching { it.jsonPrimitive.content }.getOrNull() }
 
     private fun JsonObject.long(key: String): Long? = string(key)?.toLongOrNull()
 

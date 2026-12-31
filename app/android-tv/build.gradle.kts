@@ -38,8 +38,8 @@ android {
         applicationId = "dev.waylon.weft.tv"
         minSdk = 26
         targetSdk = 37
-        versionCode = 335
-        versionName = "0.64.18"
+        versionCode = 336
+        versionName = "0.64.19"
     }
 
     // 签名口令可用 -PweftStorePassword=... 覆盖；keystore 不入库（会泄漏更新签名），
@@ -99,6 +99,15 @@ kotlin {
     compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 }
 
+// 单测统一使用 kotlinx-coroutines-test 的实验性测试调度 API（setMain/resetMain、
+// advanceUntilIdle 等）；逐类 @OptIn 重复且容易漏，这里只对单元测试编译源集放开，
+// main 源集仍要求实验 API 显式 opt-in。
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile::class.java)
+    .matching { it.name.contains("UnitTest", ignoreCase = true) }
+    .configureEach {
+        compilerOptions.optIn.add("kotlinx.coroutines.ExperimentalCoroutinesApi")
+    }
+
 dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:provider-api"))
@@ -118,7 +127,7 @@ dependencies {
     implementation(project(":provider:subscription"))
     implementation(project(":ui:design-tokens"))
     // 二维码编码：纯 Java 无 Android 依赖，只为把登录 URL 画成码
-    implementation("com.google.zxing:core:3.5.3")
+    implementation(libs.zxing.core)
     implementation(project(":ui:tv-components"))
 
     testImplementation(libs.kotlin.test)

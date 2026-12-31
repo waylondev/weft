@@ -129,7 +129,7 @@ class MineViewModel(
                         list.map { header ->
                             if (header.providerId == providerId && header.loggedIn) {
                                 header.copy(
-                                    name = me.name?.takeIf { it.isNotBlank() },
+                                    name = me.name.takeIf { it.isNotBlank() },
                                     avatarUrl = me.avatarUrl,
                                 )
                             } else {

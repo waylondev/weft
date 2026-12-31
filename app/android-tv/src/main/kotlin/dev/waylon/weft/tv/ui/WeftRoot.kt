@@ -1,5 +1,6 @@
 package dev.waylon.weft.tv.ui
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -60,6 +61,7 @@ import dev.waylon.weft.ui.tv.FocusRecovery
 import kotlinx.coroutines.delay
 import dev.waylon.weft.tv.diag.Diag
 
+@SuppressLint("RestrictedApi") // navigation-compose 2.10 的 currentBackStack 是公开 StateFlow；lint 对其 JVM getter 的受限注解判定为误报
 @Composable
 fun WeftRoot(
     initial: List<Destination> = listOf(Destination.Home),
@@ -75,6 +77,9 @@ fun WeftRoot(
             val route = destination.route ?: return@OnDestinationChangedListener
             // 路由参数可能是 String/Int 等，统一 toString；非 String 也不会触发强转异常。
             val args = arguments?.keySet()?.mapNotNull { key ->
+                // Bundle.get(String) 在 API 33 废弃；这里只需把任意类型参数转成字符串做埋点，
+                // 类型安全的 getSerializable(key, clazz) 在低版本不可用，跨版本取任意值没有替代 API。
+                @Suppress("DEPRECATION")
                 arguments.get(key)?.let { key to it.toString() }
             }?.toMap().orEmpty()
             WeftAnalytics.onScreen(route, args)

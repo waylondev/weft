@@ -133,7 +133,7 @@ class DetailViewModelTest {
         assertNotNull(state.detail)
         assertEquals(120_000, state.resumeMs, "从历史进详情页要给「继续看」的位置")
         assertTrue(state.commentsSupported, "源声明了评论能力，入口就该出现")
-        assertEquals("e1", state.detail?.playableId, "有分集时播放的是第一集，不是容器 id")
+        assertEquals("e1", state.detail.playableId, "有分集时播放的是第一集，不是容器 id")
     }
 
     @Test
@@ -258,7 +258,7 @@ class DetailViewModelTest {
         assertTrue("fake:BV1" in store.favoriteKeys())
         val notice = viewModel.state.value.notice
         assertNotNull(notice)
-        assertTrue(notice!!.contains("云端"), "失败要就地说明，实际：$notice")
+        assertTrue(notice.contains("云端"), "失败要就地说明，实际：$notice")
     }
 
     @Test

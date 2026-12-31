@@ -1,6 +1,7 @@
 package dev.waylon.weft.tv.diag
 
 import android.content.Context
+import androidx.core.content.edit
 import dev.waylon.weft.tv.BuildConfig
 
 /**
@@ -23,7 +24,8 @@ object DiagGate {
         prefs(context).getBoolean(KEY_PORT, BuildConfig.DEBUG)
 
     fun setEnabled(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean(KEY_PORT, on).apply()
+        // KTX 的 edit { } 默认 apply()，与原来的异步落盘一致。
+        prefs(context).edit { putBoolean(KEY_PORT, on) }
         if (on) DiagServer.start() else DiagServer.stop()
         Diag.log("diag", if (on) "用户开启诊断端口" else "用户关闭诊断端口")
     }

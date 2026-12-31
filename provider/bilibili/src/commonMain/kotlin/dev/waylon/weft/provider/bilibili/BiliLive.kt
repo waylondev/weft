@@ -4,7 +4,6 @@ import dev.waylon.weft.core.model.Container
 import dev.waylon.weft.core.model.ProviderError
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -162,7 +161,7 @@ internal object BiliLiveParser {
     }.getOrElse { throw ProviderError.UpstreamChanged("直播响应不是 JSON: ${body.take(120)}") }
 
     private fun JsonObject.string(key: String): String? =
-        (this[key] as? JsonElement)?.let { runCatching { it.jsonPrimitive.content }.getOrNull() }
+        this[key]?.let { runCatching { it.jsonPrimitive.content }.getOrNull() }
 
     private fun JsonObject.long(key: String): Long? = string(key)?.toLongOrNull()
 

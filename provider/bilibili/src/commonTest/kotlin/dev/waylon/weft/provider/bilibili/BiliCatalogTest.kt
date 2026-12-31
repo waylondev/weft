@@ -60,8 +60,8 @@ class BiliCatalogTest {
         assertTrue(first.title.isNotBlank())
         assertTrue(first.owner.isNotBlank(), "UP 主名为空会让卡片副标题只剩播放量")
         assertTrue(first.cover.startsWith("https://"), "封面必须升级 https，否则电视上被明文拦截")
-        assertTrue(first.cid != null && first.cid!! > 0, "cid 是取流的前提，缺了整条链就断")
-        assertTrue(first.views == null || first.views!! >= 0)
+        assertTrue(first.cid != null && first.cid > 0, "cid 是取流的前提，缺了整条链就断")
+        assertTrue(first.views == null || first.views >= 0)
         assertTrue(first.pubYear in 2009..2100, "pubdate 换算错了会显示成 1970")
     }
 
