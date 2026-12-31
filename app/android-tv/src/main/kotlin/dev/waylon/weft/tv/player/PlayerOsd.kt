@@ -34,6 +34,11 @@ data class OsdFlags(
      */
     val danmakuSupported: Boolean,
     val danmakuEnabled: Boolean,
+    /**
+     * 是否提供倍速入口。可寻址点播为 true；直播等无回看能力的内容为 false，
+     * 隐藏倍速槽，播放控制器同时把速率强制回 1x（倍速对直播流无意义，还可能造成缓冲异常）。
+     */
+    val speedSupported: Boolean = true,
 )
 
 object PlayerOsd {
@@ -44,7 +49,8 @@ object PlayerOsd {
         // 不再放 ±10 秒按钮：进度条本身就能拖，手机上还有左右三分之一双击快进/快退，
         // 摆两个按钮只占地方。遥控器侧仍保留 ← → 键，不需要按钮充当遥控器的键盘。
         add(OsdSlot.Quality)
-        add(OsdSlot.Speed)
+        // 倍速只在可寻址点播上出现；直播隐藏，避免一个改了也没意义的按钮占底栏。
+        if (flags.speedSupported) add(OsdSlot.Speed)
         // 弹幕入口只在源真的实现了弹幕能力时出现：能力相同的源之间槽位顺序固定，
         // 不做"弹幕还没加载就先藏起来"的闪烁；无能力源直接缺席，不放假开关。
         if (flags.danmakuSupported) add(OsdSlot.DanmakuToggle)

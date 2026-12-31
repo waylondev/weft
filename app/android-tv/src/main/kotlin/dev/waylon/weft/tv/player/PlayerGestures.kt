@@ -36,6 +36,8 @@ internal class GestureHost(
     val positionMs: () -> Long,
     val durationMs: () -> Long,
     val speed: () -> Float,
+    /** 可寻址 / 可变速（点播 true，直播无回看 false）；快进、拖进度、长按加速统一据此门控。 */
+    val seekable: () -> Boolean,
     val controlsVisible: () -> Boolean,
     val onControlsVisible: (Boolean) -> Unit,
     val onInteraction: () -> Unit,
@@ -94,8 +96,9 @@ internal fun rememberPlayerGestures(host: GestureHost): Modifier {
                     val width = size.width.toFloat()
                     val edge = width * DOUBLE_TAP_ZONE
                     when {
-                        at.x < edge -> live.onSeekBy(-DOUBLE_TAP_SEEK_MS)
-                        at.x > width - edge -> live.onSeekBy(DOUBLE_TAP_SEEK_MS)
+                        // 直播没有可快进的历史位置：左右热区退化为播放/暂停，不发无效 seek。
+                        at.x < edge && live.seekable() -> live.onSeekBy(-DOUBLE_TAP_SEEK_MS)
+                        at.x > width - edge && live.seekable() -> live.onSeekBy(DOUBLE_TAP_SEEK_MS)
                         else -> live.onTogglePlay()
                     }
                 },
@@ -130,14 +133,17 @@ internal fun rememberPlayerGestures(host: GestureHost): Modifier {
                     val duration = live.durationMs()
                     when (dragAxis) {
                         1 -> {
+                            // dragAccum 仍要累加：左边缘右划返回也依赖它；进度预览只在可寻址时给出。
                             dragAccum += amount.x
-                            val deltaMs = PlayerMath.dragSeekMs(dragAccum, size.width.toFloat(), duration)
-                            val hudTarget = PlayerMath.seekTarget(dragStartPosition, deltaMs, duration)
-                            live.onHud(
-                                seekHeadline(deltaMs),
-                                formatRange(hudTarget, duration),
-                                (deltaMs / 1000).toInt(),
-                            )
+                            if (live.seekable()) {
+                                val deltaMs = PlayerMath.dragSeekMs(dragAccum, size.width.toFloat(), duration)
+                                val hudTarget = PlayerMath.seekTarget(dragStartPosition, deltaMs, duration)
+                                live.onHud(
+                                    seekHeadline(deltaMs),
+                                    formatRange(hudTarget, duration),
+                                    (deltaMs / 1000).toInt(),
+                                )
+                            }
                         }
 
                         2 -> {
@@ -170,7 +176,7 @@ internal fun rememberPlayerGestures(host: GestureHost): Modifier {
                         dragAxis = 0
                         return@detectDragGestures
                     }
-                    if (dragAxis == 1 && dragAccum != 0f) {
+                    if (dragAxis == 1 && dragAccum != 0f && live.seekable()) {
                         val duration = live.durationMs()
                         val deltaMs = PlayerMath.dragSeekMs(dragAccum, size.width.toFloat(), duration)
                         live.onSeekTo(PlayerMath.seekTarget(dragStartPosition, deltaMs, duration))
@@ -193,6 +199,8 @@ internal fun rememberPlayerGestures(host: GestureHost): Modifier {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val longPress = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
                 longPress.consume()
+                // 直播不支持变速：长按不触发加速，也不收起控制条。
+                if (!live.seekable()) return@awaitEachGesture
                 live.player()?.setPlaybackSpeed(LONG_PRESS_SPEED)
                 live.onHud("加速播放", "${formatSpeed(LONG_PRESS_SPEED)} · 松手恢复", 0)
                 live.onControlsVisible(false)

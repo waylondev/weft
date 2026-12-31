@@ -22,8 +22,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
@@ -599,6 +601,69 @@ class SearchViewModelTest {
         assertEquals(2, vm.state.value.results.size, "过期首屏不得覆盖新词结果")
         assertTrue(vm.state.value.results.none { it.title.contains("旧词") })
         assertFalse(vm.state.value.loading)
+    }
+
+    @Test
+    fun `debounce window shows pending loading instead of the previous empty state`() = runTest(dispatcher) {
+        // 真机复现（PeerTube 慢源）：输入后先闪「没有内容」，一两秒后结果才到，且没有 loading。
+        // 打字后 450ms 防抖窗口内请求尚未发出，但状态必须已是 pending：无结果时 UI 显示加载，
+        // 不能把上一次搜索的空态当成这一轮的终态。
+        val provider = RecordingProvider()
+        val (vm, _) = viewModel(provider)
+        advanceUntilIdle()
+
+        vm.onQueryChange("三体")
+
+        assertTrue(vm.state.value.pending, "防抖等待窗口必须有明确忙态，不能停留在上一次的空结果")
+        assertFalse(vm.state.value.loading, "防抖窗口内请求还没发出，loading 由 submit 正式置位")
+        assertEquals(0, provider.calls.size, "450ms 防抖内不应发请求")
+
+        advanceUntilIdle()
+
+        assertFalse(vm.state.value.pending)
+        assertFalse(vm.state.value.loading)
+        assertEquals(1, provider.calls.size)
+        assertEquals(2, vm.state.value.results.size)
+    }
+
+    @Test
+    fun `debounced typing keeps the old wall while the new query is in flight`() = runTest(dispatcher) {
+        // 已有结果时继续打字：防抖自动搜索走后台刷新（refreshing + 顶部细进度条），
+        // 新结果返回前保留旧墙，不卸载网格、不闪空态、不丢焦点。
+        val dogGate = CompletableDeferred<FeedPage>()
+        val provider = GatedSearchProvider(mapOf("狗#1" to dogGate))
+        val (vm, _) = viewModel(provider)
+        advanceUntilIdle()
+
+        vm.useKeyword("猫")
+        advanceUntilIdle()
+        assertEquals(2, vm.state.value.results.size)
+        val oldIds = vm.state.value.results.map { it.id.toString() }
+
+        vm.onQueryChange("狗")
+        // 只推进 450ms 防抖窗口，不能用 advanceUntilIdle：后者会把虚拟时钟快进越过
+        // ProviderHub 的 20s 搜索超时；闸门以 NonCancellable 模拟不可中断网络，超时一旦
+        // 触发，闸门完成后这次成功会被当成超时取消而丢弃（测试时钟与超时的交互，非生产缺陷）。
+        advanceTimeBy(450)
+        runCurrent() // 让防抖续体一路执行到「狗」的闸门挂起
+
+        val during = vm.state.value
+        assertTrue(during.refreshing, "有旧结果的自动搜索应是后台刷新，而不是整页 loading 拆墙")
+        assertFalse(during.loading)
+        assertEquals(oldIds, during.results.map { it.id.toString() }, "新结果落地前旧墙必须保留")
+
+        dogGate.complete(
+            FeedPage(
+                listOf(MediaItem(id = MediaId("gate", "dog-1"), title = "狗")),
+                nextPage = null,
+            ),
+        )
+        advanceUntilIdle()
+
+        val after = vm.state.value
+        assertEquals(listOf("狗"), after.results.map { it.title })
+        assertFalse(after.refreshing)
+        assertFalse(after.pending)
     }
 
     @Test

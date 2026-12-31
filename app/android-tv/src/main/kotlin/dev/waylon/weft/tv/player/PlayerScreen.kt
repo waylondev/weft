@@ -102,6 +102,11 @@ fun PlayerScreen(
     // 换集/重试时重新回到"还没画面"的状态
     LaunchedEffect(state.index, state.attempt) { page.hasFrame = false }
 
+    // 直播等不可变速内容解析完成后，把记忆倍速拉回 1x（槽位隐藏 + 命令层拦截之外的响应式兜底）。
+    LaunchedEffect(state.seekable) {
+        if (!state.seekable) page.enforceNormalRate()
+    }
+
     PlayerEngine(
         candidate = state.candidate,
         loading = state.loading,
@@ -213,6 +218,7 @@ fun PlayerScreen(
             positionMs = { page.positionMs },
             durationMs = { page.durationMs },
             speed = { page.speed },
+            seekable = { state.seekable },
             controlsVisible = { page.controlsVisible },
             onControlsVisible = { page.controlsVisible = it },
             onInteraction = { page.touch() },
@@ -276,7 +282,7 @@ fun PlayerScreen(
         // 只在真的等数据时出现，既不挡画面也不制造"卡死"错觉。
         if (page.buffering && !state.loading && state.error == null && page.hudText == null) {
             if (!page.hasFrame) {
-                LoadingPane(label = "正在缓冲…")
+                LoadingPane(label = BufferingHint.firstFrameLabel(page.firstFrameWaitMs))
             } else {
                 BufferingIndicator(
                     Modifier

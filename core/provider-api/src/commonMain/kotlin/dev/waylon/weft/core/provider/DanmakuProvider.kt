@@ -13,4 +13,13 @@ import dev.waylon.weft.core.model.MediaId
 interface DanmakuProvider {
 
     suspend fun danmaku(id: MediaId): List<DanmakuComment>
+
+    /**
+     * 这一条具体内容是否有弹幕。默认整源支持；个别内容形态（如 B 站直播间走另一套 wss 协议、
+     * 当前未接入）虽属于该源，却没有弹幕锚点，可按 [id] 细粒度关闭。
+     *
+     * 播放页只认这个布尔能力：返回 false 时不渲染弹幕开关、不发弹幕请求，
+     * 公共层不需要知道任何源的 id 前缀约定。
+     */
+    fun supports(id: MediaId): Boolean = true
 }

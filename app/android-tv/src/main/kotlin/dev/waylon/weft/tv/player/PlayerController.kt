@@ -98,6 +98,11 @@ internal class PlayerController(
      */
     var hasFrame by mutableStateOf(false)
 
+    /** 首帧前已连续缓冲的毫秒数，驱动 [BufferingHint] 文案分级；已出画或非首帧缓冲时归零。 */
+    var firstFrameWaitMs by mutableLongStateOf(0L)
+        private set
+    private var firstFrameBufferingSince = 0L
+
     /** 标题兜底：直达/重试/换集进来时 state.title 可能短暂为空，不能用空的覆盖掉上一次的。 */
     var shownTitle by mutableStateOf("")
 
@@ -126,6 +131,14 @@ internal class PlayerController(
         controlsVisible = true
         onBar = false
         touch()
+    }
+
+    /** 进入直播等不可变速内容时，把本地倍速与播放器速率拉回 1x（槽位隐藏之外的响应式兜底）。 */
+    fun enforceNormalRate() {
+        if (speed != 1f) {
+            speed = 1f
+            player?.setPlaybackSpeed(1f)
+        }
     }
 
     fun openPanel(target: Panel) {
@@ -197,7 +210,8 @@ internal class PlayerController(
     fun attachPlayer(exo: ExoPlayer?) {
         player = exo
         // 新播放器实例（换候选/重试/换集）都要重新套用记忆倍速，否则会被重置回 1x。
-        exo?.setPlaybackSpeed(speed)
+        // 直播等不可变速内容强制 1x：记忆里的 1.5x 不能套到直播流上。
+        exo?.setPlaybackSpeed(if (vm.state.value.seekable) speed else 1f)
         // 每次起播/换候选都给看门狗一条全新的判定基线。
         if (exo != null) stallWatchdog.reset()
         val want = pendingSeekMs
@@ -212,6 +226,8 @@ internal class PlayerController(
     private var pendingSeekTries: Int = 0
 
     fun seekTo(target: Long) {
+        // 直播无 DVR 回看：进度条 / 拖动 / 高能跳转一律不落地（触屏进度条在直播下也已禁用）。
+        if (!vm.state.value.seekable) return
         val wanted = target.coerceAtLeast(0)
         positionMs = wanted
         pendingSeekMs = wanted
@@ -227,6 +243,12 @@ internal class PlayerController(
      * 同一个键在连按时换含义，遥控器上根本预判不到下一步。
      */
     fun seekBy(deltaMs: Long) {
+        if (!vm.state.value.seekable) {
+            // 遥控器左右 / 双击快进在直播下没有可寻址的历史位置：明确反馈，而不是静默吞键。
+            showHud(headline = "直播中", detail = "暂不支持快进或拖动进度")
+            touch()
+            return
+        }
         // 基准要取「已经提出、还没落地」的那个目标：
         // 播放器追上目标前的这几百毫秒里 positionMs 还是旧值，拿它当基准，
         // 连按两下快进的第二下就等于在原地再算一次同一个目标——用户看到的就是"按了没反应"。
@@ -285,6 +307,7 @@ internal class PlayerController(
                 (subtitleEnabled && vm.state.value.subtitles.isNotEmpty()),
             danmakuSupported = vm.state.value.danmakuSupported,
             danmakuEnabled = vm.state.value.danmakuEnabled,
+            speedSupported = vm.state.value.seekable,
         )
 
     /** 哪些按钮该出现、什么顺序、写什么字，全在 [osdActions]（纯函数，有测试）。 */
@@ -317,9 +340,12 @@ internal class PlayerController(
         flags = osdFlags,
         onCandidate = vm::selectCandidate,
         onSpeed = { value ->
-            speed = value
-            player?.setPlaybackSpeed(value)
-            vm.setPlaybackSpeed(value)
+            // 倍速槽已按能力隐藏，这里是命令层双保险，避免残留调用改到直播速率。
+            if (vm.state.value.seekable) {
+                speed = value
+                player?.setPlaybackSpeed(value)
+                vm.setPlaybackSpeed(value)
+            }
         },
         onSubtitleOff = {
             toggleSubtitle(false)
@@ -372,6 +398,14 @@ internal class PlayerController(
             renderedHeight = size.height
         }
         buffering = exo.playbackState == Player.STATE_BUFFERING
+        // 首帧前慢加载计时：只用于等待文案分级，不在这里触发重试（失败由 onPlayerError/看门狗兜底）。
+        if (!hasFrame && buffering) {
+            if (firstFrameBufferingSince == 0L) firstFrameBufferingSince = System.currentTimeMillis()
+            firstFrameWaitMs = System.currentTimeMillis() - firstFrameBufferingSince
+        } else {
+            firstFrameBufferingSince = 0L
+            firstFrameWaitMs = 0L
+        }
         vm.updatePosition(positionMs)
         watchStall(exo)
         tickCount++

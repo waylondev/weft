@@ -329,6 +329,8 @@ class ProviderHub(
 
     suspend fun danmaku(id: MediaId): List<DanmakuComment> {
         val provider = provider(id.providerId) as? DanmakuProvider ?: return emptyList()
+        // 内容级能力门控：源实现了弹幕，但这一条（如直播）不支持时直接空结果，不发请求。
+        if (!provider.supports(id)) return emptyList()
         return try {
             withTimeout(danmakuTimeoutMs) { provider.danmaku(id) }
         } catch (cancel: CancellationException) {

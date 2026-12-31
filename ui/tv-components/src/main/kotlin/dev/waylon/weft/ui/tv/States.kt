@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -53,6 +54,24 @@ fun LoadingPane(modifier: Modifier = Modifier, label: String = "正在织入内�
         Spacer(Modifier.height(18.dp))
         Text(text = label, style = WeftType.Label, color = WeftColors.TextSecondary)
     }
+}
+
+/**
+ * 列表顶部的细进度条：用于「墙上已有内容」的后台刷新 / 输入防抖等待，
+ * 明确反馈正在更新，同时不卸载结果墙、不抢焦点。
+ *
+ * 与居中 [LoadingPane] 分工：首屏无内容用居中加载；有旧内容时用顶部细条。
+ * 调用方应把它放进固定高度的槽位，避免出现 / 消失时内容上下跳动。
+ */
+@Composable
+fun RefreshProgressBar(modifier: Modifier = Modifier) {
+    LinearProgressIndicator(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(3.dp),
+        color = WeftColors.Accent,
+        trackColor = WeftColors.SurfaceHigh,
+    )
 }
 
 /** 错误态上的一个按钮（内部统一渲染，避免重试 / 返回 / 登录各写一套）。 */

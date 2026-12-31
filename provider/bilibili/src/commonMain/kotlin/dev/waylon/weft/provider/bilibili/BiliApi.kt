@@ -310,7 +310,7 @@ internal class BiliApi(private val http: WeftHttp) {
                     "search k=$keyword p=$page attempt=${attempt + 1} len=${body.length} " +
                         "soft=${softBlockedBody(body)} hasResult=${body.contains("\"result\"")} body=${body.take(180)}"
                 }
-                return parseVideoList(body, "data.result")
+                return parseVideoList(body, "data.result", strictMissing = true)
             } catch (e: ProviderError.RateLimited) {
                 lastRisk = e
                 if (attempt < SEARCH_MAX_ATTEMPTS - 1) {
@@ -1313,12 +1313,29 @@ internal class BiliApi(private val http: WeftHttp) {
     private fun parseVideoList(
         body: String,
         path: String,
+        /**
+         * 搜索路径专用：上游 code=0 却整体缺少 data / result 数组时，是否按「软风控 / 接口降级」
+         * 抛可重试的 [ProviderError.RateLimited]。
+         *
+         * 其它列表端点（收藏夹 / 历史等）本来就可能在空态返回缺字段的 data，必须保持「空列表」语义，
+         * 因此默认 false；只有搜索的「无结果」契约是 `data.result = []`，缺字段不等于真空。
+         *
+         * 放在 [keep] 之前：[keep] 是带默认值的尾随 lambda 参数，位置必须留在最后，
+         * 否则 `parseVideoList(body, path) { node -> ... }` 会把 lambda 错绑到本参数。
+         */
+        strictMissing: Boolean = false,
         keep: (JsonObject) -> Boolean = { true },
     ): List<BiliVideo> {
         val root = root(body)
         val code = root.int("code") ?: -1
         if (code != 0) throw codeError(code, root.string("message").orEmpty())
-        val data = root["data"] as? JsonObject ?: return emptyList()
+        val data = root["data"] as? JsonObject
+        if (data == null) {
+            if (strictMissing) {
+                throw ProviderError.RateLimited(message = "搜索响应缺少 data（疑似软风控或接口降级）")
+            }
+            return emptyList()
+        }
         val list = when {
             path.endsWith("list") -> data["list"] as? JsonArray
             path.endsWith("item") -> data["item"] as? JsonArray
@@ -1330,6 +1347,11 @@ internal class BiliApi(private val http: WeftHttp) {
             // 其实是被拦了，过几分钟再来就有。两种说法差很多，所以在这里分开。
             if (data.string("v_voucher") != null) {
                 throw ProviderError.RateLimited(message = "B 站只回了校验凭证、没给搜索结果")
+            }
+            if (strictMissing) {
+                // 搜索路径：连 result 数组都没有（且无 v_voucher）也多为软风控 / 接口降级，
+                // 不能当成「这组词真的没结果」，交给 search() 退避重试，最终给可重试错误态。
+                throw ProviderError.RateLimited(message = "搜索响应缺少 result 数组（疑似软风控或接口降级）")
             }
             return emptyList()
         }

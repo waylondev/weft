@@ -400,6 +400,13 @@ class BiliProvider(
         return runCatching { api.subtitles(bvid, cid) }.getOrElse { emptyList() }
     }
 
+    /**
+     * 直播（`live:<roomId>`）没有视频 cid，弹幕走另一套 wss 协议、当前未接入；
+     * 这里按内容形态关闭弹幕能力，播放页就不会放出点了永远空转的弹幕开关。
+     * 这是源对「自己的某类内容」的能力声明，公共播放层不认识 `live:` 前缀。
+     */
+    override fun supports(id: MediaId): Boolean = !id.value.startsWith(LIVE_PREFIX)
+
     override suspend fun danmaku(id: MediaId): List<DanmakuComment> {
         // bili 的集 id 形如 "BV1xx|cid"；cid 是弹幕的唯一锚点
         val value = id.value

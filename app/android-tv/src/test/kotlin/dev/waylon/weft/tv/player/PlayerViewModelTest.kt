@@ -274,6 +274,10 @@ class PlayerViewModelTest {
         val (viewModel, store, _) = vm(FakeProvider(live = true))
         advanceUntilIdle()
         assertTrue(viewModel.state.value.isLive)
+        assertFalse(
+            viewModel.state.value.seekable,
+            "直播不可寻址：快进 / 拖动 / 倍速的公共门控应关闭",
+        )
 
         viewModel.saveProgress(positionMs = 30_000, durationMs = 600_000)
         viewModel.markFinished(durationMs = 600_000)

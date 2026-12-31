@@ -20,7 +20,15 @@ class PlayerOsdTest {
         subtitleOn: Boolean = false,
         danmakuSupported: Boolean = false,
         danmakuEnabled: Boolean = false,
-    ) = OsdFlags(playing, hasSubtitles, subtitleOn, danmakuSupported, danmakuEnabled)
+        speedSupported: Boolean = true,
+    ) = OsdFlags(
+        playing = playing,
+        hasSubtitles = hasSubtitles,
+        subtitleOn = subtitleOn,
+        danmakuSupported = danmakuSupported,
+        danmakuEnabled = danmakuEnabled,
+        speedSupported = speedSupported,
+    )
 
     @Test
     fun `source without danmaku capability gets the five baseline buttons`() {
@@ -38,6 +46,17 @@ class PlayerOsdTest {
             "无弹幕能力的源只留随时会按的五项，弹幕入口缺席而不是置灰占位",
         )
         assertFalse(OsdSlot.DanmakuToggle in slots)
+    }
+
+    @Test
+    fun `non seekable live content hides the speed slot but keeps both anchors`() {
+        // 直播无 DVR 回看：倍速对直播流无意义，槽位缺席；播放/退出两端锚定不变，遥控器焦点导航不塌。
+        val slots = PlayerOsd.slots(flags(speedSupported = false))
+        assertFalse(OsdSlot.Speed in slots)
+        assertEquals(OsdSlot.PlayPause, slots.first())
+        assertEquals(OsdSlot.Exit, slots.last())
+        // 点播默认仍保留倍速，不影响既有底栏。
+        assertTrue(OsdSlot.Speed in PlayerOsd.slots(flags()))
     }
 
     @Test

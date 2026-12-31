@@ -54,6 +54,12 @@ class SearchViewModel(
     data class UiState(
         val query: String = "",
         val loading: Boolean = false,
+        /**
+         * 新一代首屏搜索已开启、但请求尚未落地（含输入防抖的 450ms 等待）。
+         * 无结果时 UI 必须继续显示加载，不能把上一次的「没有找到」空态当成这次的终态；
+         * 有旧结果时由顶部细进度条表达「正在更新」。[submit] 正式发起后由 loading/refreshing 接管。
+         */
+        val pending: Boolean = false,
         /** 墙上已有结果时改筛选的后台刷新：不拆结果墙、不销毁筛选行，只在顶部给"正在刷新"。 */
         val refreshing: Boolean = false,
         val results: List<MediaItem> = emptyList(),
@@ -300,6 +306,7 @@ class SearchViewModel(
             _state.update {
                 it.copy(
                     loading = false,
+                    pending = false,
                     refreshing = false,
                     results = emptyList(),
                     searched = false,
@@ -317,7 +324,9 @@ class SearchViewModel(
             // 遥控器输入很慢，输入法每敲一个字就搜一次没必要，450ms 足够合并。
             // 代际在防抖等待前就已开启：等待期间旧请求的取消写回不会把 loading 清掉。
             delay(450)
-            submit(query, gen = gen)
+            // 打字中的自动搜索保留旧墙：有结果时走顶部刷新条，不卸载网格、不丢焦点；
+            // 首次搜索墙上为空时，submit 内部会自动退化为整页加载。
+            submit(query, keepResults = true, gen = gen)
         }
     }
 
@@ -449,6 +458,7 @@ class SearchViewModel(
             it.copy(
                 query = if (keepQuery) it.query else "",
                 loading = false,
+                pending = false,
                 refreshing = false,
                 results = emptyList(),
                 searched = false,
@@ -497,8 +507,10 @@ class SearchViewModel(
         moreJob?.cancel()
         // 旧分页已随 moreJob 取消，同步清掉尾部状态：避免新首屏期间残留「加载更多」转圈，
         // 或 loadingMore 卡住把后续分页永久挡在守卫外。
+        // 代际开启的同一刻就进入 pending：防抖等待 / 协程调度的空窗里，UI 也有明确忙态，
+        // 不会把上一轮空结果或发现页误当成「已经搜完」。
         _state.update {
-            it.copy(aiLoading = false, loadingMore = false, loadMoreError = false)
+            it.copy(aiLoading = false, loadingMore = false, loadMoreError = false, pending = true)
         }
         return ++searchGeneration
     }
@@ -581,12 +593,15 @@ class SearchViewModel(
         val keep = (keepResults || sameKeyword) && snapshot.results.isNotEmpty()
         Diag.log("search", "submit scope=${_state.value.sourceFilter} q=$query keep=$keep same=$sameKeyword")
         if (keep) {
-            _state.update { it.copy(refreshing = true, error = null, loadMoreError = false) }
+            _state.update {
+                it.copy(refreshing = true, pending = false, error = null, loadMoreError = false)
+            }
         } else {
             _state.update {
                 it.copy(
                     loading = true,
                     refreshing = false,
+                    pending = false,
                     searched = true,
                     error = null,
                     loadMoreError = false,

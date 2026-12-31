@@ -67,6 +67,12 @@ class PlayerViewModel(
         val subtitles: List<SubtitleTrack> = emptyList(),
         val startPositionMs: Long = 0,
         val isLive: Boolean = false,
+        /**
+         * 是否为可寻址的点播内容（可拖动 / 快进快退 / 倍速）。
+         * 直播没有 DVR 回看，当前一律 false；将来直播回看能力由 resolve 的播放规格打开，
+         * 播放控制层只认这个能力位，不直接按 providerId 或「是不是直播」写分支。
+         */
+        val seekable: Boolean = true,
         val title: String = "",
         /** 自绘字幕（B 站 AI 字幕等）。空表示这个视频没有可用的字幕正文。 */
         val subtitleDocuments: List<dev.waylon.weft.core.model.SubtitleDocument> = emptyList(),
@@ -177,6 +183,7 @@ class PlayerViewModel(
                             attempt = 0,
                             subtitles = spec.subtitles,
                             isLive = spec.isLive,
+                            seekable = !spec.isLive,
                             specDurationMs = spec.durationMs ?: 0,
                             startPositionMs = livePositionMs,
                             error = null,
@@ -218,7 +225,9 @@ class PlayerViewModel(
             store.load()
             val settings = store.settings.value
             val enabled = settings.danmakuEnabled
-            val supported = hub.provider(target.providerId) is DanmakuProvider
+            // 源级能力 + 内容级 supports()：B 站是弹幕源，但直播间（live:）没有 cid 弹幕锚点。
+            val danmakuProvider = hub.provider(target.providerId) as? DanmakuProvider
+            val supported = danmakuProvider?.supports(target) == true
             Diag.log("player", "弹幕初始化 读store enabled=$enabled supported=$supported")
             _state.update {
                 it.copy(

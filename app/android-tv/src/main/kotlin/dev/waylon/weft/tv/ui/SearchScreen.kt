@@ -70,6 +70,7 @@ import dev.waylon.weft.ui.tv.FocusOnReady
 import dev.waylon.weft.ui.tv.InputMode
 import dev.waylon.weft.ui.tv.LoadingPane
 import dev.waylon.weft.ui.tv.LocalInputMode
+import dev.waylon.weft.ui.tv.RefreshProgressBar
 import dev.waylon.weft.ui.tv.MetaChip
 import dev.waylon.weft.ui.tv.WeftButton
 import dev.waylon.weft.ui.tv.tvKeyboardGuard
@@ -165,6 +166,11 @@ fun SearchScreen(
     val hasEmptyAction = state.searched && state.results.isEmpty() && state.error == null &&
         (state.blockedByFilter || state.aiIntent != null)
     val hasStateAction = hasErrorAction || hasEmptyAction
+
+    // 任何首屏忙态（防抖等待 / 请求中 / 保留旧墙的后台刷新）都算「还没到终态」：
+    // 无结果时一律加载，绝不让上一次的空态在新查询途中停留；有旧结果时用顶部细进度条反馈。
+    val busy = state.loading || state.pending || state.refreshing
+    val topProgress = state.results.isNotEmpty() && busy
 
     // 提交搜索后焦点去向：有结果直接进结果墙；空/错态先到主动作，其次排序；
     // 未搜索则进最近/热搜词区。
@@ -266,8 +272,9 @@ fun SearchScreen(
     // 不会重启本 effect，也就不会把焦点反复抢回第一卡。
     LaunchedEffect(submitSeq) {
         if (submitSeq == 0) return@LaunchedEffect
-        snapshotFlow { state.loading to state.aiLoading }
-            .first { (loading, aiLoading) -> !loading && !aiLoading }
+        snapshotFlow {
+            state.loading || state.pending || state.refreshing || state.aiLoading
+        }.first { anyBusy -> !anyBusy }
         if (state.results.isNotEmpty()) {
             submitFocusTick++ // 结果墙换了一批，FocusOnReady 重算落点
         } else {
@@ -549,6 +556,14 @@ fun SearchScreen(
 
         Spacer(Modifier.height(if (state.results.isNotEmpty()) 12.dp else 16.dp))
 
+        // 有旧结果时的防抖等待 / 后台刷新：顶部 3dp 细进度条，不拆墙、不抢焦点。
+        // 固定高度槽位，避免进度条出现 / 消失时结果墙上下跳动。
+        Box(Modifier.fillMaxWidth().height(3.dp)) {
+            if (topProgress) {
+                RefreshProgressBar(Modifier.fillMaxWidth())
+            }
+        }
+
         // 错误 / 空态的主动作按钮按「上」回到筛选行或源分段，避免焦点停在页面中部出不来。
         val actionUpModifier = Modifier.onPreviewKeyEvent { event ->
             if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
@@ -563,8 +578,9 @@ fun SearchScreen(
         // 错误 / 空 / 加载态在这个有界区域内居中；内容超高时可滚动，绝不把文案和按钮压成一条线。
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
-                // 失败且没有旧结果：整页错误 + 重试。有旧结果时不进这里，墙上继续看，错误条在筛选行。
-                state.error != null && state.results.isEmpty() ->
+                // 失败且没有旧结果、当前也没有在途新查询：整页错误 + 重试。
+                // 有旧结果时不进这里（墙上继续看，错误走 Toast/筛选行）；改词后的 pending 期间先显示加载。
+                state.error != null && state.results.isEmpty() && !busy ->
                     StateCenterScroll(actionUpModifier) {
                         ErrorPane(
                             message = state.error.orEmpty(),
@@ -574,12 +590,14 @@ fun SearchScreen(
                         )
                     }
 
-                // 首次搜索 / 换词 / 切源：结果已清空，整页加载。改筛选走 refreshing，结果墙不卸载。
-                state.loading && state.results.isEmpty() -> LoadingPane(
+                // 首次搜索 / 换词 / 切源 / 防抖等待：结果为空时整页加载，
+                // 不把上一次的「没有找到」空态在新查询途中闪出来。
+                busy && state.results.isEmpty() -> LoadingPane(
                     label = "正在搜索「${state.scopes.firstOrNull { it.id == state.sourceFilter }?.name.orEmpty()}」…",
                 )
 
-                // 有结果（含改筛选后台刷新中、刷新失败但保留旧结果）：结果墙常驻，焦点不丢。
+                // 有结果（含防抖 / 改筛选后台刷新中、刷新失败但保留旧结果）：结果墙常驻，焦点不丢；
+                // 顶部细进度条由上方固定槽位渲染。
                 state.results.isNotEmpty() -> ResultsBlock(
                     vm = vm,
                     state = state,
@@ -589,7 +607,7 @@ fun SearchScreen(
                     firstRowUpRequester = firstRowUpRequester,
                 )
 
-                state.searched -> StateCenterScroll(actionUpModifier) {
+                state.searched && !busy -> StateCenterScroll(actionUpModifier) {
                     EmptyPane(
                         // 1080p 上非紧凑版上下留白 52dp + 72dp 图标，带按钮时会把人顶到屏幕外，
                         // 用户只看到一句"没有找到"、找不到出口。结果区空态一律用紧凑版。
