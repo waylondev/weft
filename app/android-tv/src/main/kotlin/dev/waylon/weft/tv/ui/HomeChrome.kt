@@ -315,7 +315,7 @@ internal fun ChipRow(
     compact: Boolean,
     /** 当前选中 chip 的焦点入口：从顶栏往下、从内容墙往上都落到它身上。 */
     chipRequester: FocusRequester,
-    /** 分区行按下：进内容墙第一排第一张。 */
+    /** 分区行按下：进内容墙并落到该分区上次聚焦的卡（新分区默认第一张）。 */
     firstCardRequester: FocusRequester,
     /** 分区行按上：回顶栏当前源。 */
     sourceRequester: FocusRequester,

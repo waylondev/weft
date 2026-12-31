@@ -17,6 +17,7 @@ import dev.waylon.weft.core.playback.PlaybackFailure
 import dev.waylon.weft.core.playback.PlaybackPlanner
 import dev.waylon.weft.core.playback.PlaybackSession
 import dev.waylon.weft.core.playback.Recovery
+import dev.waylon.weft.core.provider.DanmakuProvider
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.provider.WatchReporter
 import dev.waylon.weft.core.store.HistoryEntry
@@ -69,7 +70,9 @@ class PlayerViewModel(
         val title: String = "",
         /** 自绘字幕（B 站 AI 字幕等）。空表示这个视频没有可用的字幕正文。 */
         val subtitleDocuments: List<dev.waylon.weft.core.model.SubtitleDocument> = emptyList(),
-        /** 弹幕；空表示这个源/这个视频没有。 */
+        /** 当前源是否实现弹幕能力（DanmakuProvider）；决定 OSD 与「更多」是否出现弹幕入口。 */
+        val danmakuSupported: Boolean = false,
+        /** 已加载弹幕；空可能是源不支持、该视频无弹幕，或仍在拉取。 */
         val danmaku: List<DanmakuComment> = emptyList(),
         /** 由弹幕密度算出的"高能时刻"（端侧，纯本地）。空表示没有明显热点。 */
         val hotMoments: List<HotMoment> = emptyList(),
@@ -215,14 +218,21 @@ class PlayerViewModel(
             store.load()
             val settings = store.settings.value
             val enabled = settings.danmakuEnabled
-            Diag.log("player", "弹幕初始化 读store enabled=$enabled")
+            val supported = hub.provider(target.providerId) is DanmakuProvider
+            Diag.log("player", "弹幕初始化 读store enabled=$enabled supported=$supported")
             _state.update {
                 it.copy(
+                    danmakuSupported = supported,
                     danmakuEnabled = enabled,
                     danmakuFontScale = settings.danmakuFontScale,
                     danmakuOpacity = settings.danmakuOpacity,
                     danmakuAreaRatio = settings.danmakuAreaRatio,
                 )
+            }
+            if (!supported) {
+                // 源没有弹幕能力：不发请求、不做高能计算，也清掉上一个源残留的弹幕/热点。
+                _state.update { it.copy(danmaku = emptyList(), hotMoments = emptyList()) }
+                return@launch
             }
             // 弹幕关着也要拉一次：这一趟的产出不只是飘屏，还有「高能 · 弹幕最密的几处」
             // 那三个时间点。用户把弹幕关掉（嫌挡画面）是非常常见的，但"这一集哪儿最热闹"

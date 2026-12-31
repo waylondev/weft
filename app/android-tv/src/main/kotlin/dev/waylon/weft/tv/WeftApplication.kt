@@ -17,6 +17,7 @@ import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 import org.koin.dsl.module
 import dev.waylon.weft.core.analytics.WeftAnalytics
+import dev.waylon.weft.core.network.WeftHttp
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.store.WeftStore
 import dev.waylon.weft.tv.analytics.AnalyticsBridge
@@ -38,6 +39,8 @@ class WeftApplication : Application(), SingletonImageLoader.Factory {
         LogTee.install()
         CrashCatcher.install(this)
         Diag.log("boot", "进程启动 v${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE})")
+        // 接口与播放器共用的 UA 版本跟随实际打包版本（common 层无法读 BuildConfig）。
+        WeftHttp.USER_AGENT = "Weft/${BuildConfig.VERSION_NAME} (Android TV)"
         DeviceProbe.collect(this)
         // 正式包默认不起 8388：那是无鉴权的局域网只读诊断页，属于攻击面而不是功能。
         // debug 包默认开（BuildConfig.DEBUG），正式包要在「设置 · 诊断」里主动打开。

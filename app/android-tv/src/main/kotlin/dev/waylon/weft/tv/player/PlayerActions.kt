@@ -6,7 +6,7 @@ package dev.waylon.weft.tv.player
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Comment
+import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -35,7 +35,7 @@ internal fun osdActions(
         OsdSlot.PlayPause -> if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
         OsdSlot.Quality -> Icons.Rounded.HighQuality
         OsdSlot.Speed -> Icons.Rounded.Speed
-        OsdSlot.DanmakuToggle -> Icons.Rounded.Comment
+        OsdSlot.DanmakuToggle -> Icons.AutoMirrored.Rounded.Comment
         OsdSlot.More -> Icons.Rounded.Tune
         OsdSlot.Exit -> Icons.AutoMirrored.Rounded.ArrowBack
     }
@@ -208,7 +208,9 @@ internal fun buildPanelEntries(
                 },
             )
         }
-        if (flags.danmakuEnabled) {
+        // 弹幕样式只在源有弹幕能力、且弹幕开关打开时出现：无能力源不放假面板，关着时
+        // 调样式也看不到效果，收掉避免无效入口。
+        if (flags.danmakuSupported && flags.danmakuEnabled) {
             add(PanelEntry("弹幕样式", false) { onOpenPanel(Panel.Danmaku) })
         }
     }

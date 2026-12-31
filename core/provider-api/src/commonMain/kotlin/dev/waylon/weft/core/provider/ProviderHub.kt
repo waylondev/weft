@@ -48,7 +48,10 @@ class ProviderHub(
     private val resolveTimeoutMs: Long = 8_000,
     private val danmakuTimeoutMs: Long = 8_000,
     private val subtitleTimeoutMs: Long = 10_000,
-    private val relatedTimeoutMs: Long = 7_000,
+    // 相关推荐是详情页/连播队列的异步增强，不阻塞详情主体与起播；PeerTube 等国外实例在国内
+    // 移动网络下「详情分类 + 同分类列表」两跳偶发超过 7s，放宽到 10s 减少整列超时为空。
+    // 真失败/超时仍诚实返回空，不造假推荐。
+    private val relatedTimeoutMs: Long = 10_000,
 ) {
 
     private val all: List<VideoProvider> = providers

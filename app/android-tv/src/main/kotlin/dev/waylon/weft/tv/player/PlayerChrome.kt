@@ -267,7 +267,7 @@ internal fun ProgressBar(
                     .pointerInput(durationMs) {
                         detectTapGestures { offset ->
                             val f = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                            onSeek?.invoke((f * durationMs).toLong())
+                            onSeek.invoke((f * durationMs).toLong())
                         }
                     }
                     .pointerInput(durationMs) {
@@ -280,7 +280,7 @@ internal fun ProgressBar(
                                 dragFraction = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
                             },
                             onDragEnd = {
-                                dragFraction?.let { f -> onSeek?.invoke((f * durationMs).toLong()) }
+                                dragFraction?.let { f -> onSeek.invoke((f * durationMs).toLong()) }
                                 dragFraction = null
                             },
                             onDragCancel = { dragFraction = null },

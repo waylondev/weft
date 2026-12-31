@@ -81,6 +81,12 @@ fun HomeScreen(
     val sectionLoading = chosenKey.isNotEmpty() && chosenKey in state.loadingSections
     val gridState = vm.gridState(chosenKey)
 
+    // 每个分区「从分区行 DOWN 进墙」时要落到的卡片索引：记住用户上次在这一区聚焦的位置，
+    // BACK 回分区行再 DOWN 不重置到第一张。普通 Map 即可——只在 BACK 触发重组时读取，
+    // 不必让每张卡获焦都重组整页；gridState 本身也按 chosenKey 独立保存滚动位置。
+    val entryIndexBySection = remember { mutableMapOf<String, Int>() }
+    val entryIndex = entryIndexBySection[chosenKey]?.coerceAtLeast(0) ?: 0
+
     // 换分区时旧内容先留着（顶部细进度条），新内容回来再整体替换，避免"先白一下再出图"。
     var lastSection by remember { mutableStateOf<FeedSection?>(null) }
     LaunchedEffect(section) {
@@ -138,17 +144,20 @@ fun HomeScreen(
         val awayFromTop = gridState.firstVisibleItemIndex > 0 ||
             gridState.firstVisibleItemScrollOffset > 0
         when {
-            // 内容墙层：复位到第一页并聚焦当前分区 chip（已在顶部时 scrollToItem 无副作用）。
+            // 内容墙层：只把焦点交还当前分区 chip，**不滚动、不重置**。gridState 与
+            // entryIndex 都按分区保留，用户再按 DOWN 直接回到离开时那张卡（修复"分区往返后
+            // 焦点和滚动都被打回第一行第一列"）。chip 行固定在顶部，墙停在深处也能明确感知。
             homeZone == HomeZone.Wall -> {
-                backScope.launch { gridState.scrollToItem(0) }
                 chipRequester.requestFocus()
             }
             // 分区行层：上移到顶栏源/动作行；即便墙停在深处也不抢这一跳（用户正在操作分区）。
             homeZone == HomeZone.Chip -> sourceRequester.requestFocus()
-            // 顶栏层但墙还滚在深处（常见于触摸滑动后焦点仍在顶栏）：先救回分区，
+            // 顶栏层但墙还滚在深处（常见于触摸滑动后焦点仍在顶栏、没有卡片持焦可恢复）：
+            // 先复位到顶部并把该分区的进入索引归零，再救回分区，保证随后 DOWN 有可见落点；
             // 不允许在深层浏览位置直接走到退出；墙已在顶部才执行双击退出防误触。
             awayFromTop -> {
                 backScope.launch { gridState.scrollToItem(0) }
+                entryIndexBySection[chosenKey] = 0
                 chipRequester.requestFocus()
             }
             else -> {
@@ -221,6 +230,8 @@ fun HomeScreen(
                 onOpen = onOpen,
                 gridState = gridState,
                 firstCardRequester = firstCardRequester,
+                entryIndex = entryIndex,
+                onCardFocusedIndex = { index -> entryIndexBySection[chosenKey] = index },
                 firstRowUpRequester = chipRequester,
                 onZone = { homeZone = it },
                 loadingMore = chosenKey in state.loadingMore,

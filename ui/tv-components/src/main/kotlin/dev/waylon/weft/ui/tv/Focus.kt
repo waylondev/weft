@@ -155,7 +155,10 @@ fun FocusableSurface(
     // 落点不看输入模式：换页本身就要给焦点一个去处。
     // 之前这里要求 keyInput，而"点导航栏换页"之后输入模式还是 Touch，于是落点永远不发，
     // 页面进来是空的——遥控器上第一下确认键谁也不属于，方向键还会把整页滚走。
-    LaunchedEffect(entryFocus, FocusMemory.entrySignal) {
+    // contentCount 也是 key：旧页内容节点释放（计数变化）时重跑，让"进详情瞬间旧卡片仍持焦
+    // 而被拒绝"的入口在旧节点释放后补认领（见 claimEntry）；同一轮成功认领后 claimedFor 去重，
+    // 后续计数变化不会重复抢焦。
+    LaunchedEffect(entryFocus, FocusMemory.entrySignal, FocusMemory.contentCount) {
         if (entryFocus && FocusMemory.claimEntry()) {
             // 一次请求不够：节点可能还没被摆放（刚进页面时 Compose 还没跑完 measure），
             // requestFocus 会「成功返回但不真的给焦点」——真机上表现就是高亮不出现、
@@ -466,11 +469,22 @@ object FocusMemory {
     fun claimsRestore(spotKey: String?, spotIndex: Int?, key: String?, index: Int?): Boolean =
         (key != null && key == spotKey) || (index != null && index == spotIndex)
 
-    /** 入口卡认领：一轮信号只放一张卡；非强制轮次在已经有焦点时不抢。 */
+    /**
+     * 入口卡认领：一轮信号只放一张卡；非强制轮次在已经有焦点时不抢。
+     *
+     * 已有内容焦点时拒绝，但**不占用**这一轮：从首页卡片进详情的同一帧，旧卡片节点可能
+     * 还没 dispose（contentNodes 里仍有它），若此刻就把 entryClaimedFor 标记掉，旧节点释放
+     * 后这一轮信号不会再被认领，详情页会一直零焦点直到用户按键。FocusableSurface 把
+     * contentCount 作为 effect key，旧节点一释放就会重新调用本方法补认领；若用户已经在新页
+     * 操作（内容区仍有焦点）则继续拒绝，绝不把焦点从用户手里抢走。
+     */
     fun claimEntry(): Boolean {
         if (entryClaimedFor == entrySignal) return false
+        val forced = entryForce
+        if (!forced && hasContentFocus()) return false
         entryClaimedFor = entrySignal
-        return entryForce || !hasContentFocus()
+        entryForce = false
+        return true
     }
 
     /**

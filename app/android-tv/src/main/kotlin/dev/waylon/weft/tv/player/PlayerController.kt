@@ -283,7 +283,7 @@ internal class PlayerController(
             hasSubtitles = vm.state.value.subtitles.isNotEmpty() || vm.state.value.subtitleDocuments.isNotEmpty(),
             subtitleOn = customSubtitleIndex >= 0 ||
                 (subtitleEnabled && vm.state.value.subtitles.isNotEmpty()),
-            hasDanmaku = vm.state.value.danmaku.isNotEmpty(),
+            danmakuSupported = vm.state.value.danmakuSupported,
             danmakuEnabled = vm.state.value.danmakuEnabled,
         )
 

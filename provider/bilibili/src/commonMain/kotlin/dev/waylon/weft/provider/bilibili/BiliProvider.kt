@@ -223,11 +223,14 @@ class BiliProvider(
     /** 直播间元信息同样来自列表页：取流接口不给标题，二次请求又要吃 -352。 */
     private val liveCache = ConcurrentHashMap<Long, BiliLiveRoom>()
 
-    /** 分区级缓存：命中的分区直接返回，只补抓缺失的分区，供上层渐进式刷新。 */
-    private val sectionCache = LinkedHashMap<String, Pair<Long, FeedSection>>()
+    /**
+     * 分区级缓存：命中的分区直接返回，只补抓缺失的分区，供上层渐进式刷新。
+     * 首页分波 async 并发写、详情/续页并发读，必须用并发容器（同 [meta]）。
+     */
+    private val sectionCache = ConcurrentHashMap<String, Pair<Long, FeedSection>>()
 
     /** 榜单缓存：`rank:<rid>` / `region:<rid>` -> (抓取时刻, 整张榜)。续页反复切片同一张榜，没必要每页重拉。 */
-    private val rankCache = HashMap<String, Pair<Long, List<BiliVideo>>>()
+    private val rankCache = ConcurrentHashMap<String, Pair<Long, List<BiliVideo>>>()
 
     private val log = Logger.withTag("WeftBili")
 

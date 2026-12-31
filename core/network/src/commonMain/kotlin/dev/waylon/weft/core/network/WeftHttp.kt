@@ -4,6 +4,7 @@ import co.touchlab.kermit.Logger
 import dev.waylon.weft.core.model.ProviderError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlin.concurrent.Volatile
 import kotlinx.serialization.json.Json
 
 /** 文本响应 + 响应头。[header] 大小写不敏感，因为各引擎对头名的规范化并不统一。 */
@@ -189,8 +190,14 @@ class WeftHttp(
     fun close() = transport.close()
 
     companion object {
-        /** 统一的 User-Agent。播放器与接口请求必须一致，否则 B 站这类站点会当作两个客户端。 */
-        const val USER_AGENT = "Weft/0.14 (Android TV)"
+        /**
+         * 统一的 User-Agent。播放器与接口请求必须一致，否则 B 站这类站点会当作两个客户端。
+         *
+         * common 层拿不到 BuildConfig，这里的字面量只作单测/JVM 兜底；Android 宿主在
+         * WeftApplication.onCreate 用真实 versionName 覆盖，避免 UA 版本与打包版本长期脱节。
+         */
+        @Volatile
+        var USER_AGENT: String = "Weft/0.14 (Android TV)"
     }
 }
 

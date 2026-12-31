@@ -70,8 +70,15 @@ internal fun HomeContent(
     section: FeedSection?,
     onOpen: (MediaItem) -> Unit,
     gridState: LazyGridState,
-    /** 绑到第一张卡：冷启动入口、从分区行按下时把焦点送进墙。 */
+    /**
+     * 绑到 [entryIndex] 对应的卡：从分区行 DOWN 进入墙时把焦点送回用户上次聚焦的位置。
+     * 冷启动/新分区时 entryIndex=0，等价于第一张卡。
+     */
     firstCardRequester: FocusRequester,
+    /** 分区行 DOWN 应落到的卡片 items 索引（按分区记忆，见 HomeScreen）。 */
+    entryIndex: Int = 0,
+    /** 卡片获焦时上报其 items 索引，供 HomeScreen 按分区记住进入位置。 */
+    onCardFocusedIndex: (Int) -> Unit = {},
     /** 第一行卡片按「上」的落点：分区行当前选中 chip。 */
     firstRowUpRequester: FocusRequester,
     /** 卡片获得焦点时上报当前焦点区域，供首页 BACK 做「墙→分区→源」逐级返回。 */
@@ -177,15 +184,20 @@ internal fun HomeContent(
                     },
                     width = cellWidth,
                     coverHeight = coverHeight,
-                    // 第一张卡供分区行 DOWN 进入与详情返回恢复；冷启动入口由 HomeScreen
-                    // 统一落到分区 chip（简单行节点，比懒加载首卡更易拿到真实焦点），
-                    // 这里不再用 entryFocus 自绘假高亮，避免"看着有框、方向键却乱跳"。
-                    focusRequester = if (index == 0) firstCardRequester else null,
+                    // 仅「进入索引」那张卡挂分区行 DOWN 的落点 requester；索引随分区记忆，
+                    // 因此 BACK 回分区再 DOWN 能回到离开时的卡，而不是永远第一张。冷启动入口由
+                    // HomeScreen 统一落到分区 chip（简单行节点，比懒加载首卡更易拿到真实焦点），
+                    // 这里不用 entryFocus 自绘假高亮，避免"看着有框、方向键却乱跳"。
+                    focusRequester = if (index == entryIndex) firstCardRequester else null,
                     focusIndex = index,
                     showBadge = false,
                     onFocused = { focused ->
-                        // 区域上报已上移到内容墙容器；这里只记最后聚焦的卡，供详情返回恢复。
-                        if (focused) FocusMemory.note(item.id.toString(), index)
+                        // 区域上报已上移到内容墙容器；这里记最后聚焦的卡，供详情返回恢复，
+                        // 同时把索引回传给 HomeScreen 做「分区→墙」往返的位置记忆。
+                        if (focused) {
+                            FocusMemory.note(item.id.toString(), index)
+                            onCardFocusedIndex(index)
+                        }
                     },
                     modifier = if (index < columns) {
                         // 第一行按上确定回分区行；其余行不设，走框架默认几何导航（同列上一张）。

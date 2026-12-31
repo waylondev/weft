@@ -25,8 +25,14 @@ data class OsdFlags(
     val hasSubtitles: Boolean,
     /** 当前字幕是否开着（自绘字幕也算开）。 */
     val subtitleOn: Boolean,
-    /** 这条片源有弹幕。没有弹幕的片子不该出现弹幕开关。 */
-    val hasDanmaku: Boolean,
+    /**
+     * 当前源是否实现了弹幕能力（DanmakuProvider）。
+     *
+     * 注意这是「源支持」而不是「弹幕列表已加载」：B 站弹幕可能还在异步拉取，但开关入口
+     * 要一直在；PeerTube / Archive / A站（暂无弹幕适配器）这类源根本没有弹幕，就不该放一个
+     * 点了永远空转的「弹幕 开」假按钮——能力门控与 DanmakuProvider「不实现就缺席」一致。
+     */
+    val danmakuSupported: Boolean,
     val danmakuEnabled: Boolean,
 )
 
@@ -39,11 +45,10 @@ object PlayerOsd {
         // 摆两个按钮只占地方。遥控器侧仍保留 ← → 键，不需要按钮充当遥控器的键盘。
         add(OsdSlot.Quality)
         add(OsdSlot.Speed)
-        // 弹幕开关常驻：B 站点播几乎都有弹幕，而"弹幕还没加载出来时按钮不存在"
-        // 会让用户以为这版根本没有弹幕开关。打开时再拉一遍数据即可。
-        add(OsdSlot.DanmakuToggle)
-        // 低频设定（画面比例 / 字幕 / 弹幕样式）收进「更多」：底栏只留随时会按的项，
-        // 而且按钮数量不再随片源变化，位置固定才形成肌肉记忆。
+        // 弹幕入口只在源真的实现了弹幕能力时出现：能力相同的源之间槽位顺序固定，
+        // 不做"弹幕还没加载就先藏起来"的闪烁；无能力源直接缺席，不放假开关。
+        if (flags.danmakuSupported) add(OsdSlot.DanmakuToggle)
+        // 低频设定（画面比例 / 字幕 / 弹幕样式）收进「更多」：底栏只留随时会按的项。
         add(OsdSlot.More)
         add(OsdSlot.Exit)
     }

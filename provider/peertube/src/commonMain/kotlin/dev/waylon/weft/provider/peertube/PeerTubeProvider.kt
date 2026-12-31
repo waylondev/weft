@@ -17,6 +17,7 @@ import dev.waylon.weft.core.provider.RelatedProvider
 import dev.waylon.weft.core.provider.SearchFilter
 import dev.waylon.weft.core.provider.SearchSort
 import dev.waylon.weft.core.provider.VideoProvider
+import kotlin.concurrent.Volatile
 
 /**
  * PeerTube 源：联邦式开源视频平台，免注册、免 key、无防盗链。
@@ -34,6 +35,17 @@ class PeerTubeProvider(
 ) : VideoProvider, RelatedProvider, FilterableSearch {
 
     private val api = PeerTubeApi(http)
+
+    /**
+     * host|uuid -> 内容分类 id 的进程内缓存（copy-on-write，仅用于省一次重复请求）。
+     *
+     * 详情主体已经请求过 /videos/:uuid，related 再请求一次是重复的国外实例往返（单跳 1–2s，
+     * 串行两跳容易贴满 related 超时预算，真机弱网下相关推荐整列空）。detail() 成功时写入，
+     * related() 命中即跳过。只缓存分类这一个小整数；并发写互相覆盖最多丢一条缓存，
+     * 不可变 Map 整体替换 + volatile 可见性，不会损坏结构。
+     */
+    @Volatile
+    private var categoryCache: Map<String, Int> = emptyMap()
 
     override val id: String = ID
 
@@ -87,15 +99,36 @@ class PeerTubeProvider(
      */
     override suspend fun related(id: MediaId, limit: Int): List<MediaItem> {
         val (videoHost, uuid) = PtVideo.decode(id.value) ?: return emptyList()
-        val categoryId = runCatching { api.detail(videoHost, uuid).categoryId }.getOrNull()
-            ?: return emptyList()
+        val categoryId = categoryIdFor(videoHost, uuid) ?: return emptyList()
+        // 一屏约 10 张卡，取 14 条足够横滑余量；调用方常传 limit=30，若照拉 32 条
+        // （约 150KB）在国外实例上会明显拖慢首条相关推荐，这里统一收敛到一屏多一点。
+        val fetchCount = (limit + 2).coerceAtMost(RELATED_FETCH)
         val listing = runCatching {
-            api.listing(videoHost, SORT_TRENDING, limit + 2, 0, categoryId)
+            api.listing(videoHost, SORT_TRENDING, fetchCount, 0, categoryId)
         }.getOrNull() ?: return emptyList()
         return listing.items
             .filterNot { it.isLive || it.uuid == uuid }
             .take(limit)
             .map(::toItem)
+    }
+
+    /** 命中分类缓存直接返回；未命中才请求一次详情，成功后回填。失败/无分类返回 null 且不缓存。 */
+    private suspend fun categoryIdFor(videoHost: String, uuid: String): Int? {
+        val key = "$videoHost|$uuid"
+        categoryCache[key]?.let { return it }
+        val categoryId = runCatching { api.detail(videoHost, uuid).categoryId }.getOrNull()
+        if (categoryId != null) rememberCategory(key, categoryId)
+        return categoryId
+    }
+
+    private fun rememberCategory(key: String, categoryId: Int) {
+        // 粗粒度上限：超长会话也不让缓存无限增长；满了整体清空，下次按需重新拉。
+        val current = categoryCache
+        categoryCache = if (current.size >= CATEGORY_CACHE_MAX) {
+            mapOf(key to categoryId)
+        } else {
+            current + (key to categoryId)
+        }
     }
 
     override suspend fun search(query: String, page: Int): FeedPage =
@@ -125,6 +158,8 @@ class PeerTubeProvider(
         val (videoHost, uuid) = PtVideo.decode(id.value)
             ?: throw ProviderError.Unsupported("PeerTube 视频 id 格式应为 host|uuid：${id.value}")
         val detail = api.detail(videoHost, uuid)
+        // 详情主体已拿到分类，顺手回填，related() 不必再请求一次详情。
+        detail.categoryId?.let { rememberCategory("$videoHost|$uuid", it) }
         return MediaDetail(
             id = MediaId(this.id, id.value),
             title = detail.name,
@@ -173,6 +208,12 @@ class PeerTubeProvider(
         const val DEFAULT_HOST = "tilvids.com"
 
         private const val COUNT = 20
+
+        /** 相关推荐单次最多拉取条数：够一屏（约 10 张）加横滑余量，避免为 30 条拉整页大响应。 */
+        private const val RELATED_FETCH = 14
+
+        /** 分类缓存条目上限，超过后整体清空（仅缓存加速，清空无正确性影响）。 */
+        private const val CATEGORY_CACHE_MAX = 256
         private const val SORT_TRENDING = "-trending"
 
         /** 全量热门分区 key（沿用旧值 trending，避免任何内存态选中失效）。 */
