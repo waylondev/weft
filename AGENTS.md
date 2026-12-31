@@ -38,6 +38,7 @@
 | 编译 SDK、JDK toolchain、版本号、签名、混淆、包名后缀 | `app/android-tv/build.gradle.kts`、`AndroidManifest.xml`、[`SIGNING.md`](SIGNING.md) |
 | CI 实际跑哪些任务、JDK/SDK 版本 | `.github/workflows/ci.yml`（命令以它为准，本文件不另立一套） |
 | 产品边界、信息架构、搜索/视觉/数据口径、发布清单 | [`docs/product-principles.md`](docs/product-principles.md) |
+| 回归用例、焦点边缘场景、改动影响面必跑子集、执行记录 | [`docs/regression-matrix.md`](docs/regression-matrix.md) |
 | 一个源必须实现的接口、错误类型、能力位 | [`docs/provider-contract.md`](docs/provider-contract.md) |
 | 每个源的真实分页参数、固定榜单、已废弃端点、实测结论 | [`docs/pagination-matrix.md`](docs/pagination-matrix.md) |
 | 架构重大取舍（存储、焦点、候选降级、订阅、B站等） | [`docs/adr/`](docs/adr/) |
@@ -144,6 +145,10 @@ adb logcat -d -s AndroidRuntime:E Weft:V | tail -200
 12. **能力门控与本地统一层**：入口/按钮/模块按能力声明渲染，用不了就隐藏，不放假入口、不设登录墙、不做假数据/假赞/假登录；收藏、历史、下载、设置（条目带 `providerId`）以本地统一层为唯一事实源，云端能力只是可选适配器，不双向同步、不覆盖本地（详见产品准则第 5 节）。
 
 > 每个源接入或改动后，上述维度要能在“JVM 单测（解析/分页/状态机/迁移/合并）+ 真机冒烟 + 必要的电视专项”中被证明；并把实测分页参数、可用性与已废弃端点回写 `docs/pagination-matrix.md`、`docs/provider-contract.md` 与产品准则变更记录。
+
+### 3.4 回归用例库（每轮改动必做）
+
+每轮改动后按 [`docs/regression-matrix.md`](docs/regression-matrix.md) 第 4 节「改动影响面 → 必跑子集矩阵」选择回归范围，真机 / 电视项按其第 2、3 节执行并在第 7 节登记结果（设备、版本、通过 / 失败 / 未验、截图）。修复用户可见 bug 前，先在用例库补一条可复现用例（能自动化就同步补 JVM 单测），再改代码、同路径回归。用例库只维护操作步骤与预期行为，源能力 / 分页参数 / 风控结论仍以 `pagination-matrix.md`、`provider-contract.md` 为唯一事实源，不复制易变事实。
 
 ---
 
