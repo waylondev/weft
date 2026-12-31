@@ -312,6 +312,19 @@ private fun IconAction(
  * 焦点在 chip 间左右移动即防抖切换（[onChipFocus]），无需再按确定；上下用声明式桥接
  * 顶栏与内容墙。
  */
+/** 分区行按 DOWN 时声明式焦点桥的落点类型；[Geometry] 表示不覆盖、走框架几何导航。 */
+internal enum class ChipDownTarget { FirstCard, WallAction, Geometry }
+
+/**
+ * 分区行 DOWN 的声明式目标决策（纯函数，便于回归）：
+ * 无卡片优先状态主按钮；有卡片且墙在顶部时落首卡；深滚动时首卡已被回收，交几何导航到视口内卡片。
+ */
+internal fun chipDownTarget(wallHasContent: Boolean, wallAtTop: Boolean): ChipDownTarget = when {
+    !wallHasContent -> ChipDownTarget.WallAction
+    wallAtTop -> ChipDownTarget.FirstCard
+    else -> ChipDownTarget.Geometry
+}
+
 @Composable
 internal fun ChipRow(
     sections: List<FeedSection>,
@@ -327,6 +340,8 @@ internal fun ChipRow(
     wallActionRequester: FocusRequester,
     /** 当前墙是否已有卡片：决定 DOWN 走卡片恢复还是状态主按钮。 */
     wallHasContent: Boolean,
+    /** 墙是否停在顶部（index=0 首卡已挂载）；深滚时 DOWN 不指向已回收的首卡，交几何导航。 */
+    wallAtTop: Boolean,
     /**
      * 无卡片（加载中/错误/空态）时按 DOWN：发出统一「进入内容墙」信号，作为状态主按钮 / 首卡
      * 晚挂载时的延迟落焦兜底。注意 DOWN 事件本身不被消费，已挂载的主按钮走声明式焦点桥即时聚焦。
@@ -353,10 +368,17 @@ internal fun ChipRow(
         val verticalBridge = Modifier
             .focusProperties {
                 up = sourceRequester
-                // 有卡片：默认进第一张（深处恢复由 onKeyEvent 手动处理）；
-                // 无卡片：声明式指向错误 / 空态主按钮，按钮已挂载时框架即时聚焦；
-                // 加载中按钮尚未挂载时该目标为空，框架回退几何导航，落焦由 entrySignal 兜底。
-                down = if (wallHasContent) firstCardRequester else wallActionRequester
+                // DOWN 的声明式目标按「有无卡片 + 是否在顶部」决定；深处原位恢复由 onKeyEvent
+                // 手动处理，这里只在没有可恢复 spot 时给框架一个确定落点：
+                // - 无卡片：错误/空态主按钮（加载中尚未挂载时目标为空，框架回退几何 + entrySignal 兜底）；
+                // - 有卡片且在顶部：精确落首卡；
+                // - 有卡片但深滚：index=0 已被 LazyGrid 回收，firstCardRequester 是悬空目标，
+                //   此时不覆盖 down，交给框架几何导航到视口内最近的可见卡。
+                when (chipDownTarget(wallHasContent, wallAtTop)) {
+                    ChipDownTarget.WallAction -> down = wallActionRequester
+                    ChipDownTarget.FirstCard -> down = firstCardRequester
+                    ChipDownTarget.Geometry -> Unit
+                }
             }
             .onKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown || event.key != Key.DirectionDown) {

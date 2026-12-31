@@ -82,6 +82,10 @@ fun HomeScreen(
         groups.firstOrNull { it.first == activeSource }?.second.orEmpty()
     }
     val gridState = vm.gridState(chosenKey)
+    // 墙是否停在第一页顶部：决定分区行 DOWN 的显式焦点桥指向首卡，还是交给几何导航。
+    // 深滚动时 index=0 首卡已被 LazyGrid 回收，再把 down 固定指向它会得到悬空目标。
+    val wallAtTop = gridState.firstVisibleItemIndex == 0 &&
+        gridState.firstVisibleItemScrollOffset == 0
 
     // 「分区行 DOWN 进墙」的位置恢复不再用索引 Map：FocusMemory 已按 key+index 记录最后聚焦卡，
     // ChipRow 按 DOWN 时发 requestRestore()，由目标卡自己要回焦点（与详情返回同一条真机验证过的
@@ -219,6 +223,7 @@ fun HomeScreen(
                     firstCardRequester = firstCardRequester,
                     wallActionRequester = wallActionRequester,
                     wallHasContent = hasWallContent,
+                    wallAtTop = wallAtTop,
                     onRequestEnterWall = { entrySignal += 1 },
                     sourceRequester = sourceRequester,
                     onChipFocus = ::onChipFocus,

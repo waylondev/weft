@@ -154,9 +154,13 @@ fun WeftRoot(
             demand = { FocusMemory.requestRestore() },
             hasContentFocus = { !FocusMemory.restorePending },
         )
-        // 原卡片不在了（看过过滤把它藏掉、换了源）：别让页面停在"没有高亮"，交回入口逻辑。
+        // 原卡片不在了（看过过滤把它藏掉、换了源），或异步 requestFocus 在真机上“假成功”、
+        // 重试耗尽仍没落焦：别让页面停在“没有高亮”。这里必须连同 spot 一起清掉——只 cancelRestore
+        // 会留下 lastKey/lastIndex，分区行下一次 DOWN 仍判定 canRestoreSpot=true 而重复消费按键、
+        // 反复走注定失败的恢复（真机表现为 DOWN 没反应、要再按 BACK 重置焦点）。清掉后交回入口逻辑；
+        // 深滚动时首卡尚未挂载、入口也会落空，随后分区行 DOWN 由几何导航落到视口内可见卡片。
         if (FocusMemory.restorePending) {
-            FocusMemory.cancelRestore()
+            FocusMemory.clearSpot()
             FocusMemory.requestEntry()
         }
     }

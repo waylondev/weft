@@ -67,7 +67,8 @@ import dev.waylon.weft.ui.tv.loadMoreNearEnd
  * 本组件只负责「有数据时」的网格密度、卡片焦点与墙尾分页 / 源健康提示，不再自造状态分支。
  *
  * 焦点走 Compose 原生机制：每张 [PosterCard] 都是真实可聚焦节点，方向键由框架几何导航，
- * 聚焦项由默认最小可见滚动自动滚入视口。唯一显式焦点桥是「第一行按上」：用
+ * 滚动统一走 [WallFocusScope] 的 pivot（焦点行稳定在视口约 30%，贴底时下方仍露出下一排，
+ * 避免几何搜索找不到下一行而回退成同排横跳）。唯一显式焦点桥是「第一行按上」：用
  * [focusProperties] 声明式指向分区行当前 chip；无卡片的错误 / 空态，UP 也回到 chip。
  */
 @Composable
@@ -170,6 +171,7 @@ internal fun HomeContent(
                     onLanded = onEntryLanded,
                 )
             }
+            WallFocusScope {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
                 state = gridState,
@@ -224,6 +226,7 @@ internal fun HomeContent(
                         SourceHealthBar(names = failedSources, onRetry = onRetry)
                     }
                 }
+            }
             }
         }
 

@@ -146,6 +146,7 @@ class HomeScreenshotTest {
                         firstCardRequester = firstCardRequester,
                         wallActionRequester = remember { FocusRequester() },
                         wallHasContent = true,
+                        wallAtTop = true,
                         onRequestEnterWall = {},
                         sourceRequester = sourceRequester,
                         onChipFocus = {},
