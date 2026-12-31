@@ -108,6 +108,9 @@ class BiliProvider(
         Spec("rank_film", "影视排行", { rankAll(rid = 181) }),
         Spec("rank_game", "游戏排行", { rankAll(rid = 4) }),
         Spec("rank_knowledge", "知识排行", { rankAll(rid = 36) }),
+        // 校园学习（208）是知识区下的二级分区：公开课、四六级、考研、竞赛都归这里。
+        // ranking/v2 不认二级 rid，所以走老版分区榜；这是真分区，不是拿关键词搜索冒充。
+        Spec("rank_study", "校园学习", { regionRankAll(rid = 208) }),
         // 科技区是 B 站 AI / 数码 / 极客内容的实际归属地：B 站没有「AI」分区，
         // 排行接口按 rid 只认 188（科技）/36（知识）——想给"技术前沿"一个入口，只能开这一区。
         Spec("rank_tech", "科技排行", { rankAll(rid = 188) }),
@@ -191,11 +194,20 @@ class BiliProvider(
      *
      * 十分钟内复用同一张榜：避免重复拉整榜，也避免榜单顺序在两次请求间微调导致内容跳动。
      */
-    private suspend fun rankAll(rid: Int): List<MediaItem> {
+    private suspend fun rankAll(rid: Int): List<MediaItem> =
+        cachedRank("rank:$rid") { api.ranking(rid = rid, ps = RANK_DEPTH) }
+
+    /**
+     * 二级分区榜（校园学习 208 等）：`ranking/v2` 对这类 rid 直接回 -400，
+     * 走老版 `ranking/region`——同样是一次给整张榜、没有页码的真分区榜。
+     */
+    private suspend fun regionRankAll(rid: Int): List<MediaItem> =
+        cachedRank("region:$rid") { api.regionRanking(rid = rid, ps = RANK_DEPTH) }
+
+    private suspend fun cachedRank(key: String, fetch: suspend () -> List<BiliVideo>): List<MediaItem> {
         val now = clock()
-        val cached = rankCache[rid]?.takeIf { now - it.first < RANK_TTL_MS }?.second
-        val all = cached ?: api.ranking(rid = rid, ps = RANK_DEPTH)
-            .also { rankCache[rid] = now to it }
+        val cached = rankCache[key]?.takeIf { now - it.first < RANK_TTL_MS }?.second
+        val all = cached ?: fetch().also { rankCache[key] = now to it }
         return all.map(::toItem)
     }
 
@@ -214,8 +226,8 @@ class BiliProvider(
     /** 分区级缓存：命中的分区直接返回，只补抓缺失的分区，供上层渐进式刷新。 */
     private val sectionCache = LinkedHashMap<String, Pair<Long, FeedSection>>()
 
-    /** 榜单缓存：rid -> (抓取时刻, 整张榜)。续页反复切片同一张榜，没必要每页重拉。 */
-    private val rankCache = HashMap<Int, Pair<Long, List<BiliVideo>>>()
+    /** 榜单缓存：`rank:<rid>` / `region:<rid>` -> (抓取时刻, 整张榜)。续页反复切片同一张榜，没必要每页重拉。 */
+    private val rankCache = HashMap<String, Pair<Long, List<BiliVideo>>>()
 
     private val log = Logger.withTag("WeftBili")
 

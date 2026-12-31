@@ -183,6 +183,80 @@ fun SourcesScreen(vm: SourcesViewModel) {
             }
         }
 
+        Spacer(Modifier.height(34.dp))
+        Text("添加订阅源", style = WeftType.Title, color = WeftColors.TextPrimary)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "填 CMS 采集接口（api.php/provide/vod）或 TVBox / LibreTV 的 JSON 订阅地址。Weft 只提供解析能力，不内置、不分发任何地址与内容。",
+            style = WeftType.Body,
+            color = WeftColors.TextSecondary,
+        )
+        Spacer(Modifier.height(14.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .width(560.dp)
+                    .height(58.dp)
+                    .border(1.dp, WeftColors.Outline, RoundedCornerShape(10.dp))
+                    .background(WeftColors.Surface, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (state.subscriptionInput.isEmpty()) {
+                    Text(
+                        "https://example.com/api.php/provide/vod",
+                        style = WeftType.Mono,
+                        color = WeftColors.TextDisabled,
+                    )
+                }
+                BasicTextField(
+                    value = state.subscriptionInput,
+                    onValueChange = vm::onSubscriptionInputChange,
+                    singleLine = true,
+                    textStyle = TextStyle(color = WeftColors.TextPrimary, fontSize = 16.sp),
+                    cursorBrush = SolidColor(WeftColors.Accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { vm.addSubscription() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            WeftButton(text = "添加", icon = Icons.Rounded.Add, onClick = vm::addSubscription)
+        }
+
+        if (state.subscriptions.isNotEmpty()) {
+            Spacer(Modifier.height(18.dp))
+            state.subscriptions.forEach { subscription ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MetaChip(if (subscription.kind == "TVBOX") "JSON" else "CMS")
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        subscription.name,
+                        style = WeftType.Body,
+                        color = WeftColors.TextPrimary,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        subscription.url,
+                        style = WeftType.Mono,
+                        color = WeftColors.TextDisabled,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(16.dp))
+                    WeftButton(
+                        text = "移除",
+                        icon = Icons.Rounded.Delete,
+                        tone = ButtonTone.Ghost,
+                        onClick = { vm.removeSubscription(subscription.id) },
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+
         Spacer(Modifier.height(60.dp))
     }
 }
@@ -201,6 +275,7 @@ private val PROVIDER_BLURB = mapOf(
     "archive" to "Internet Archive · 公共领域影片",
     "peertube" to "PeerTube · 需填写实例地址",
     "playlist" to "M3U 播单 · 自建直播与片单",
+    "subscription" to "订阅源 · 自填采集接口 / TVBox 配置",
     "demo" to "演示源 · 离线样片",
 )
 

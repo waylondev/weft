@@ -35,6 +35,7 @@ include(
     ":provider:playlist",
     ":provider:bilibili",
     ":provider:peertube",
+    ":provider:subscription",
     ":ai:openai",
     ":ui:design-tokens",
     ":ui:tv-components",
