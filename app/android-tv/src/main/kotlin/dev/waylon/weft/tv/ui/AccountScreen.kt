@@ -20,7 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -336,7 +336,7 @@ private fun LoggedInPanel(state: AccountViewModel.UiState, onLogout: () -> Unit)
             Spacer(Modifier.width(20.dp))
             WeftButton(
                 text = "退出登录",
-                icon = Icons.Rounded.Logout,
+                icon = Icons.AutoMirrored.Rounded.Logout,
                 tone = ButtonTone.Ghost,
                 onClick = onLogout,
                 focusRequester = logoutFocus,

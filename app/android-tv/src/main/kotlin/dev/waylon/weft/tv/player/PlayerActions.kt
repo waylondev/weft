@@ -5,7 +5,7 @@
 package dev.waylon.weft.tv.player
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Comment
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Pause
@@ -37,7 +37,7 @@ internal fun osdActions(
         OsdSlot.Speed -> Icons.Rounded.Speed
         OsdSlot.DanmakuToggle -> Icons.Rounded.Comment
         OsdSlot.More -> Icons.Rounded.Tune
-        OsdSlot.Exit -> Icons.Rounded.ArrowBack
+        OsdSlot.Exit -> Icons.AutoMirrored.Rounded.ArrowBack
     }
     OsdAction(
         icon = icon,

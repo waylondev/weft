@@ -18,7 +18,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -120,7 +120,7 @@ fun AiScreen(vm: AiViewModel, onBack: () -> Unit = {}) {
                 onClick = vm::test,
                 tone = ButtonTone.Ghost,
             )
-            WeftButton(text = "返回", icon = Icons.Rounded.ArrowBack, tone = ButtonTone.Ghost, onClick = onBack)
+            WeftButton(text = "返回", icon = Icons.AutoMirrored.Rounded.ArrowBack, tone = ButtonTone.Ghost, onClick = onBack)
         }
 
         Spacer(Modifier.height(16.dp))
