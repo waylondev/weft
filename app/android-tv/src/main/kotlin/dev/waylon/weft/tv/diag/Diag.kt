@@ -59,7 +59,9 @@ object Diag {
     @Volatile var lastExportPath: String? = null
 
     fun log(tag: String, message: String) {
-        val line = "${clock.format(Date())} [$tag] $message"
+        // 入环前统一脱敏：事件环同时供屏幕报告、文件导出与 8388 端口读取。
+        val safe = DiagRedact.redact(message)
+        val line = "${clock.format(Date())} [$tag] $safe"
         synchronized(lock) {
             if (events.size >= MAX_EVENTS) events.removeFirst()
             events.addLast(line)
@@ -124,7 +126,7 @@ object Diag {
     }
 
     fun noteError(message: String) {
-        lastError = message
+        lastError = DiagRedact.redact(message)
         log("error", message)
     }
 
