@@ -79,13 +79,25 @@ class HomeScreenshotTest {
         rule.setContent {
             WeftTheme {
                 Column(Modifier.fillMaxSize().background(WeftColors.Void)) {
-                    HomeTopBar(onSearch = {}, onMine = {}, onSettings = {}, compact = false)
+                    val sourceRequester = remember { FocusRequester() }
+                    val searchRequester = remember { FocusRequester() }
+                    val chipRequester = remember { FocusRequester() }
+                    val firstCardRequester = remember { FocusRequester() }
+                    val firstRowUpRequester = remember { FocusRequester() }
+                    HomeTopBar(
+                        onSearch = {}, onMine = {}, onSettings = {}, compact = false,
+                        sourceRequester = sourceRequester,
+                        searchRequester = searchRequester,
+                        chipRequester = chipRequester,
+                        onZone = {},
+                    )
                     HomeContent(
                         section = section("recommend", "推荐", 12),
                         onOpen = {},
                         gridState = rememberLazyGridState(),
-                        entryRequester = null,
-                        wallRequester = remember { FocusRequester() },
+                        firstCardRequester = firstCardRequester,
+                        firstRowUpRequester = firstRowUpRequester,
+                        onZone = {},
                         loadingMore = false,
                         onLoadMore = {},
                         error = null,
@@ -109,20 +121,37 @@ class HomeScreenshotTest {
         rule.setContent {
             WeftTheme {
                 Column(Modifier.fillMaxSize().background(WeftColors.Void)) {
-                    HomeTopBar(onSearch = {}, onMine = {}, onSettings = {}, compact = false)
+                    val sourceRequester = remember { FocusRequester() }
+                    val searchRequester = remember { FocusRequester() }
+                    val chipRequester = remember { FocusRequester() }
+                    val firstCardRequester = remember { FocusRequester() }
+                    val firstRowUpRequester = remember { FocusRequester() }
+                    HomeTopBar(
+                        onSearch = {}, onMine = {}, onSettings = {}, compact = false,
+                        sourceRequester = sourceRequester,
+                        searchRequester = searchRequester,
+                        chipRequester = chipRequester,
+                        onZone = {},
+                    )
                     ChipRow(
                         sections = chips.map { FeedSection(key = it.first, title = it.second, items = emptyList()) },
                         selectedKey = "影视",
                         onSelect = {},
                         onMore = {},
                         compact = false,
+                        chipRequester = chipRequester,
+                        firstCardRequester = firstCardRequester,
+                        sourceRequester = sourceRequester,
+                        onChipFocus = {},
+                        onZone = {},
                     )
                     HomeContent(
                         section = section("rank_film", "影视", 12),
                         onOpen = {},
                         gridState = rememberLazyGridState(),
-                        entryRequester = null,
-                        wallRequester = remember { FocusRequester() },
+                        firstCardRequester = firstCardRequester,
+                        firstRowUpRequester = firstRowUpRequester,
+                        onZone = {},
                         loadingMore = false,
                         onLoadMore = {},
                         error = null,
