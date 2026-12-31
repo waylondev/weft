@@ -25,7 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Comment
+import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.outlined.ThumbUp
@@ -398,7 +398,7 @@ fun DetailScreen(
                         if (state.commentsSupported) {
                             WeftButton(
                                 text = "评论",
-                                icon = Icons.Rounded.Comment,
+                                icon = Icons.AutoMirrored.Rounded.Comment,
                                 tone = ButtonTone.Ghost,
                                 modifier = actionDownModifier,
                                 onClick = { onOpenComments(detail.title) },
