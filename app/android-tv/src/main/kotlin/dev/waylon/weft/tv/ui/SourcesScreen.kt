@@ -300,9 +300,11 @@ private val CAPABILITY_LABEL = mapOf(
 /**
  * 开关外观：纯展示、不单独抢焦点。整行 [FocusableSurface] 已可点击切换，
  * 再放一个可聚焦 Switch 会造成一行两个焦点、遥控器焦点链混乱。
+ *
+ * 源管理的 ProviderRow 与设置页的布尔开关行共用同一外观，保证全站开关一致。
  */
 @Composable
-private fun SwitchVisual(enabled: Boolean) {
+internal fun SwitchVisual(enabled: Boolean) {
     Box(
         modifier = Modifier
             .width(52.dp)
@@ -318,6 +320,28 @@ private fun SwitchVisual(enabled: Boolean) {
                 .clip(CircleShape)
                 .background(if (enabled) WeftColors.Accent else WeftColors.TextSecondary),
         )
+    }
+}
+
+/**
+ * 开关行右侧的统一尾部：状态文字 + [SwitchVisual]。
+ * 仅作展示，整行 [FocusableSurface] 负责点击 / 遥控确认，避免一行两个焦点。
+ * 源管理用「已启用/已关闭」，设置页布尔项用「已开启/已关闭」，外观与间距保持一致。
+ */
+@Composable
+internal fun SwitchStatusTrailing(
+    enabled: Boolean,
+    enabledText: String = "已开启",
+    disabledText: String = "已关闭",
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = if (enabled) enabledText else disabledText,
+            style = WeftType.Label,
+            color = if (enabled) WeftColors.Accent else WeftColors.TextSecondary,
+        )
+        Spacer(Modifier.width(12.dp))
+        SwitchVisual(enabled)
     }
 }
 
@@ -365,13 +389,7 @@ private fun ProviderRow(
                 }
             }
             Spacer(Modifier.width(18.dp))
-            Text(
-                text = if (enabled) "已启用" else "已关闭",
-                style = WeftType.Label,
-                color = if (enabled) WeftColors.Accent else WeftColors.TextSecondary,
-            )
-            Spacer(Modifier.width(12.dp))
-            SwitchVisual(enabled)
+            SwitchStatusTrailing(enabled, enabledText = "已启用", disabledText = "已关闭")
         }
     }
 }

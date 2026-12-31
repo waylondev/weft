@@ -67,14 +67,14 @@ fun SettingsScreen(
         Spacer(Modifier.height(14.dp))
         SettingRow(
             title = "自动连播",
-            value = if (settings.autoplayNext) "开" else "关",
             onClick = vm::toggleAutoplay,
+            trailing = { SwitchStatusTrailing(settings.autoplayNext) },
         )
         Spacer(Modifier.height(14.dp))
         SettingRow(
             title = "弹幕",
-            value = if (settings.danmakuEnabled) "开" else "关",
             onClick = vm::toggleDanmaku,
+            trailing = { SwitchStatusTrailing(settings.danmakuEnabled) },
         )
 
         Spacer(Modifier.height(34.dp))
@@ -123,10 +123,11 @@ fun SettingsScreen(
 @Composable
 private fun SettingRow(
     title: String,
-    value: String,
     onClick: () -> Unit,
+    value: String? = null,
     entryFocus: Boolean = false,
     focusRequester: FocusRequester? = null,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     FocusableSurface(
         onClick = onClick,
@@ -147,7 +148,15 @@ private fun SettingRow(
         ) {
             Text(title, style = WeftType.Title.copy(fontSize = 20.sp), color = WeftColors.TextPrimary)
             Spacer(Modifier.weight(1f))
-            Text(value, style = WeftType.Label.copy(fontSize = 16.sp), color = WeftColors.Accent)
+            if (trailing != null) {
+                trailing()
+            } else {
+                Text(
+                    text = value.orEmpty(),
+                    style = WeftType.Label.copy(fontSize = 16.sp),
+                    color = WeftColors.Accent,
+                )
+            }
         }
     }
 }
