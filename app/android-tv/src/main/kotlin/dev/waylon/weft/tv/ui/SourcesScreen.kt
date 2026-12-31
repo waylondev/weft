@@ -277,7 +277,7 @@ private val PROVIDER_BLURB = mapOf(
     "bili" to "哔哩哔哩 · 分区、搜索、弹幕、直播",
     "acfun" to "A站 · 分区、搜索、弹幕",
     "archive" to "Internet Archive · 公共领域影片",
-    "peertube" to "PeerTube · 需填写实例地址",
+    "peertube" to "PeerTube · 独立创作者视频 · 科技 / 教育 / 纪录片",
     "playlist" to "M3U 播单 · 自建直播与片单",
     "subscription" to "订阅源 · 自填采集接口 / TVBox 配置",
     "demo" to "演示源 · 离线样片",

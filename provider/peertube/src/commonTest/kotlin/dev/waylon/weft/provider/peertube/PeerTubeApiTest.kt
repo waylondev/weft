@@ -26,6 +26,7 @@ class PeerTubeApiTest {
         assertEquals(listOf("tilvids.com", "framatube.org"), videos.map { it.host })
         assertEquals("https://tilvids.com/lazy-static/thumbnails/a.jpg", videos.first().thumbnailUrl)
         assertEquals(2024, videos.first().year)
+        assertEquals("2024-03-01T00:00:00.000Z", videos.first().publishedAt)
         assertEquals("Chan A", videos.first().channel)
         // 第二个缺 thumbnailPath/duration，不能因此丢掉整条
         assertEquals("B", videos[1].name)
@@ -88,6 +89,7 @@ class PeerTubeApiTest {
             durationSec = null,
             views = null,
             year = null,
+            publishedAt = null,
             isLive = false,
         )
         assertEquals("framatube.org|abc-123", video.mediaValue)

@@ -20,6 +20,8 @@ internal data class PtVideo(
     val durationSec: Int?,
     val views: Long?,
     val year: Int?,
+    /** 上游完整发布时间（ISO-8601）；[year] 只取了前四位，卡片要显示到日时用原值。 */
+    val publishedAt: String?,
     val isLive: Boolean,
 ) {
     /** 编码成 MediaId.value：`host|uuid`。解析时按第一个 `|` 切开即可。 */
@@ -101,6 +103,7 @@ internal class PeerTubeApi(private val http: WeftHttp) {
                     thumbnailUrl = obj.scalar("thumbnailPath")?.let { "https://$host$it" },
                     durationSec = obj.scalar("duration")?.toIntOrNull(),
                     views = obj.scalar("views")?.toLongOrNull(),
+                    publishedAt = obj.scalar("publishedAt"),
                     year = obj.scalar("publishedAt")?.take(4)?.toIntOrNull(),
                     isLive = obj.scalar("isLive") == "true",
                 )

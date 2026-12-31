@@ -93,10 +93,14 @@ class PeerTubeProvider(
     private fun toItem(video: PtVideo) = MediaItem(
         id = MediaId(this.id, video.mediaValue),
         title = video.name,
-        subtitle = video.channel,
+        // 频道是作者而不是分集名：放 author 才会进卡片的「作者 · 日期」，
+        // 放进 subtitle 会被 composeTitle 误当成集名拼到播放标题后面。
+        author = video.channel,
         posterUrl = video.thumbnailUrl,
         backdropUrl = video.thumbnailUrl,
         year = video.year,
+        publishedAt = video.publishedAt,
+        views = video.views,
         badge = "PeerTube",
         durationMs = video.durationSec?.times(1000L),
     )

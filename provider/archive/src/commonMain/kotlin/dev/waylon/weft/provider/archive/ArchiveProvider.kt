@@ -91,7 +91,9 @@ class ArchiveProvider(
     private fun toItem(doc: ArchiveDoc) = MediaItem(
         id = MediaId(this.id, doc.identifier),
         title = doc.title,
-        subtitle = doc.year?.toString() ?: doc.creator,
+        // 年份 / 创作者是结构化元信息，不是分集名：分别进 year / author，
+        // 否则卡片会退化成「年份 · 年份」，播放标题也会被拼上年份或作者。
+        author = doc.creator,
         posterUrl = ArchiveApi.posterUrl(doc.identifier),
         backdropUrl = ArchiveApi.posterUrl(doc.identifier),
         year = doc.year,
