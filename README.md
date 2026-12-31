@@ -1,3 +1,5 @@
+<img src="docs/img/weft-icon-512.png" width="72" height="72" alt="Weft logo" />
+
 # Weft
 
 **把多个视频源织进一块屏幕。** 电视优先的 Android 播放器：薄宿主 + 可插拔 Provider，

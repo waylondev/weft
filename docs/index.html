@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Weft — 把多个视频源，织进一块屏幕</title>
 <meta name="description" content="Weft 是电视优先的 Android 多源播放器：源是插件（一个模块 + 一行注册），遥控器焦点链路显式写死，数据全部留在本机，AI 只把人话翻成检索词。同一份 APK 电视与手机通用。" />
-<meta name="theme-color" content="#06070a" />
+<meta name="theme-color" content="#07080A" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="Weft" />
 <meta property="og:locale" content="zh_CN" />
@@ -13,13 +13,17 @@
 <meta property="og:title" content="Weft — 把多个视频源，织进一块屏幕" />
 <meta property="og:description" content="电视优先的 Android 多源播放器：源是插件、遥控器优先、本地优先、AI 只做翻译。44 秒看完真实界面。" />
 <!-- 分享卡片必须有绝对地址 + 位图：webp 与相对路径在微信 / X / Discord 上经常抓不到图 -->
-<meta property="og:image" content="https://waylondev.github.io/weft/img/social-preview.jpg" />
+<meta property="og:image" content="https://waylondev.github.io/weft/img/og-cover.jpg" />
 <meta property="og:image:width" content="1280" />
 <meta property="og:image:height" content="640" />
-<meta property="og:image:alt" content="Weft 首页：源切换、推荐 / 热门分区行与一屏内容墙" />
+<meta property="og:image:alt" content="Weft 品牌标识：织格播放，把多个视频源织进一块屏幕" />
 <meta name="twitter:card" content="summary_large_image" />
-<meta name="twitter:image" content="https://waylondev.github.io/weft/img/social-preview.jpg" />
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2306070A'/%3E%3Ctext x='32' y='44' font-size='34' font-family='monospace' fill='%235BE0BE' text-anchor='middle'%3EW%3C/text%3E%3C/svg%3E" />
+<meta name="twitter:image" content="https://waylondev.github.io/weft/img/og-cover.jpg" />
+<link rel="icon" type="image/svg+xml" href="img/favicon.svg" />
+<link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png" />
+<link rel="icon" type="image/png" sizes="16x16" href="img/favicon-16.png" />
+<link rel="icon" type="image/x-icon" href="img/favicon.ico" />
+<link rel="apple-touch-icon" href="img/apple-touch-icon-180.png" />
 
 <style>
   :root {
@@ -112,6 +116,11 @@
     font-size: 16px;
     display: grid;
     place-items: center;
+  }
+
+  img.logo-mark {
+    object-fit: cover;
+    background: transparent;
   }
 
   .bar nav {
@@ -625,7 +634,7 @@
 <body>
 <header>
   <div class="bar">
-    <a class="logo" href="#top"><span class="logo-mark">W</span> weft</a>
+    <a class="logo" href="#top"><img class="logo-mark" src="img/weft-icon-512.png" alt="" width="30" height="30" /> weft</a>
     <nav>
       <a href="#demo">演示</a>
       <a href="#why">差异</a>

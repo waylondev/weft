@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="weft woven play mark">
+  <title>weft woven play mark</title>
+    <rect x="16" y="16" width="96" height="96" rx="24" fill="#121A1C" stroke="#2FB99C" stroke-width="2"/>
+    <rect x="22" y="30" width="84" height="10" rx="5" fill="#2FB99C"/>
+    <rect x="22" y="88" width="84" height="10" rx="5" fill="#2FB99C"/>
+    <rect x="30" y="22" width="10" height="84" rx="5" fill="#5BE0BE"/>
+    <rect x="88" y="22" width="10" height="84" rx="5" fill="#5BE0BE"/>
+    <rect x="30" y="30" width="10" height="10" rx="0" fill="#2FB99C"/>
+    <rect x="88" y="88" width="10" height="10" rx="0" fill="#2FB99C"/>
+    <polygon points="49,42 49,86 81,64" fill="#FFFFFF"/>
+</svg>

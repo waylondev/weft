@@ -1,3 +1,5 @@
+<img src="docs/img/weft-icon-512.png" width="72" height="72" alt="Weft logo" />
+
 # Weft
 
 **Weaving many video sources into one screen.** A TV-first Android player: a thin host plus

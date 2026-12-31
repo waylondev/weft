@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="weft app icon layer"><rect width="128" height="128" fill="#07080A"/><g transform="translate(64 64) scale(1.285714) translate(-64.000000 -64.000000)"><title xmlns="http://www.w3.org/2000/svg">weft woven play mark</title>
+    <rect xmlns="http://www.w3.org/2000/svg" x="22" y="30" width="84" height="10" rx="5" fill="#2FB99C" />
+    <rect xmlns="http://www.w3.org/2000/svg" x="22" y="88" width="84" height="10" rx="5" fill="#2FB99C" />
+    <rect xmlns="http://www.w3.org/2000/svg" x="30" y="22" width="10" height="84" rx="5" fill="#5BE0BE" />
+    <rect xmlns="http://www.w3.org/2000/svg" x="88" y="22" width="10" height="84" rx="5" fill="#5BE0BE" />
+    <rect xmlns="http://www.w3.org/2000/svg" x="30" y="30" width="10" height="10" rx="0" fill="#2FB99C" />
+    <rect xmlns="http://www.w3.org/2000/svg" x="88" y="88" width="10" height="10" rx="0" fill="#2FB99C" />
+    <polygon xmlns="http://www.w3.org/2000/svg" points="49,42 49,86 81,64" fill="#FFFFFF" />
+</g></svg>

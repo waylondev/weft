@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="96" viewBox="0 0 320 96" role="img" aria-label="weft wordmark">
+  <title>weft wordmark</title>
+  <g transform="translate(30 0)" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M28 36 L43 70 L59 48 L75 70 L90 36"/>
+    <path d="M146 52 H108 C108 40 116 33 127 33 C138 33 146 41 146 52 C146 63 138 70 127 70 C118 70 111 65 108 58"/>
+    <path d="M174 70 V39 C174 30 180 24 189 24 H195"/>
+    <path d="M161 43 H190"/>
+    <path d="M220 27 V59 C220 66 224 70 231 70 H237"/>
+    <path d="M207 43 H234"/>
+  </g>
+</svg>
