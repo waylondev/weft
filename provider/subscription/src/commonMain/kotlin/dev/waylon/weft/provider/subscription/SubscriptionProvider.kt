@@ -15,6 +15,9 @@ import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.network.WeftHttp
 import dev.waylon.weft.core.provider.VideoProvider
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -36,7 +39,7 @@ class SubscriptionProvider(
 
     private val api = CmsApi(http)
 
-    private data class Expanded(val sources: List<CmsSource>, val at: Long)
+    private data class Expanded(val merged: MergedSources, val at: Long)
 
     private val expanded = mutableMapOf<String, Expanded>()
 
@@ -71,17 +74,18 @@ class SubscriptionProvider(
 
     override suspend fun search(query: String, page: Int): FeedPage {
         val keyword = query.trim()
-        if (keyword.length < 2) return FeedPage(emptyList())
+        // 跨站聚合没有可靠游标，搜索只给单批；page>1 直接空，不把同一页码广播给各站伪造翻页。
+        if (keyword.length < 2 || page > 1) return FeedPage(emptyList())
         val configs = subscriptions().filter { it.enabled }
         if (configs.isEmpty()) return FeedPage(emptyList())
         val hits = mutableListOf<MediaItem>()
         val seen = mutableSetOf<String>()
         configs.forEach { config ->
-            val sources = runCatching { sourcesOf(config) }.getOrElse { emptyList() }
-            sources.forEach { source ->
+            val merged = runCatching { sourcesOf(config) }.getOrNull() ?: return@forEach
+            merged.sources.forEach { source ->
                 // 每个站点单独限时：一个连不上的采集接口不能把整次搜索拖成"没有找到"。
                 val result = withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
-                    runCatching { api.search(source, keyword, page) }.getOrNull()
+                    runCatching { api.search(source, keyword, 1) }.getOrNull()
                 }
                 result?.items?.forEach { item ->
                     if (seen.add("${source.key}|${item.id}")) {
@@ -141,48 +145,136 @@ class SubscriptionProvider(
     }
 
     private suspend fun list(config: SubscriptionRef, page: Int): FeedPage {
-        val sources = sourcesOf(config)
+        val merged = sourcesOf(config)
+        val sources = merged.sources
         if (sources.isEmpty()) {
-            throw ProviderError.NotFound("这条订阅里没有可用的采集接口")
+            throw ProviderError.NotFound(emptyMessage(merged))
         }
+        // 直连单个 CMS 采集接口：上游有真实分页（pagecount / 满页启发式），保留翻页。
+        if (config.kind == SubscriptionKind.CMS) {
+            return listCms(config, sources.first(), page)
+        }
+        // TVBox 订阅是多站聚合：各站页码口径不同、没有跨站游标，首版诚实单批到底。
+        return listAggregated(config, sources, page)
+    }
+
+    private suspend fun listCms(config: SubscriptionRef, source: CmsSource, page: Int): FeedPage {
+        val result = withTimeoutOrNull(LIST_TIMEOUT_MS) {
+            runCatching { api.list(source, page, limit = PAGE_SIZE) }.getOrNull()
+        } ?: throw ProviderError.Network("采集接口超时或不可用：${source.name}")
+        val seen = HashSet<String>()
+        val items = result.items.mapNotNull { item ->
+            if (seen.add("${source.key}|${item.id}")) item.toCard(config.id, source) else null
+        }
+        val pageSize = result.limit.takeIf { it > 0 } ?: PAGE_SIZE
+        val nextPage = CmsApi.cmsNextPage(page, result.pageCount, result.items.size, pageSize)
+        return FeedPage(items = items, nextPage = nextPage)
+    }
+
+    private suspend fun listAggregated(
+        config: SubscriptionRef,
+        sources: List<CmsSource>,
+        page: Int,
+    ): FeedPage {
+        // 跨站聚合不伪造分页：第 2 页起直接空，nextPage 恒为 null（公共层据此判底）。
+        if (page > 1) return FeedPage(emptyList())
         val items = mutableListOf<MediaItem>()
-        val seen = mutableSetOf<String>()
+        val seen = HashSet<String>()
         // TVBox 订阅里动辄几十个站点，一页全拉就是几十个请求；按站点顺序取前几个，
         // 凑够一页就停——"内容够看"比"一次全拉"重要。
         for (source in sources) {
             if (items.size >= PAGE_SIZE) break
             val result = withTimeoutOrNull(LIST_TIMEOUT_MS) {
-                runCatching { api.list(source, page) }.getOrNull()
+                runCatching { api.list(source, 1, limit = PAGE_SIZE) }.getOrNull()
             } ?: continue
             result.items.forEach { item ->
                 if (seen.add("${source.key}|${item.id}")) items += item.toCard(config.id, source)
             }
         }
-        val hasMore = items.size >= PAGE_SIZE
-        return FeedPage(items = items.take(PAGE_SIZE), nextPage = if (hasMore) page + 1 else null)
+        return FeedPage(items = items.take(PAGE_SIZE), nextPage = null)
+    }
+
+    private fun emptyMessage(merged: MergedSources): String {
+        val s = merged.skipped
+        val parts = mutableListOf<String>()
+        if (s.jsPython > 0) parts += "${s.jsPython} 个 JS/Python 爬虫站点（不下载、不执行）"
+        if (s.xml > 0) parts += "${s.xml} 个 XML 格式站点（当前仅支持 CMS JSON）"
+        if (s.disabled > 0) parts += "${s.disabled} 个已停用站点"
+        if (s.invalid > 0) parts += "${s.invalid} 个无效或不支持的地址"
+        if (merged.failedRepos > 0) parts += "${merged.failedRepos} 个子订阅仓拉取失败"
+        return if (parts.isEmpty()) {
+            "这条订阅里没有可用的采集接口"
+        } else {
+            "这条订阅里没有可播放的 CMS JSON 站点（已跳过：${parts.joinToString("、")}）。" +
+                "可在订阅配置中改用 CMS JSON 采集接口。"
+        }
     }
 
     private suspend fun configOf(configId: String): SubscriptionRef =
         subscriptions().firstOrNull { it.id == configId } ?: throw ProviderError.NotFound("订阅已删除")
 
-    /** 把一个订阅展开成采集接口清单。CMS 直接就是一条；TVBox 需要拉一次配置，缓存半小时。 */
-    private suspend fun sourcesOf(config: SubscriptionRef): List<CmsSource> {
+    /**
+     * 把一个订阅展开成采集接口清单与跳过统计。
+     *
+     * - CMS 直连：本身就是一条采集接口；
+     * - TVBox JSON：拉根配置，展开内联 `sites[]` 与顶层 `urls[]` 子仓（子仓只再展开一层，
+     *   并发拉取、单个失败不影响其它仓），合并时给站点生成全局唯一 key；结果缓存半小时。
+     */
+    private suspend fun sourcesOf(config: SubscriptionRef): MergedSources {
         if (config.kind == SubscriptionKind.CMS) {
-            return listOf(CmsSource(key = config.id, name = config.name, api = config.url))
+            return MergedSources(
+                sources = listOf(CmsSource(key = config.id, name = config.name, api = config.url)),
+                skipped = SubscriptionSkipped(),
+                failedRepos = 0,
+            )
         }
         val cached = expanded[config.id]
-        if (cached != null && clock() - cached.at < CONFIG_TTL_MS) return cached.sources
-        val body = http.getText(config.url, timeoutMs = 12_000)
-        val parsed = CmsApi.parseSubscription(body)
-        expanded[config.id] = Expanded(parsed, clock())
-        return parsed
+        if (cached != null && clock() - cached.at < CONFIG_TTL_MS) return cached.merged
+
+        val body = http.getText(config.url, timeoutMs = CONFIG_TIMEOUT_MS)
+        val root = SubscriptionParse.parse(body)
+
+        // 后缀误判兜底：被标成 TVBox、实际返回单个 CMS 采集响应（含 list 数组）。
+        if (root.isEmpty && SubscriptionParse.looksLikeCmsList(body)) {
+            val single = MergedSources(
+                sources = listOf(CmsSource(key = config.id, name = config.name, api = config.url)),
+                skipped = SubscriptionSkipped(),
+                failedRepos = 0,
+            )
+            expanded[config.id] = Expanded(single, clock())
+            return single
+        }
+
+        val repos = mutableListOf(RepoSites(SubscriptionParse.repoToken(config.id), root))
+        val childUrls = root.childUrls.filter { it != config.url }.distinct()
+        if (childUrls.isNotEmpty()) {
+            val children = coroutineScope {
+                childUrls.map { url ->
+                    async {
+                        val parsed = withTimeoutOrNull(CHILD_TIMEOUT_MS) {
+                            runCatching {
+                                SubscriptionParse.parse(
+                                    http.getText(url, timeoutMs = CHILD_TIMEOUT_MS),
+                                )
+                            }.getOrNull()
+                        }
+                        RepoSites(SubscriptionParse.childRepoToken(url), parsed)
+                    }
+                }.awaitAll()
+            }
+            repos += children
+        }
+
+        val merged = SubscriptionParse.mergeSources(repos)
+        expanded[config.id] = Expanded(merged, clock())
+        return merged
     }
 
     private suspend fun sourceOf(config: SubscriptionRef, siteKey: String): CmsSource {
-        val sources = sourcesOf(config)
+        val sources = sourcesOf(config).sources
+        // 站点已随订阅更新消失时明确报错，不静默回退到第一个站（那会播错内容）。
         return sources.firstOrNull { it.key == siteKey }
-            ?: sources.firstOrNull()
-            ?: throw ProviderError.NotFound("订阅里没有可用的采集接口")
+            ?: throw ProviderError.NotFound("该站点已不在当前订阅中，可能订阅已更新，请返回重新进入")
     }
 
     private fun VodItem.toCard(configId: String, source: CmsSource) = MediaItem(
@@ -225,6 +317,8 @@ class SubscriptionProvider(
         private const val MAX_SEARCH_ITEMS = 40
         private const val LIST_TIMEOUT_MS = 6_000L
         private const val SEARCH_TIMEOUT_MS = 4_000L
+        private const val CONFIG_TIMEOUT_MS = 12_000L
+        private const val CHILD_TIMEOUT_MS = 8_000L
         private const val CONFIG_TTL_MS = 30 * 60 * 1000L
     }
 }

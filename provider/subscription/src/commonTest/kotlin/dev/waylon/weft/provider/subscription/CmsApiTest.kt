@@ -94,18 +94,6 @@ class CmsApiTest {
         )
     }
 
-    @Test
-    fun `TVBox 订阅只保留 CMS 类站点`() {
-        val body = """
-            {"sites":[
-              {"key":"a","name":"站点甲","type":0,"api":"https://a.example.com/api.php/provide/vod"},
-              {"key":"b","name":"站点乙","type":1,"api":"csp_AppYsV2","disabled":0},
-              {"key":"c","name":"站点丙","type":0,"api":"https://c.example.com/api.php/provide/vod","disabled":1}
-            ]}
-        """.trimIndent()
-        val sources = CmsApi.parseSubscription(body)
-        assertEquals(1, sources.size)
-        assertEquals("a", sources[0].key)
-        assertEquals("站点甲", sources[0].name)
-    }
+    // TVBox / 多仓订阅解析（顶层 urls、type 分流、全局 sourceKey、多仓合并、分页决策）
+    // 见 SubscriptionParseTest。
 }

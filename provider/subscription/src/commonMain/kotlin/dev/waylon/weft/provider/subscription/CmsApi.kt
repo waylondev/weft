@@ -23,6 +23,8 @@ internal data class VodPage(
     val items: List<VodItem>,
     val page: Int,
     val pageCount: Int,
+    /** 服务端回显的每页条数（苹果CMS 的 `limit` 字段）；缺失为 0，分页启发式据此判断是否满页。 */
+    val limit: Int = 0,
 )
 
 internal data class VodEpisode(
@@ -61,12 +63,18 @@ internal data class VodDetail(
  */
 internal class CmsApi(private val http: WeftHttp) {
 
-    suspend fun list(source: CmsSource, page: Int, typeId: String? = null): VodPage {
+    suspend fun list(
+        source: CmsSource,
+        page: Int,
+        typeId: String? = null,
+        limit: Int? = null,
+    ): VodPage {
         val url = buildUrl(
             source.api,
             buildList {
                 add("ac" to "videolist")
                 add("pg" to page.toString())
+                if (limit != null && limit > 0) add("limit" to limit.toString())
                 if (!typeId.isNullOrBlank()) add("t" to typeId)
             },
         )
@@ -133,6 +141,7 @@ internal class CmsApi(private val http: WeftHttp) {
         }
 
         private const val HEX = "0123456789ABCDEF"
+        internal const val DEFAULT_PAGE_SIZE = 24
 
         internal fun parseList(body: String): VodPage {
             val root = rootOrNull(body) ?: throw ProviderError.UpstreamChanged("采集接口返回的不是 JSON")
@@ -151,7 +160,8 @@ internal class CmsApi(private val http: WeftHttp) {
             }.orEmpty()
             val page = root["page"]?.toString()?.trim('"')?.toIntOrNull() ?: 1
             val pageCount = root["pagecount"]?.toString()?.trim('"')?.toIntOrNull() ?: 0
-            return VodPage(items = list, page = page, pageCount = pageCount)
+            val limit = root.int("limit") ?: 0
+            return VodPage(items = list, page = page, pageCount = pageCount, limit = limit)
         }
 
         internal fun parseDetail(body: String, fallbackId: String): VodDetail {
@@ -198,23 +208,25 @@ internal class CmsApi(private val http: WeftHttp) {
                 }
             }
 
-        /** TVBox / LibreTV 订阅：只认 `sites[].api` 里的 CMS 接口，其余（爬虫/spider）一律跳过。 */
-        internal fun parseSubscription(body: String): List<CmsSource> {
-            val root = rootOrNull(body) ?: return emptyList()
-            val sites = (root["sites"] as? JsonArray).orEmpty()
-            return sites.mapNotNull { item ->
-                val obj = item as? JsonObject ?: return@mapNotNull null
-                if (obj.str("disabled") in setOf("1", "true")) return@mapNotNull null
-                val api = obj.str("api") ?: return@mapNotNull null
-                if (!api.startsWith("http")) return@mapNotNull null
-                if (!api.contains("api.php") && !api.contains("provide/vod")) return@mapNotNull null
-                val name = obj.str("name") ?: obj.str("key") ?: return@mapNotNull null
-                val key = obj.str("key") ?: name
-                CmsSource(key = key, name = name, api = api)
-            }
+        /**
+         * CMS 单站分页是否还有下一页（纯决策，便于单测）。
+         *
+         * 优先信任服务端 `pagecount`；它缺失时（部分老采集站不回总页数），
+         * 只有「本页确实取满服务端页大小」才试探下一页，空页 / 短页立即判底，
+         * 避免把同一批数据重复拼接或无限翻空页。
+         */
+        internal fun cmsNextPage(
+            page: Int,
+            pageCount: Int,
+            returned: Int,
+            pageSize: Int,
+        ): Int? {
+            if (pageCount > 0) return if (page < pageCount) page + 1 else null
+            val size = pageSize.takeIf { it > 0 } ?: DEFAULT_PAGE_SIZE
+            return if (returned > 0 && returned >= size) page + 1 else null
         }
 
-        private fun rootOrNull(body: String): JsonObject? = try {
+        internal fun rootOrNull(body: String): JsonObject? = try {
             Json.parseToJsonElement(body.trim().removePrefix("\uFEFF")) as? JsonObject
         } catch (e: Exception) {
             null
@@ -228,5 +240,8 @@ internal fun JsonObject.str(name: String): String? {
     val value = primitive.contentOrNull?.trim().orEmpty()
     return value.ifBlank { null }
 }
+
+internal fun JsonObject.int(name: String): Int? =
+    (this[name] as? JsonPrimitive)?.contentOrNull?.trim()?.toIntOrNull()
 
 private fun String.stripTags(): String = replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim()
