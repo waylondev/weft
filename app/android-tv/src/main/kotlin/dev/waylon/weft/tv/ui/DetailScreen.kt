@@ -1,6 +1,7 @@
 package dev.waylon.weft.tv.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -104,7 +107,7 @@ fun DetailScreen(
     // 在相关推荐里按 ↓ 会横向挪到隔壁卡），所以这里显式接上向下 / 向上的落点。
     val playRequester = remember { FocusRequester() }
     val railRequester = remember { FocusRequester() }
-    /** 选集数字格第一枚：动作条按 ↓ 的落点。 */
+    /** 选集数字格 / 直播频道网格第一枚：动作条按 ↓ 的落点。 */
     val episodeRequester = remember { FocusRequester() }
     /** 选集最后一行第一枚：相关推荐按 ↑ 回到选集末尾，比直接跳回首枚更连贯。 */
     val episodeLastRequester = remember { FocusRequester() }
@@ -161,8 +164,10 @@ fun DetailScreen(
                 // 屏越高条越厚，但永远给正文留够位置。
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val compactPage = maxHeight < 560.dp
-                    // 多 P 按 ↓ 先到选集、单片到相关推荐；具体落点由下方 actionDownModifier 声明。
+                    // 多 P 点播按 ↓ 先到数字选集；直播播单容器（isLive + 多频道）先到频道网格。
                     val hasEpisodes = detail.episodes.size > 1 && !detail.isLive
+                    val isChannelList = detail.isLive && detail.episodes.size > 1
+                    val hasEpisodeGrid = hasEpisodes || isChannelList
                     // 有没有相关推荐决定「上段吃不吃剩余高度」。
                     // 这里必须一路传到子节点的 Modifier 里：之前只把 Row 的 weight 去掉了，
                     // 但右列仍然 fillMaxHeight，Row 就被这个子节点撑到整屏高，
@@ -176,7 +181,7 @@ fun DetailScreen(
                     // 真机表现为「播放键按 ↓ 没反应」。目标段未渲染时不挂对应桥，回退默认几何导航。
                     // 动作条 ↓：多 P 先到选集首枚；无选集但有相关推荐直接到首卡；都没有就走默认。
                     val actionDownModifier = when {
-                        hasEpisodes -> Modifier.focusProperties { down = episodeRequester }
+                        hasEpisodeGrid -> Modifier.focusProperties { down = episodeRequester }
                         hasRail -> Modifier.focusProperties { down = railRequester }
                         else -> Modifier
                     }
@@ -519,6 +524,18 @@ fun DetailScreen(
                         }
                     }
 
+                    // 直播播单容器：把全部频道按分组铺成可点网格（进播放页后仍可上下换台）。
+                    // 与数字选集互斥：点播多 P 走上面的数字格，直播容器走这里的频道名按钮。
+                    if (isChannelList) {
+                        Spacer(Modifier.height(if (compactPage) 10.dp else 14.dp))
+                        ChannelBrowser(
+                            episodes = detail.episodes,
+                            onPlay = onPlay,
+                            firstRequester = episodeRequester,
+                            playRequester = playRequester,
+                        )
+                    }
+
                     // 相关推荐：从"跟着正文往下滚"改成常驻底栏。
                     // 卡片换成 16:9 宽卡（用 backdrop），同一个封面高度能多放一张，
                     // 也跟首页大图行、继续观看行的卡片语言一致。
@@ -592,6 +609,232 @@ private fun EpisodeNumberButton(
                 text = number.toString(),
                 style = WeftType.Label.copy(fontSize = 16.sp),
                 color = WeftColors.TextPrimary,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** 频道分组里「全部」这一项的内部 key。 */
+private const val GROUP_ALL = "__all__"
+
+/** M3U 没有 group-title（或为 Undefined）时归到这一组。 */
+private const val GROUP_UNGROUPED = "__ungrouped__"
+
+private val ChannelMinWidth = 208.dp
+private val ChannelCellHeight = 58.dp
+private val ChannelCellGap = 8.dp
+
+/**
+ * 直播播单容器的频道选择：分组横滑筛选 + 固定列宽频道网格。
+ *
+ * 不嵌 LazyColumn：外层详情页已是 verticalScroll，内嵌滚动容器在遥控器上会出现
+ * 「往下滚不动 / 焦点丢失」。一个播单通常一两百个频道、分组后每组只剩十几个，
+ * 这里按分组过滤后一次性组合，上下左右交给框架几何导航，焦点桥只接
+ * 「动作条→首格」和「首行→分组」两条，与数字选集同一套思路。
+ */
+@Composable
+private fun ChannelBrowser(
+    episodes: List<Episode>,
+    onPlay: (Episode) -> Unit,
+    firstRequester: FocusRequester,
+    playRequester: FocusRequester,
+) {
+    val groups = remember(episodes) {
+        val seen = LinkedHashSet<String>()
+        episodes.forEach { ep ->
+            seen += ep.subtitle?.takeIf { it.isNotBlank() } ?: GROUP_UNGROUPED
+        }
+        listOf(GROUP_ALL) + seen.toList()
+    }
+    var selectedGroup by remember(episodes) { mutableStateOf(GROUP_ALL) }
+    val filtered = remember(episodes, selectedGroup) {
+        episodes.filter { ep ->
+            selectedGroup == GROUP_ALL ||
+                (ep.subtitle?.takeIf { it.isNotBlank() } ?: GROUP_UNGROUPED) == selectedGroup
+        }
+    }
+    val groupRequester = remember { FocusRequester() }
+    val hasGroups = groups.size > 1
+
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            text = if (selectedGroup == GROUP_ALL) {
+                "频道 · 共 ${episodes.size} 个"
+            } else {
+                "频道 · ${filtered.size} / ${episodes.size} 个"
+            },
+            style = WeftType.Label.copy(fontSize = 14.sp),
+            color = WeftColors.TextSecondary,
+            maxLines = 1,
+        )
+        Spacer(Modifier.height(10.dp))
+
+        if (hasGroups) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                groups.forEach { group ->
+                    ChannelGroupChip(
+                        text = when (group) {
+                            GROUP_ALL -> "全部"
+                            GROUP_UNGROUPED -> "未分类"
+                            else -> group
+                        },
+                        selected = group == selectedGroup,
+                        onClick = { selectedGroup = group },
+                        // 焦点回到当前选中的分组，而不是固定的「全部」。
+                        focusRequester = if (group == selectedGroup) groupRequester else null,
+                        modifier = Modifier.focusProperties {
+                            up = playRequester
+                            // 分组行按 ↓ 一律落到当前列表第一枚，不依赖几何猜测。
+                            down = firstRequester
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+
+        if (filtered.isEmpty()) {
+            Text(
+                "这个分组暂无频道",
+                style = WeftType.Body,
+                color = WeftColors.TextDisabled,
+                modifier = Modifier.padding(vertical = 12.dp),
+            )
+        } else {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val columns = ((maxWidth + ChannelCellGap) / (ChannelMinWidth + ChannelCellGap))
+                    .toInt()
+                    .coerceIn(2, 5)
+                val cellWidth = (maxWidth - ChannelCellGap * (columns - 1)) / columns
+                val rows = filtered.chunked(columns)
+                rows.forEachIndexed { rowIndex, rowEpisodes ->
+                    val isFirstRow = rowIndex == 0
+                    val isLastRow = rowIndex == rows.lastIndex
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(ChannelCellGap),
+                    ) {
+                        rowEpisodes.forEachIndexed { colIndex, episode ->
+                            val globalIndex = rowIndex * columns + colIndex
+                            ChannelButton(
+                                episode = episode,
+                                width = cellWidth,
+                                showGroup = selectedGroup == GROUP_ALL,
+                                onClick = { onPlay(episode) },
+                                focusRequester = if (globalIndex == 0) firstRequester else null,
+                                modifier = Modifier.focusProperties {
+                                    if (isFirstRow) {
+                                        up = if (hasGroups) groupRequester else playRequester
+                                    }
+                                    if (isLastRow) {
+                                        // 频道是详情页最后一段：末行 ↓ 停住，避免几何搜索跳到背景。
+                                        down = FocusRequester.Cancel
+                                    }
+                                },
+                            )
+                        }
+                        // 末行不满列时用等宽占位，保证左对齐、列宽与上面各行一致。
+                        repeat(columns - rowEpisodes.size) {
+                            Spacer(Modifier.width(cellWidth))
+                        }
+                    }
+                    if (!isLastRow) Spacer(Modifier.height(ChannelCellGap))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelButton(
+    episode: Episode,
+    width: androidx.compose.ui.unit.Dp,
+    showGroup: Boolean,
+    onClick: () -> Unit,
+    focusRequester: FocusRequester? = null,
+    modifier: Modifier = Modifier,
+) {
+    FocusableSurface(
+        onClick = onClick,
+        modifier = modifier.width(width).height(ChannelCellHeight),
+        focusRequester = focusRequester,
+        shape = RoundedCornerShape(10.dp),
+        focusScale = 1.05f,
+        glow = false,
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = episode.title,
+                style = WeftType.Label.copy(fontSize = 14.sp),
+                color = WeftColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val group = episode.subtitle
+            if (showGroup && !group.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = group,
+                    style = WeftType.Label.copy(fontSize = 11.sp),
+                    color = WeftColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelGroupChip(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    focusRequester: FocusRequester? = null,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val background = when {
+        focused -> WeftColors.Accent.copy(alpha = 0.22f)
+        selected -> WeftColors.Accent.copy(alpha = 0.14f)
+        else -> WeftColors.TextPrimary.copy(alpha = 0.05f)
+    }
+    val borderColor = when {
+        focused -> WeftColors.Accent
+        selected -> WeftColors.Accent.copy(alpha = 0.45f)
+        else -> Color.Transparent
+    }
+    FocusableSurface(
+        onClick = onClick,
+        modifier = modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(17.dp))
+            .background(background)
+            .border(1.dp, borderColor, RoundedCornerShape(17.dp))
+            .padding(horizontal = 14.dp),
+        focusRequester = focusRequester,
+        shape = RoundedCornerShape(17.dp),
+        focusScale = 1.05f,
+        glow = false,
+        chrome = false,
+        onFocused = { focused = it },
+    ) {
+        Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.Center) {
+            Text(
+                text = text,
+                style = WeftType.Label.copy(fontSize = 13.sp),
+                color = if (focused || selected) WeftColors.TextPrimary else WeftColors.TextSecondary,
                 maxLines = 1,
             )
         }

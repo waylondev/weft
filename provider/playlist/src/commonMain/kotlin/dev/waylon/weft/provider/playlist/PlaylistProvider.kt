@@ -52,7 +52,7 @@ class PlaylistProvider(
         val cards = configs.map { config ->
             MediaItem(
                 id = MediaId(this.id, playlistValue(config.id)),
-                title = config.name,
+                title = friendlyName(config.name, config.url),
                 subtitle = "播单 · 点击查看频道",
                 badge = "M3U",
             )
@@ -93,8 +93,9 @@ class PlaylistProvider(
             return MediaDetail(
                 id = MediaId(this.id, channelValue(playlistId, channelIndex)),
                 title = channel.name,
-                summary = "来自播单「${config.name}」" + (channel.group?.let { " · $it" } ?: ""),
-                genres = listOfNotNull(channel.group),
+                summary = "来自播单「${friendlyName(config.name, config.url)}」" +
+                    (groupLabel(channel.group)?.let { " · $it" } ?: ""),
+                genres = listOfNotNull(groupLabel(channel.group)),
                 isLive = true,
                 providerLabel = displayName,
             )
@@ -102,9 +103,10 @@ class PlaylistProvider(
         val list = channels(playlistId)
         return MediaDetail(
             id = MediaId(this.id, playlistValue(playlistId)),
-            title = config.name,
-            summary = "共 ${list.size} 个频道，来自 ${config.url}",
-            genres = listOf("直播"),
+            title = friendlyName(config.name, config.url),
+            summary = "共 ${list.size} 个频道",
+            // 「直播」由 isLive 徽章统一表达；genres 只放内容分类，避免标签重复。
+            genres = emptyList(),
             isLive = true,
             providerLabel = displayName,
             episodes = list.map { channel ->
@@ -112,7 +114,7 @@ class PlaylistProvider(
                     id = channelValue(playlistId, channel.index),
                     title = channel.name,
                     index = channel.index + 1,
-                    subtitle = channel.group,
+                    subtitle = groupLabel(channel.group),
                 )
             },
         )
@@ -166,8 +168,79 @@ class PlaylistProvider(
         }
     }
 
+    /** 播单名可能是直接粘贴的 URL：展示时取主机名，避免详情标题糊成一长串链接。 */
+    private fun friendlyName(name: String, url: String): String {
+        val raw = name.trim()
+        val looksLikeUrl = raw.contains("://") || raw.startsWith("www.") ||
+            (raw.contains('.') && raw.contains('/'))
+        if (!looksLikeUrl) return raw.ifBlank { hostOf(url) ?: "播单" }
+        return hostOf(raw) ?: hostOf(url) ?: raw
+    }
+
+    private fun hostOf(value: String): String? {
+        val host = value.substringAfter("://", value).substringBefore('/')
+            .substringBefore('?').removePrefix("www.").trim()
+        return host.takeIf { it.isNotBlank() && '.' in it }
+    }
+
+    /**
+     * M3U group-title 规范化：iptv-org 用 `Undefined` 表示未分类、用分号给多分类
+     * （如 `Animation;Kids`）。这里归并成一个中文主分类；未知分类保留原文，不硬翻。
+     * 返回 null 表示未分组，UI 归到「未分类」。
+     */
+    private fun groupLabel(raw: String?): String? {
+        val group = raw?.trim().orEmpty()
+        if (group.isEmpty() || group.equals("Undefined", true) || group.equals("Unknown", true)) {
+            return null
+        }
+        val primary = group.split(';').firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+        if (primary.isEmpty()) return null
+        return GROUP_ZH[primary] ?: primary
+    }
+
     companion object {
         const val ID = "playlist"
         private const val CACHE_TTL_MS = 10 * 60 * 1000L
+
+        /** iptv-org 等社区播单常见英文分组的中文展示名；未命中的原样显示。 */
+        private val GROUP_ZH: Map<String, String> = mapOf(
+            "General" to "综合",
+            "News" to "新闻",
+            "Movies" to "电影",
+            "Lifestyle" to "生活",
+            "Sports" to "体育",
+            "Education" to "教育",
+            "Kids" to "少儿",
+            "Business" to "财经",
+            "Entertainment" to "娱乐",
+            "Religious" to "宗教",
+            "Culture" to "文化",
+            "Documentary" to "纪录片",
+            "Music" to "音乐",
+            "Animation" to "动画",
+            "Series" to "剧集",
+            "Travel" to "旅行",
+            "Comedy" to "喜剧",
+            "Family" to "家庭",
+            "Science" to "科技",
+            "Shopping" to "购物",
+            "Weather" to "天气",
+            "Legislative" to "政务",
+            "Outdoor" to "户外",
+            "Health" to "健康",
+            "Cooking" to "美食",
+            "Auto" to "汽车",
+            "Adventure" to "冒险",
+            "Classic" to "经典",
+            "Drama" to "剧情",
+            "Fantasy" to "奇幻",
+            "Horror" to "恐怖",
+            "Mystery" to "悬疑",
+            "Romance" to "爱情",
+            "Thriller" to "惊悚",
+            "War" to "战争",
+            "Western" to "西部",
+            "Politics" to "时政",
+        )
     }
 }
