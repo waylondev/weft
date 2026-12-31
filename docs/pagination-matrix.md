@@ -129,6 +129,36 @@ A 站现行一级频道 `channelId`（名称以 `query/match` 的 `channelInfo.n
 - 播放页上下键在该播单频道队列换台（复用直播队列）；仅 `isLive && episodes.size>1` 时显示频道浏览器。
 - 需用户自备 M3U 地址，**默认关闭**，添加成功后自动启用；不内置任何第三方社区订阅地址。
 
+### 2.7 Internet Archive（provider/archive）
+
+> 代码能力核实（2026-12-31）。当前网络访问 archive.org 持续超时，**本轮未取得稳定在线实测**；下列分页 / 端点以 `ArchiveProvider`、`ArchiveApi` 实现为准，需在可访问 archive.org 的网络复测。默认关闭，在「源管理」手动开启；免 key、免登录。
+
+- 能力：`FEED` + `SEARCH`；无独立分区翻页、无相关推荐、无评论、无登录。
+- 首页 `home()`：固定 3 个分区（`featured` 经典长片、`cartoon` 老动画、`noir` 黑色电影），每区用 `advancedsearch` 取第一页 `rows=18`，**固定清单、首页不翻页**；某区请求失败则该区不出现（`runCatching` 降级为空）。
+- 搜索 `search(page)`：限定 `mediatype:movies`，`rows=24`，`nextPage = 本页满 24 条 ? page+1 : null`，是**服务端页码真分页**（advancedsearch 的 `page` 参数）。
+- 详情 `detail`：`metadata` 取标题 / 年份 / 作者 / 简介 / 封面，`files` 取可播放文件；`episodes` 只有一条「正片 · N 个清晰度」，这里的 N 是 MP4 候选数，不是分集。
+- 播放 `resolve`：从 `files` 筛 MP4 并按 `QualityPolicy` 选清晰度；没有可播放 MP4 抛 `NotFound`。
+- 已知限制：国内网络可用性差，超时统一走公共错误态与重试，不影响其他源。
+
+### 2.8 订阅源（provider/subscription，CMS / TVBox JSON）
+
+> 代码能力核实（2026-12-31）。**不内置、不分发任何采集地址或内容**，地址由用户自备，因此没有固定上游可做在线实测，分页行为随订阅内的 CMS 站点而变。默认关闭，添加地址成功后自动启用。
+
+- 能力：`FEED` + `SEARCH`；无相关推荐、无评论、无登录。
+- 一个启用的订阅 = 首页一个类别（`catalog()` 只读本地配置、不发请求，慢地址不拖首屏）；`home()` 为空，内容走 `section(key, page)`。
+- 分区 / 列表 `sectionPage`：把该订阅展开成若干 CMS 站点（CMS 直连；TVBox JSON 先拉配置，12s 超时、缓存 30 分钟），按站点顺序聚合，凑够 `PAGE_SIZE=24` 即停；`nextPage = 聚合结果满 24 条 ? page+1 : null`，页码透传给各 CMS 站点的 `list(page)`。这是**跨站点聚合凑页**，不是单一上游的稳定游标；某站点 6s 超时即跳过，不拖垮整页。
+- 搜索 `search(query, page)`：跨所有启用订阅的站点聚合（每站点 `SEARCH_TIMEOUT=4s`），按 `站点|vodId` 去重，最多 `MAX_SEARCH_ITEMS=40`，**只取一页、不返回 nextPage**（搜索不做深翻，避免几十个站点逐页请求）。
+- 详情 / 播放：`detail` 拉 CMS 线路与分集；`resolve` 取指定集（默认第 1 集）的最终地址，按 URL 后缀识别 HLS（`.m3u8`）/ DASH（`.mpd`）/ 渐进式，**不猜、不拼、不代转码**；无线路抛 `Unsupported`。
+
+### 2.9 Weft 演示源（provider/demo）
+
+> 内置本地源，无网络 API，用于「装完就能播」和播放链路回归（三种容器 + 多候选降级）。
+
+- 能力：`FEED` + `SEARCH` + `SUBTITLE`；无相关推荐 / 评论 / 登录。
+- 首页 `home()`：本地 `DemoCatalog` 分两组（精选演示、格式与降级验证），**固定清单、无分页**。
+- 搜索：本地内存按标题 / 简介过滤，**无分页**（不返回 nextPage）。
+- 详情 / 播放：候选地址与字幕均为内置测试流；`resolve` 按 `QualityPolicy` 与容器降级选择。
+
 ---
 
 ## 3. 统一的到底与失败表现
