@@ -10,6 +10,8 @@ import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -33,6 +35,8 @@ internal fun osdActions(
 ): List<OsdAction> = PlayerOsd.slots(flags).map { slot ->
     val icon: ImageVector = when (slot) {
         OsdSlot.PlayPause -> if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
+        OsdSlot.Prev -> Icons.Rounded.SkipPrevious
+        OsdSlot.Next -> Icons.Rounded.SkipNext
         OsdSlot.Quality -> Icons.Rounded.HighQuality
         OsdSlot.Speed -> Icons.Rounded.Speed
         OsdSlot.DanmakuToggle -> Icons.AutoMirrored.Rounded.Comment

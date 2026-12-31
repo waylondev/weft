@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   按固定遥控器按键序列遍历：首页顶部桥 -> 内容墙深滚振荡取证 -> 详情/播放返回恢复 ->
-  播放中 OK 暂停即进按钮行 -> 暂停态 RIGHT 移动按钮而非快进 -> 控制条隐藏态 UP/DOWN 换台。
+  播放中 OK 暂停即进按钮行 -> 暂停态 RIGHT 移动按钮而非快进 -> 按钮行 DOWN/UP 与控制条隐藏态 UP/DOWN 同为换台语义、焦点不丢（方案 A）。
   每一步逐屏截图，并尝试拉取应用导出的诊断文件与崩溃日志。
 
   脚本只做 keyevent + screencap + pull + logcat，不做坐标点击（避免不同分辨率误触，
@@ -14,8 +14,9 @@
   前置：
     1. 手机已开启「USB 调试」；若 adb install 报 INSTALL_FAILED_USER_RESTRICTED，
        需在手机上手动点「继续安装」，或在开发者选项打开「USB 安装」（可能要求小米账号）。
-    2. 建议在一个【多 P 视频 / 有连播队列 / B站直播频道】上验证换台；单集视频在控制条
-       隐藏态按 UP/DOWN 无变化是预期（无队列可切），此时主要验证「不会拉出按钮行 / 不 seek」。
+    2. 建议在一个【多 P 视频 / 有连播队列 / B站直播频道】上验证真实切台与底栏「上一个/下一个」按钮；
+       单集视频无队列时，按钮行或隐藏态按 UP/DOWN 只会弹「队列到底 / 已经是第一个」HUD、不切台，
+       焦点仍停在按钮行（不回无高亮画面层），且不会拉出按钮行 / 不触发 seek，这是预期。
     3. 完整用例与判定标准见 docs/regression-matrix.md 第 3.2 / 3.5 / 3.6 节。
 
 .PARAMETER Apk
@@ -36,13 +37,13 @@
   截图 / 诊断 / 日志输出目录，默认 C:\weft-test\shots\focus-<时间戳>。
 
 .EXAMPLE
-  # 已安装 348 release，直接跑焦点序列
+  # 已安装 349 release，直接跑焦点序列
   powershell -ExecutionPolicy Bypass -File .\scripts\tv-focus-regression.ps1 -Device 3453c485
 
 .EXAMPLE
   # 先覆盖安装再跑（MIUI 若弹安装确认，需在手机手动点「继续安装」）
   powershell -ExecutionPolicy Bypass -File .\scripts\tv-focus-regression.ps1 `
-    -Apk C:\weft-test\weft-0.64.31-348.apk -Device 3453c485
+    -Apk C:\weft-test\weft-0.64.32-349.apk -Device 3453c485
 #>
 [CmdletBinding()]
 param(
@@ -69,17 +70,17 @@ function Invoke-Adb {
 # 发一个遥控器键并等待界面稳定。
 function Send-Key {
     param([Parameter(Mandatory = $true)][string]$Key, [int]$WaitMs = 750)
-    Invoke-Adb shell input keyevent $Key | Out-Null
+    Invoke-Adb -- shell input keyevent $Key | Out-Null
     Start-Sleep -Milliseconds $WaitMs
 }
 
 function Save-Shot {
     param([Parameter(Mandatory = $true)][string]$Name)
     $remote = "/sdcard/weft-focus.png"
-    Invoke-Adb shell screencap -p $remote | Out-Null
+    Invoke-Adb -- shell screencap -p $remote | Out-Null
     $local = Join-Path $Shots "$prefix-$Name.png"
-    Invoke-Adb pull $remote $local | Out-Null
-    Invoke-Adb shell rm $remote | Out-Null
+    Invoke-Adb -- pull $remote $local | Out-Null
+    Invoke-Adb -- shell rm $remote | Out-Null
     Write-Host ("  shot  {0}" -f $local)
 }
 
@@ -98,8 +99,8 @@ function Step {
 }
 
 Write-Host "== devices =="
-Invoke-Adb devices -l
-$state = "$(Invoke-Adb get-state)".Trim()
+Invoke-Adb -- devices -l
+$state = "$(Invoke-Adb -- get-state)".Trim()
 if ($LASTEXITCODE -ne 0 -or $state -ne "device") {
     throw "设备未在线（Device='$Device'，state='$state'）。先 adb devices -l 核对，不要在无设备时宣称验收。"
 }
@@ -118,7 +119,7 @@ if ($Apk) {
 }
 
 Write-Host "== version =="
-$verLines = Invoke-Adb shell dumpsys package $Package |
+$verLines = Invoke-Adb -- shell dumpsys package $Package |
     Select-String -Pattern "versionCode|versionName" |
     Select-Object -First 2 |
     ForEach-Object { $_.Line.Trim() }
@@ -126,8 +127,8 @@ $verLines | ForEach-Object { Write-Host $_ }
 $verOne = ($verLines -join "；")
 
 Write-Host "== cold launch =="
-Invoke-Adb shell am force-stop $Package | Out-Null
-Invoke-Adb shell monkey -p $Package -c android.intent.category.LAUNCHER 1 | Out-Null
+Invoke-Adb -- shell am force-stop $Package | Out-Null
+Invoke-Adb -- shell monkey -p $Package -c android.intent.category.LAUNCHER 1 | Out-Null
 Start-Sleep -Seconds 4
 Save-Shot "00-launch"
 
@@ -157,19 +158,21 @@ Step -Title "D3 播放中 OK 暂停：应立即出现控制条且播放/暂停�
 Step -Title "D4 暂停态 RIGHT 两次：焦点应在清晰度/倍速等按钮间移动，进度条不应快进" -Key "KEYCODE_DPAD_RIGHT" -WaitMs 700
 Send-Key "KEYCODE_DPAD_RIGHT" -WaitMs 700
 Save-Shot "10-paused-right"
-Step -Title "D5 暂停态 DOWN：在按钮行/高能行/画面层间下移" -Key "KEYCODE_DPAD_DOWN" -WaitMs 800 -Shot "11-paused-down"
+Step -Title "D5 暂停态 DOWN：按钮行 DOWN=切下一个意图（无队列弹到底 HUD），焦点框必须仍在按钮行、不回无高亮画面层（FOCUS-05/14 方案 A）" -Key "KEYCODE_DPAD_DOWN" -WaitMs 900 -Shot "11-paused-down"
 
-# ---------- E. 控制条隐藏后 UP/DOWN：换台语义，且不拉出按钮行 ----------
-# 注意：D3 是暂停态，控制条常显且不会自动隐藏；必须先 CENTER 恢复播放，
-# 播放中控制条才会在数秒无操作后自动隐藏。D5 的 DOWN 已把焦点从按钮行带回画面层，
-# 因此此处 CENTER 在画面层的语义是「恢复播放」。若人工改过焦点层，请先 BACK 退出重进。
+# ---------- E. 恢复播放 -> 控制条自动隐藏 -> 隐藏态 UP/DOWN 换台语义 ----------
+# 方案 A：D3 暂停后焦点一直在按钮行，D4 RIGHT 把焦点移到了右侧按钮，D5 DOWN 也不会把焦点
+# 带回画面层（按钮行 DOWN=换台意图，焦点不丢）。因此恢复播放前先连按 LEFT 回到最左的播放键，
+# 再 CENTER（onBar=true 且 index=0 -> ClickControl(播放/暂停)）。若 D5 在真实队列上触发了切台
+# 重建，本序列应改按 PLAYER-12 人工验证（新页是收起控制条的看片态），不要套用无队列分支。
 Write-Host ""
-Write-Host "== E 恢复播放并等待控制条自动隐藏（FOCUS-04/05、PLAYER-10/12） ==" -ForegroundColor Cyan
-Step -Title "E0 画面层 CENTER 恢复播放（暂停常显不会自动隐藏）" -Key "KEYCODE_DPAD_CENTER" -WaitMs 1500
-Start-Sleep -Seconds 5
+Write-Host "== E 回播放键恢复播放，等控制条自动隐藏，再验隐藏态换台（FOCUS-04/05/14、PLAYER-10/12） ==" -ForegroundColor Cyan
+for ($i = 0; $i -lt 8; $i++) { Send-Key "KEYCODE_DPAD_LEFT" -WaitMs 180 }
+Step -Title "E0 在播放键上 CENTER 恢复播放（控制条随后在播放中自动隐藏）" -Key "KEYCODE_DPAD_CENTER" -WaitMs 1200
+Start-Sleep -Seconds 6
 Save-Shot "12-controls-hidden"
-Step -Title "E1 控制条隐藏时 DOWN（有队列=下一个/换台；无队列=no-op；均不得弹出按钮行或 seek）" -Key "KEYCODE_DPAD_DOWN" -WaitMs 4500 -Shot "13-hidden-down"
-Step -Title "E2 控制条隐藏时 UP（有队列=上一个）" -Key "KEYCODE_DPAD_UP" -WaitMs 4000 -Shot "14-hidden-up"
+Step -Title "E1 控制条隐藏时 DOWN（有队列=下一个；无队列=到底 HUD，不弹按钮行/不 seek）" -Key "KEYCODE_DPAD_DOWN" -WaitMs 700 -Shot "13-hidden-down"
+Step -Title "E2 控制条隐藏时 UP（有队列=上一个；无队列=第一个 HUD）" -Key "KEYCODE_DPAD_UP" -WaitMs 700 -Shot "14-hidden-up"
 
 # ---------- F. 退出 ----------
 Step -Title "F1 BACK 退出播放" -Key "KEYCODE_BACK" -WaitMs 1600
@@ -181,15 +184,15 @@ Write-Host "== G 拉取诊断文件（需先在应用内「诊断」页点过「
 $diagDir = Join-Path $Shots "diag"
 New-Item -ItemType Directory -Force -Path $diagDir | Out-Null
 $diagRemote = "/sdcard/Android/data/$Package/files/diag/"
-$pull = Invoke-Adb pull $diagRemote $diagDir 2>&1 | Out-String
+$pull = Invoke-Adb -- pull $diagRemote $diagDir 2>&1 | Out-String
 Write-Host $pull
 if ($pull -notmatch "pulled|files? pulled") {
     Write-Warning "未拉到诊断文件：请在手机「设置 -> 诊断」点「导出到文件」后重跑本步，或手动 adb pull $diagRemote"
 }
 
 $logPath = Join-Path $Shots "$prefix-logcat.txt"
-Invoke-Adb logcat -d -s AndroidRuntime:E Weft:V | Out-File -FilePath $logPath -Encoding utf8
-$crash = "$(Invoke-Adb logcat -d -s AndroidRuntime:E)"
+Invoke-Adb -- logcat -d -s AndroidRuntime:E Weft:V | Out-File -FilePath $logPath -Encoding utf8
+$crash = "$(Invoke-Adb -- logcat -d -s AndroidRuntime:E)"
 if ($crash -match "FATAL EXCEPTION") {
     Write-Warning "检测到 FATAL EXCEPTION，见 $logPath"
 } else {
@@ -202,7 +205,7 @@ Write-Host "== 人工判定清单（对照 docs/regression-matrix.md） ==" -For
     "FOCUS-13  03-deep-*：深滚逐行下移、焦点行稳定，无相邻卡振荡/横跳、无半张卡选中。",
     "FOCUS-01/02 05/06：详情返回后焦点恢复原卡或分区行；紧接着 DOWN 立即响应，不吞键、不需再按 BACK。",
     "FOCUS-14  09-paused-bar：OK 暂停瞬间控制条常显且有按钮选中青框；10-paused-right 的 RIGHT 是移动按钮而非快进（进度位置不变）。",
-    "FOCUS-04/05 11~14：按钮行/高能行/画面层分层正确；控制条隐藏后 DOWN/UP 是换台（有队列）且不会把按钮行拉出。",
+    "FOCUS-04/05/14 09~14：暂停即进按钮行且青框可见；RIGHT 移按钮不 seek；按钮行 DOWN/UP 是换台意图（无队列出到底/第一个 HUD）且焦点不离开按钮行、不回无框画面层；恢复播放后条自动隐藏，隐藏态 UP/DOWN 换台（有队列）且不弹按钮行。",
     "PLAYER-12 13/14：切换视频后播放、快进、底部按钮、弹幕仍可用，不出现切换后快进失效。",
     "LIVE-04  若在直播频道：上下换台、频道焦点闭环；直播无进度条/倍速，左右给不支持提示。",
     "COMMON-08 全程无崩溃、无黑屏、无焦点消失到屏幕外；BACK 层级符合预期。"
@@ -231,7 +234,7 @@ $md = @"
 | FOCUS-13 深滚稳定 | 03-deep-* | 逐行下移、焦点行稳定，无相邻卡振荡 / 横跳 / 半张卡选中 | ☐通过 ☐失败 | |
 | FOCUS-01/02 返回恢复 | 05-back-home、06-down-after-back | 返回恢复原卡或分区行；紧接着 DOWN 立即响应，不吞键、不需再按 BACK | ☐通过 ☐失败 | |
 | FOCUS-14 暂停即进按钮行 | 09-paused-bar、10-paused-right | OK 暂停瞬间控制条常显且播放钮有青框；RIGHT 是移动按钮而非快进（进度不变） | ☐通过 ☐失败 | |
-| FOCUS-04/05 分层与隐藏换台 | 11-paused-down、12-controls-hidden、13/14 | 按钮行 / 高能行 / 画面层分层正确；控制条隐藏后 DOWN/UP 为换台（有队列）且不弹出按钮行 | ☐通过 ☐失败 | |
+| FOCUS-04/05/14 按钮行换台与隐藏换台 | 11-paused-down、12-controls-hidden、13/14 | 按钮行 DOWN/UP 为换台意图且焦点不丢（无队列出 HUD）；恢复后条自动隐藏；隐藏态 UP/DOWN 换台（有队列）、不弹按钮行 | ☐通过 ☐失败 ☐无队列 | |
 | PLAYER-12 切视频后可用 | 13-hidden-down、14-hidden-up | 切换后播放、快进、底部按钮、弹幕仍可用，不出现切换后快进失效 | ☐通过 ☐失败 ☐无队列 | |
 | LIVE-04 直播（如适用） | 全程 | 上下换台、频道焦点闭环；直播无进度条 / 倍速，左右给不支持提示 | ☐通过 ☐失败 ☐不适用 | |
 | COMMON-08 无崩溃 / 黑屏 / 出屏 | 全程 + logcat | 无 FATAL、无黑屏、焦点不消失到屏幕外；BACK 层级符合预期 | ☐通过 ☐失败 | |
@@ -241,7 +244,7 @@ $md = @"
 - TV 85 寸 / 真实遥控器 / overscan / 低端盒（FOCUS-12）：手机不可替代，需 TV 真机。
 - B站登录态云端收藏默认夹双写、点赞按钮（DETAIL-04）：需手机扫码登录后补测；本地收藏已可验。
 - 订阅 JSON / TVBox 真实端到端 SUB-08：需用户提供可用订阅 URL，当前仅 JVM 固定样例。
-- 多 P / 连播队列：单集视频在控制条隐藏态 UP/DOWN 为 no-op 属预期，需真实多 P / 队列视频验证换台。
+- 多 P / 连播队列：单集无队列时按钮行 / 隐藏态 UP/DOWN 仅出「到底 / 第一个」HUD 属预期；真实切台、底栏「上一个/下一个」按钮、切集后快进与底部按钮可用性（PLAYER-10/12、FOCUS-11）需真实多 P / 队列 / 直播频道视频验证。
 - 搜索返回恢复与中文输入（SEARCH-09）、A站 / PeerTube 切换、我的 / 下载 / 历史 / 设置：本焦点脚本不覆盖，按矩阵源×场景表另跑。
 "@
 Set-Content -Path $report -Value $md -Encoding utf8

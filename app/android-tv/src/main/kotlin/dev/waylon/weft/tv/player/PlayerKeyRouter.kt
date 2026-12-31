@@ -10,8 +10,9 @@ package dev.waylon.weft.tv.player
  *
  * 规则刻意保持"跟手"而不是"聪明"：
  * 1. 面板优先于控制条：面板开着时上下键只在面板里走，右键不跳进度（否则用户挑选集时突然快进十秒）；
- * 2. 方向键按屏幕空间分层：画面层左右是快退/快进，↓ 进底部按钮行；按钮行内左右换按钮、
- *    ↑/↓ 在高能行与画面层之间逐层返回；只有控制条收起时，上下才让给「换视频」；
+ * 2. 方向键按屏幕空间分层：观看态（控制条收起）左右是快退/快进、上下是换视频；控制条展开后
+ *    焦点始终落在可见的按钮行或高能行，左右在当前行内移动。按钮行 ↓ 直接切下一个、↑ 有高能
+ *    先上高能行否则切上一个，焦点不退回「没有高亮框的画面层」（那会让用户以为焦点丢了）；
  * 3. BACK：面板开着先关面板，其余一律交回系统退出播放（用户把"只收控制条"当成返回键坏了）；
  * 4. 控制条收起时按确认 = 播放/暂停，展开时按确认 = 点当前控件——同一个键两种含义，由可见性决定。
  */
@@ -95,16 +96,21 @@ object PlayerKeyRouter {
         if (!actionDown) return PlayerKeyResult(consumed = false, state = state)
 
         return when (key) {
-            RemoteKey.Menu -> PlayerKeyResult(
-                consumed = true,
-                state = state.copy(
-                    controlsVisible = !state.controlsVisible,
-                    panelOpen = false,
-                    onHotRow = false,
-                    onBar = false,
-                ),
-                interacted = true,
-            )
+            RemoteKey.Menu -> {
+                val opening = !state.controlsVisible
+                PlayerKeyResult(
+                    consumed = true,
+                    state = state.copy(
+                        controlsVisible = opening,
+                        panelOpen = false,
+                        onHotRow = false,
+                        // 唤出控制条就把焦点落到播放键：条亮着却没有高亮，左右键语义会不明。
+                        onBar = opening,
+                        controlIndex = if (opening) 0 else state.controlIndex,
+                    ),
+                    interacted = true,
+                )
+            }
 
             RemoteKey.PlayPause -> PlayerKeyResult(
                 consumed = true,
@@ -179,14 +185,17 @@ object PlayerKeyRouter {
                     interacted = true,
                 )
             } else if (state.controlsVisible && state.onBar) {
-                // 按钮行 ↓ = 回画面层（控制条保留，左右恢复快进/快退）。
+                // 按钮行 ↓：下方没有可聚焦控件，按电视换台肌肉记忆直接切下一个；
+                // 焦点留在按钮行（不退回没有高亮框的画面层，那会让用户以为丢焦）。
+                // 队列到底时由上层 switchVideo 给 HUD 提示，焦点框也不消失。
                 PlayerKeyResult(
                     consumed = true,
-                    state = state.copy(onBar = false, onHotRow = false),
+                    state = state,
+                    command = PlayerCommand.SwitchVideo(1),
                     interacted = true,
                 )
             } else if (state.controlsVisible) {
-                // 画面层 ↓ = 进入底部按钮行，焦点落到最左的播放/暂停。
+                // 画面层（条亮着但焦点还没进按钮行）↓ = 进入底部按钮行，落到播放/暂停。
                 // 旧实现这里是「收起控制条」，再按一次才切下一个视频，用户感知为
                 // 「暂停后按下去直接跳到下一个视频、底部按钮永远够不到」。
                 PlayerKeyResult(
@@ -205,14 +214,11 @@ object PlayerKeyRouter {
                     state = state.copy(panelIndex = (state.panelIndex - 1).coerceAtLeast(0)),
                 )
             } else if (state.controlsVisible && state.onBar && state.onHotRow) {
-                // 高能行 ↑ = 回画面层（控制条保留，不直接消失）。
-                PlayerKeyResult(
-                    consumed = true,
-                    state = state.copy(onBar = false, onHotRow = false),
-                    interacted = true,
-                )
+                // 高能行已是最上一排可聚焦控件：再按 ↑ 原地吞键，不把焦点送进没有高亮框的
+                // 画面层（用户会以为焦点丢了）；要回按钮行按 ↓。
+                PlayerKeyResult(consumed = true, state = state, interacted = true)
             } else if (state.controlsVisible && state.onBar) {
-                // 按钮行 ↑：有高能时刻先上高能行；没有就回画面层（不直接收起，避免误触）。
+                // 按钮行 ↑：有高能时刻先上高能行；没有就按换台习惯切上一个，焦点留在按钮行。
                 if (state.hotCount > 0) {
                     PlayerKeyResult(
                         consumed = true,
@@ -222,7 +228,8 @@ object PlayerKeyRouter {
                 } else {
                     PlayerKeyResult(
                         consumed = true,
-                        state = state.copy(onBar = false, onHotRow = false),
+                        state = state,
+                        command = PlayerCommand.SwitchVideo(-1),
                         interacted = true,
                     )
                 }
@@ -275,12 +282,23 @@ object PlayerKeyRouter {
                     val pausing = state.playing
                     PlayerKeyResult(
                         consumed = true,
-                        state = state.copy(
-                            controlsVisible = true,
-                            onBar = pausing,
-                            onHotRow = false,
-                            controlIndex = 0,
-                        ),
+                        // 播放中按确定 = 暂停：控制条常显、焦点直接落播放键，左右立刻能选控件。
+                        // 暂停中在画面层按确定 = 恢复：收起控制条回到观看态，UP/DOWN 立即换台、
+                        // 左右恢复快进，不停在一条半透明的控制条上。
+                        state = if (pausing) {
+                            state.copy(
+                                controlsVisible = true,
+                                onBar = true,
+                                onHotRow = false,
+                                controlIndex = 0,
+                            )
+                        } else {
+                            state.copy(
+                                controlsVisible = false,
+                                onBar = false,
+                                onHotRow = false,
+                            )
+                        },
                         command = PlayerCommand.TogglePlay,
                         interacted = true,
                     )

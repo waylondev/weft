@@ -47,10 +47,13 @@ class PlayerKeyRouterTest {
         val opened = route(RemoteKey.Menu, idle)
         assertTrue(opened.consumed)
         assertTrue(opened.state.controlsVisible)
+        assertTrue(opened.state.onBar, "唤出控制条就要把焦点落到按钮行，不能亮着却没有高亮")
+        assertEquals(0, opened.state.controlIndex)
         assertTrue(opened.interacted, "碰过遥控器就要推迟自动收起")
 
         val closed = route(RemoteKey.Menu, panel)
         assertFalse(closed.state.controlsVisible)
+        assertFalse(closed.state.onBar)
         assertFalse(closed.state.panelOpen, "开着面板时按菜单，面板要一起收掉")
     }
 
@@ -149,7 +152,7 @@ class PlayerKeyRouterTest {
     }
 
     @Test
-    fun `down enters the control bar and up layers back to the picture`() {
+    fun `down enters the bar and bar-down switches next without losing focus`() {
         // 控制条亮着、焦点在画面层：↓ 必须进入底部按钮行（播放/弹幕/清晰度够得到），
         // 而不是收起控制条、更不能直接切下一个视频（真机投诉：暂停后按下就跳到下一个）。
         val enter = route(RemoteKey.Down, barOnly)
@@ -157,15 +160,16 @@ class PlayerKeyRouterTest {
         assertTrue(enter.state.controlsVisible)
         assertTrue(enter.state.onBar)
         assertEquals(0, enter.state.controlIndex, "进入按钮行默认落在最左的播放/暂停")
-        assertNull(enter.command, "进入按钮行不该切视频")
+        assertNull(enter.command, "从画面层进入按钮行不该立刻切视频")
 
-        // 已经在按钮行：↓ 退回画面层，控制条保留。
-        val out = route(RemoteKey.Down, controls)
-        assertTrue(out.state.controlsVisible)
-        assertFalse(out.state.onBar)
-        assertNull(out.command)
+        // 已经在按钮行：↓ 直接切下一个视频，焦点留在按钮行（不再退回没有高亮框的画面层，
+        // 那正是用户感知为"焦点丢了、下面按钮选不上"的根因）；队列到底由上层给 HUD。
+        val next = route(RemoteKey.Down, controls)
+        assertTrue(next.state.controlsVisible)
+        assertTrue(next.state.onBar, "换台时焦点不能消失")
+        assertEquals(PlayerCommand.SwitchVideo(1), next.command)
 
-        // 画面层且没有高能行：↑ 吞键，既不收起控制条也不切上一个视频（控制条还亮着）。
+        // 画面层且没有高能行：↑ 吞键，既不收起控制条也不切上一个视频（控制条还亮着、焦点在画面）。
         val upBlocked = route(RemoteKey.Up, barOnly)
         assertTrue(upBlocked.consumed)
         assertTrue(upBlocked.state.controlsVisible)
@@ -201,9 +205,9 @@ class PlayerKeyRouterTest {
     }
 
     @Test
-    fun `center while paused resumes playback and returns to the picture layer`() {
-        // 暂停态在画面层（用户曾按 DOWN 退出按钮行）按确定 = 恢复播放，
-        // 焦点回画面层：左右重新是快进/快退，控制条随后自动收起。
+    fun `center while paused resumes and hides the bar back to watch mode`() {
+        // 暂停态在画面层按确定 = 恢复播放：直接收起控制条回到观看态，
+        // 这样恢复后立刻按 UP/DOWN 就是换台、左右是快进，不必等 5 秒自动隐藏。
         val pausedPicture = idle.copy(
             controlsVisible = true,
             playing = false,
@@ -211,8 +215,8 @@ class PlayerKeyRouterTest {
         )
         val result = route(RemoteKey.Center, pausedPicture)
         assertEquals(PlayerCommand.TogglePlay, result.command)
-        assertTrue(result.state.controlsVisible)
-        assertFalse(result.state.onBar, "恢复播放后回到画面层，左右恢复快进")
+        assertFalse(result.state.controlsVisible, "恢复播放应收起控制条")
+        assertFalse(result.state.onBar)
         assertFalse(result.state.onHotRow)
     }
 
@@ -269,13 +273,28 @@ class PlayerKeyRouterTest {
     }
 
     @Test
-    fun `without hot moments up from the buttons returns to the picture layer`() {
-        // 短视频、直播没有高能行：按钮行按 ↑ 回到画面层（控制条保留），不直接消失，避免误触。
+    fun `without hot moments up from the buttons switches previous and keeps focus`() {
+        // 短视频、直播没有高能行：按钮行按 ↑ 按换台习惯切上一个，焦点留在按钮行，
+        // 不退回无高亮的画面层（避免"焦点消失"的错觉）；队列到头由上层给 HUD。
         val bar = idle.copy(controlsVisible = true, controlCount = 4, hotCount = 0, onBar = true)
         val up = route(RemoteKey.Up, bar)
         assertTrue(up.state.controlsVisible)
-        assertFalse(up.state.onBar)
+        assertTrue(up.state.onBar, "切上一个时焦点不能离开按钮行")
         assertFalse(up.state.onHotRow)
+        assertEquals(PlayerCommand.SwitchVideo(-1), up.command)
+    }
+
+    @Test
+    fun `up from the hot row stays on the hot row instead of dropping to picture`() {
+        // 高能行已是最上一排可聚焦控件：再按 ↑ 原地吞键，焦点框不能消失。
+        val onHot = idle.copy(
+            controlsVisible = true, controlCount = 4, hotCount = 3, onHotRow = true, onBar = true,
+        )
+        val up = route(RemoteKey.Up, onHot)
+        assertTrue(up.consumed)
+        assertTrue(up.state.onHotRow)
+        assertTrue(up.state.onBar)
+        assertNull(up.command)
     }
 
     @Test

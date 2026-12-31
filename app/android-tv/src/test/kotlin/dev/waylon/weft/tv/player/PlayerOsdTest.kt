@@ -21,6 +21,8 @@ class PlayerOsdTest {
         danmakuSupported: Boolean = false,
         danmakuEnabled: Boolean = false,
         speedSupported: Boolean = true,
+        canPrev: Boolean = false,
+        canNext: Boolean = false,
     ) = OsdFlags(
         playing = playing,
         hasSubtitles = hasSubtitles,
@@ -28,6 +30,8 @@ class PlayerOsdTest {
         danmakuSupported = danmakuSupported,
         danmakuEnabled = danmakuEnabled,
         speedSupported = speedSupported,
+        canPrev = canPrev,
+        canNext = canNext,
     )
 
     @Test
@@ -93,6 +97,41 @@ class PlayerOsdTest {
         val f = flags(hasSubtitles = true, danmakuSupported = true, danmakuEnabled = true)
         val labels = PlayerOsd.slots(f).map { PlayerOsd.label(it, f, "720p", "1x", "适应") }
         assertFalse(labels.any { it.contains("10 秒") }, "进度条 + 左右双击/方向键已经覆盖快进快退")
+    }
+
+    @Test
+    fun `prev next slots appear only with a real queue and sit after play`() {
+        // 没有真实队列（只有当前一项）：不渲染上/下一个，避免点了没反应的占位按钮。
+        val empty = PlayerOsd.slots(flags())
+        assertFalse(OsdSlot.Prev in empty)
+        assertFalse(OsdSlot.Next in empty)
+
+        // 队列中间：两枚都在，顺序紧跟播放键，且不挪动两端锚点。
+        val middle = PlayerOsd.slots(flags(canPrev = true, canNext = true))
+        assertEquals(
+            listOf(
+                OsdSlot.PlayPause, OsdSlot.Prev, OsdSlot.Next,
+                OsdSlot.Quality, OsdSlot.Speed, OsdSlot.More, OsdSlot.Exit,
+            ),
+            middle,
+        )
+        assertEquals(OsdSlot.PlayPause, middle.first())
+        assertEquals(OsdSlot.Exit, middle.last())
+
+        // 队首只有"下一个"、队尾只有"上一个"：边界方向缺席而不是置灰占位。
+        val head = PlayerOsd.slots(flags(canNext = true))
+        assertFalse(OsdSlot.Prev in head)
+        assertTrue(OsdSlot.Next in head)
+        val tail = PlayerOsd.slots(flags(canPrev = true))
+        assertTrue(OsdSlot.Prev in tail)
+        assertFalse(OsdSlot.Next in tail)
+    }
+
+    @Test
+    fun `prev next labels are stable`() {
+        val f = flags(canPrev = true, canNext = true)
+        assertEquals("上一个", PlayerOsd.label(OsdSlot.Prev, f, "1080p", "1x", "适应"))
+        assertEquals("下一个", PlayerOsd.label(OsdSlot.Next, f, "1080p", "1x", "适应"))
     }
 
     @Test

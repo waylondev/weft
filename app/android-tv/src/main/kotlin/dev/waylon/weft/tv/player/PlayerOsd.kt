@@ -12,6 +12,12 @@ package dev.waylon.weft.tv.player
  */
 enum class OsdSlot {
     PlayPause,
+
+    /** 队列里的上一个（多 P / 选集 / 相关推荐 / 直播频道）；仅真实队列存在时出现。 */
+    Prev,
+
+    /** 队列里的下一个；仅真实队列存在时出现。 */
+    Next,
     Quality,
     Speed,
     DanmakuToggle,
@@ -39,6 +45,13 @@ data class OsdFlags(
      * 隐藏倍速槽，播放控制器同时把速率强制回 1x（倍速对直播流无意义，还可能造成缓冲异常）。
      */
     val speedSupported: Boolean = true,
+    /**
+     * 连播/换台队列里是否还有上一个/下一个。只有真实队列（多 P、选集、相关推荐、直播频道）
+     * 才可能为 true；队列只有当前一项、或已到队首/队尾时，对应方向直接缺席，
+     * 不渲染点了没反应的占位按钮（与弹幕「无能力就缺席」同一套门控哲学）。
+     */
+    val canPrev: Boolean = false,
+    val canNext: Boolean = false,
 )
 
 object PlayerOsd {
@@ -46,6 +59,10 @@ object PlayerOsd {
     fun slots(flags: OsdFlags): List<OsdSlot> = buildList {
         // 播放/暂停放最左：遥控器连按左键就能盲按到
         add(OsdSlot.PlayPause)
+        // 上一个/下一个只在真实队列里出现，紧跟播放键；遥控器在按钮行按 ↑/↓ 也能换台，
+        // 这两枚按钮主要给触摸、以及不知道方向键能换台的用户一个可见入口。
+        if (flags.canPrev) add(OsdSlot.Prev)
+        if (flags.canNext) add(OsdSlot.Next)
         // 不再放 ±10 秒按钮：进度条本身就能拖，手机上还有左右三分之一双击快进/快退，
         // 摆两个按钮只占地方。遥控器侧仍保留 ← → 键，不需要按钮充当遥控器的键盘。
         add(OsdSlot.Quality)
@@ -68,6 +85,8 @@ object PlayerOsd {
         aspectText: String,
     ): String = when (slot) {
         OsdSlot.PlayPause -> if (flags.playing) "暂停" else "播放"
+        OsdSlot.Prev -> "上一个"
+        OsdSlot.Next -> "下一个"
         OsdSlot.Quality -> "清晰度 $qualityText"
         OsdSlot.Speed -> "倍速 $speedText"
         OsdSlot.DanmakuToggle -> if (flags.danmakuEnabled) "弹幕 开" else "弹幕 关"

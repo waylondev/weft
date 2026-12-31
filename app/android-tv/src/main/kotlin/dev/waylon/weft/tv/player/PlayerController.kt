@@ -127,10 +127,12 @@ internal class PlayerController(
     }
 
     fun togglePlay() {
-        if (playWhenReady) player?.pause() else player?.play()
-        controlsVisible = true
-        // 不在此改 onBar：遥控器路径的焦点层由 PlayerKeyRouter 按播放/暂停态决定
-        // （暂停即进按钮行，见 route 的 Center 分支）；触摸手势在调用后显式退回画面层。
+        val wasPlaying = playWhenReady
+        if (wasPlaying) player?.pause() else player?.play()
+        // 暂停时必须呼出控制条（遥控器/触摸都要能立刻选控件）；恢复播放时不在这里强显——
+        // 画面层恢复由 PlayerKeyRouter 决定收起回观看态，按钮上恢复则保留控制条到自动隐藏。
+        // onBar 也不在此改：遥控器焦点层由 router 按播放/暂停态决定；触摸手势调用后显式退回画面层。
+        if (wasPlaying) controlsVisible = true
         touch()
     }
 
@@ -301,15 +303,22 @@ internal class PlayerController(
         if (renderedHeight > 0) "${renderedHeight}p" else state.qualityLabel
 
     val osdFlags: OsdFlags
-        get() = OsdFlags(
-            playing = playWhenReady,
-            hasSubtitles = vm.state.value.subtitles.isNotEmpty() || vm.state.value.subtitleDocuments.isNotEmpty(),
-            subtitleOn = customSubtitleIndex >= 0 ||
-                (subtitleEnabled && vm.state.value.subtitles.isNotEmpty()),
-            danmakuSupported = vm.state.value.danmakuSupported,
-            danmakuEnabled = vm.state.value.danmakuEnabled,
-            speedSupported = vm.state.value.seekable,
-        )
+        get() {
+            val queue = vm.state.value.queue
+            return OsdFlags(
+                playing = playWhenReady,
+                hasSubtitles = vm.state.value.subtitles.isNotEmpty() || vm.state.value.subtitleDocuments.isNotEmpty(),
+                subtitleOn = customSubtitleIndex >= 0 ||
+                    (subtitleEnabled && vm.state.value.subtitles.isNotEmpty()),
+                danmakuSupported = vm.state.value.danmakuSupported,
+                danmakuEnabled = vm.state.value.danmakuEnabled,
+                speedSupported = vm.state.value.seekable,
+                // 显式「上一个/下一个」只在真实连播/频道/相关推荐队列里出现；
+                // 队首/队尾对应方向缺席，不渲染点了没反应的占位按钮。
+                canPrev = vm.state.value.queueIndex > 0,
+                canNext = vm.state.value.queueIndex < queue.lastIndex,
+            )
+        }
 
     /** 哪些按钮该出现、什么顺序、写什么字，全在 [osdActions]（纯函数，有测试）。 */
     fun actions(state: PlayerViewModel.UiState): List<OsdAction> = osdActions(
@@ -321,6 +330,8 @@ internal class PlayerController(
     ) { slot ->
         when (slot) {
             OsdSlot.PlayPause -> togglePlay()
+            OsdSlot.Prev -> switchVideo(-1)
+            OsdSlot.Next -> switchVideo(1)
             OsdSlot.Quality -> openPanel(Panel.Quality)
             OsdSlot.Speed -> openPanel(Panel.Speed)
             OsdSlot.DanmakuToggle -> vm.setDanmakuEnabled(!state.danmakuEnabled)
