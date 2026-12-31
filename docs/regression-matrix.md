@@ -68,7 +68,7 @@
 | 编号 | 按键序列 / 场景 | 预期 | 类型 |
 |---|---|---|---|
 | FOCUS-01 | 首页选分区 → 点卡片进详情 → 进播放 → BACK 回详情 → BACK 回首页，立刻按 DOWN | 焦点在原分区内容墙的卡片上（不是停在分区 chip）；DOWN 正常下移，不被吞；再按 BACK 行为符合 COMMON-03 | 真机（P0 复现路径） |
-| FOCUS-02 | 首页聚焦分区 chip，连续按 DOWN（分别在：首卡已挂载 / 列表已滚动到深处 / 恢复点已随切源或返回卸载） | 恢复点仍挂载时精确回原卡；已卸载时**不消费 DOWN**，交声明式焦点：首卡挂载落首卡，深处由框架几何导航落视口内最近卡；任何情况不得「按了没反应」 | 单测 `RestoreTargetGateTest` + 真机 |
+| FOCUS-02 | 首页聚焦分区 chip，连续按 DOWN（分别在：首卡已挂载 / 列表已滚动到深处 / 恢复点已随切源或返回卸载） | 恢复点仍挂载时精确回原卡；已卸载时**不消费 DOWN**，交声明式焦点：首卡挂载落首卡，深处由框架几何导航落视口内最近卡；任何情况不得「按了没反应」。恢复重试耗尽（目标被回收 / 异步 requestFocus 假成功）后必须 `clearSpot()` 清空记忆点，下一次 DOWN 不再重复 `requestRestore` 吞键（只 `cancelRestore` 会留下 spot 导致反复吞键） | 单测 `RestoreTargetGateTest`、`FocusRestoreSpotClearTest` + 真机 |
 | FOCUS-03 | 详情页滚动后点相关推荐进下一个详情，连续多次 BACK | 逐层返回，焦点回到每个详情的来源卡片；无错位、无残留弹层 | 真机 |
 | FOCUS-04 | 播放页按 DOWN 出控制条 | 焦点落播放 / 暂停；左右在按钮间移动；UP 按「高能行 → 画面层」逐层返回；控制条隐藏后左右=快退 / 快进、上下=换视频 | 真机 + 单测 `PlayerKeyRouterTest` |
 | FOCUS-05 | 暂停（控制条可见）时按 DOWN | 进入底部按钮行（不是切下一个视频）；只有控制条隐藏时 DOWN 才换台 / 下一个 | 真机 |
@@ -79,6 +79,8 @@
 | FOCUS-10 | 面板 / 弹层打开时按 BACK、按 OK、按方向键 | BACK 只关最上层；OK 不穿透到下层；方向键不把焦点移到遮罩后的页面 | 真机 |
 | FOCUS-11 | 播放中切换上一个 / 下一个视频（UP / DOWN 或连播） | 新播放页控制条与焦点状态正确；快进 / 底部操作在切换后仍有效（历史 P0：切换后快进失效、底部按钮不可达） | 真机 |
 | FOCUS-12 | 85 寸电视 / 低端盒 / 大字体 / overscan | 焦点框不被屏幕边缘裁切，按钮与卡片在安全区内，动效不卡顿，遥控器手感无明显延迟 | TV 真机（手机不可替代） |
+| FOCUS-13 | 首页内容墙连续 DOWN 深滚到第 3~4 行并贴底，再连续按 DOWN（历史故障：相邻两卡间反复横跳 / 振荡、焦点行贴底不滚动） | 焦点稳定逐行下移，焦点行由统一 `WallFocusScope` pivot 保持在视口约 30%、下方始终露出下一排；不在相邻两卡间来回跳，不出现选中半张卡；逐段截图留证（修复提交 `4bbc4fe`：首页此前是唯一漏接 `WallFocusScope` 的内容墙；深滚时分区行 DOWN 也不得指向已回收的 index=0 首卡） | 真机（MI 8 SE）+ 截图 |
+| FOCUS-14 | 播放中按 OK 暂停的瞬间，立即按 RIGHT / DOWN（历史 P0：暂停后无选中描边，RIGHT 变成快进、要额外按 DOWN 才够得到按钮） | 暂停即进入底部控制按钮行且当前按钮有可见选中框；此时 RIGHT/LEFT 在按钮间移动（清晰度 / 倍速等），不触发 seek；DOWN 在按钮行 / 高能行 / 画面层间按层级移动；暂停态在画面层按 OK 恢复后焦点回画面层，RIGHT 恢复快退 / 快进；控制条完全隐藏时 UP/DOWN 仍是换台 / 换视频（该语义不得误删） | 真机 + 单测 `PlayerKeyRouterTest` |
 
 ### 3.3 搜索（SEARCH）
 
@@ -166,6 +168,22 @@
 | SOURCE-01 | 源开关、默认值与迁移 | 默认值只影响新装；不覆盖用户显式开关；迁移幂等；开关即时影响首页 / 搜索 / 播放能力 | 单测 + 真机 |
 | SOURCE-02 | 播放设置（默认清晰度、弹幕开关 / 样式、自动连播） | 真实生效并持久化；损坏 / 越界值回退默认 | 单测 |
 | SOURCE-03 | 「设置」一级入口 | 独立于「我的」，电视遥控器少绕一层；不合并 | 真机 |
+| SOURCE-04 | 设置页开关 / 状态控件一致性 | 开关形态与源管理页统一（TV 焦点可见、触控可用）；右侧「开 / 关 / 记录中 / 已开启」等状态文字必须与真实状态一致，不得出现无焦点态的纯文字退化；逐行真机截图核对（用户反馈过「开关图标变成文字」，需用 git 历史确认是否回归） | 真机 + UI 截图 |
+
+### 3.10 订阅 JSON / TVBox 站点（SUBSCRIPTION）
+
+> 对应 `provider/subscription` 与 ADR-0007：零内置地址、一个订阅 = 首页一个类别、默认关、添加成功自动启用；不做跨站聚合搜索排序、不做签名逆向 / DRM。
+
+| 编号 | 操作 | 预期 | 类型 |
+|---|---|---|---|
+| SUB-01 | 解析单层 `sites[]`（CMS JSON） | 识别 `{key,name,api,type?}`；`api` 含 `api.php` / `provide/vod` 时按 CMS 处理；`disabled`、非 http(s)、缺 name 的站点跳过且不崩 | 单测 `CmsApiTest`（固定样例） |
+| SUB-02 | 解析多仓顶层 `urls[]` | 兼容字符串数组与 `{url,name}` 对象；`urls[]` 与 `sites[]` 并存时都处理；每个 url 作为一个订阅仓再拉取其 `sites` | 单测 |
+| SUB-03 | 按 `type` 分流 | `type=0` CMS JSON、`type=1` CMS XML 正常解析；`type=3` JS 爬虫、`type=4` Python 爬虫（可能带 `jar/ext`）**不下载、不执行**，诚实计入「已跳过的不支持类型」并在订阅详情 / 源管理说明，不伪装可用 | 单测（跳过计数与原因） |
+| SUB-04 | 多仓 `site.key` 碰撞与重复添加 | 不同仓的同名 key 用「仓前缀 + 稳定 hash」生成全局 `sourceKey`，不互相覆盖；同一仓重复添加幂等，不产生重复源 / 重复类别 | 单测 |
+| SUB-05 | 生命周期与错误态 | 无内置地址；添加合法订阅后自动启用、首页出现该订阅类别；非法 URL / 非 JSON / 空 sites / 全部禁用走明确错误态（可重试 / 可删除），不崩、不污染首页；删除订阅后其类别与缓存移除 | 单测 + 真机 |
+| SUB-06 | 跨站分页与搜索诚实 | 无可靠跨站游标前，聚合列表首版单批返回、`nextPage=null`（诚实到底），不得每站传同一 page、凑满即停地重复 / 偏置翻页；搜索跨全部可用 CMS 站，结果带源标识、可进详情与播放 | 单测（去重 / 不伪造 nextPage） |
+| SUB-07 | 公共内核一致性 | 订阅源走标准 `Provider` 接口与公共加载 / 错误 / 空 / 分页 / 焦点 / 播放内核；公共 UI、VM、焦点、播放不得按 `providerId="subscription"` 写分支，差异只走能力声明与标准契约 | `ArchitectureBoundaryTest` + 代码评审 |
+| SUB-08 | 真实订阅端到端（需用户提供可用订阅 URL） | 添加 → 首页类别 → 列表 / 分页 → 搜索 → 详情 → 播放（含用户自填 `http://` 明文地址，依赖 `networkSecurityConfig` 白名单策略，见架构审核文档 §1） | 真机；未提供 URL 前以固定样例 JVM 单测为准，真机标 ⏳，不得宣称已验 |
 
 ---
 
@@ -173,12 +191,13 @@
 
 | 改动位置 / 类型 | 至少必跑用例 | 必跑自动化（定向） |
 |---|---|---|
-| `ui/tv-components` 焦点原语、`Focus.kt`、`FocusableSurface`、`HomeChrome` 分区行 / 源行、`WeftRoot` 返回恢复 | FOCUS-01~12、HOME-02/06/09、SEARCH-07、PLAYER-04/05/06 | `RestoreTargetGateTest`、`PlayerKeyRouterTest`、`ArchitectureBoundaryTest`，全量 app 单测 |
+| `ui/tv-components` 焦点原语、`Focus.kt`、`FocusableSurface`、`HomeChrome` 分区行 / 源行、`WeftRoot` 返回恢复 | FOCUS-01~14、HOME-02/06/09、SEARCH-07、PLAYER-04/05/06 | `RestoreTargetGateTest`、`FocusRestoreSpotClearTest`、`ChipDownTargetTest`、`PlayerKeyRouterTest`、`ArchitectureBoundaryTest`，全量 app 单测 |
 | 搜索 `SearchViewModel` / `SearchScreen` / 搜索相关公共态 | SEARCH-01~10、COMMON-04/05/06、HOME 冒烟 | `SearchViewModelTest`、`BiliSearchRetryTest`（动 BiliApi 时） |
 | 公共状态组件 `StateHost`/`States`/`PagedFooter`/`BufferingIndicator`/`RefreshProgressBar` | 所有列表页冒烟：HOME、SEARCH、DETAIL、LIB、SOURCE；COMMON-04/05 | app 全量单测 + 真机逐页看四态 |
 | 播放 `PlayerController`/`PlayerScreen`/`PlayerOsd`/`PlayerGestures`/`PlayerViewModel`/`PlayerEngine`/`BufferingHint` | PLAYER-01~12、LIVE-01~05、FOCUS-04/05/06/11、COMMON-08 | `PlayerOsdTest`、`PlayerViewModelTest`、`BufferingHintTest`、`PlayerKeyRouterTest`、`StallWatchdogTest` |
 | 弹幕能力 `DanmakuProvider` / `ProviderHub` / 各源实现 | PLAYER-07、LIVE-03、对应源全链路 | 各 `provider/*:jvmTest` |
 | 任一 `provider/*`：解析 / 分页 / 排序 / 搜索 / 详情 / 推荐 / 播放地址 | 该源 HOME/SEARCH/DETAIL/PLAYER 全链路 + 3.7 矩阵该行；分页事实回写 `pagination-matrix.md` | 该模块 `:provider:<name>:jvmTest` |
+| 订阅 JSON / TVBox `provider/subscription`：多仓 urls、type 分流、sourceKey、聚合分页、搜索 | SUB-01~08、HOME 订阅类别冒烟、SEARCH 跨站、PLAYER 起播 | `:provider:subscription:jvmTest`（固定样例）+ app 全量单测 |
 | 收藏 / 历史 / 下载 / 设置 / 存储迁移 | LIB-01~04、SOURCE-01/02 | `core:store` 迁移与并发测试、app 单测 |
 | 导航 / DI / 源注册 / 源切换器 | COMMON-01/03/07、HOME-07/08、SOURCE-01、全部源入口冒烟 | `ArchitectureBoundaryTest`、app 全量单测 |
 | 视觉令牌 / 全局主题 / 布局尺度 | 全部页面电视 + 手机截图对比；FOCUS-12 | lint + 真机，UI 大改须先有用户确认的方案 / 效果图 |
@@ -226,6 +245,18 @@ powershell -ExecutionPolicy Bypass -File .\scripts\tv-smoke.ps1 `
 
 脚本只做「遍历 + 截图 + 日志」，不做坐标点击，避免不同分辨率误触；完整按键序列与预期以本文件第 2、3 节为准。
 
+**焦点 / 播放分层专项**用 `scripts/tv-focus-regression.ps1`（FOCUS-01/02/13/14、PLAYER-04/05/10/12、LIVE-04）：固定序列覆盖「首页顶部桥 → 深滚 12 次振荡取证 → 详情返回后 DOWN 不吞键 → OK 暂停即进按钮行 → 暂停态 RIGHT 移动按钮而非快进 → 控制条隐藏态 UP/DOWN 换台」，逐屏截图、拉取 `files/diag/` 诊断与崩溃日志，结尾打印人工判定清单。
+
+```powershell
+# 已安装包时直接跑；debug 包加 -Package dev.waylon.weft.tv.debug
+powershell -ExecutionPolicy Bypass -File .\scripts\tv-focus-regression.ps1 -Device 3453c485
+# 或先覆盖安装 release（MIUI 弹安装确认时需在手机手动点「继续安装」）
+powershell -ExecutionPolicy Bypass -File .\scripts\tv-focus-regression.ps1 `
+  -Apk C:\weft-test\weft-0.64.31-348.apk -Device 3453c485
+```
+
+> 脚本只发按键与截图，**不自动判定焦点**；青框是否正确、是否振荡 / 吞键 / 误 seek 必须人看截图，并把结果登记到第 7 节。换台段建议在多 P / 连播 / 直播频道上执行，单集无队列时隐藏态 UP/DOWN 无变化属预期。
+
 ---
 
 ## 7. 执行记录
@@ -235,3 +266,4 @@ powershell -ExecutionPolicy Bypass -File .\scripts\tv-smoke.ps1 `
 | 日期 | 版本 code/name | 提交 | 设备 / 环境 | 自动化结果 | 真机结论（含未验项） | 遗留 / 后置 |
 |---|---|---|---|---|---|---|
 | 2026-12-31 | 347 / 0.64.30 | 待提交 | vm 单测 + MI 8 SE（待装包）+ 电视（用户验收） | 见提交说明 / 构建日志 | 待真机与电视验收 | 源切换器「更多源」面板（348）；作者 / 合集能力（后置）；中文拼音 composition；清晰度按真实视频轨门控；首帧前硬超时自动恢复（当前仅文案分级） |
+| 2027-01-01 | 348 / 0.64.31（版本号在 release 提交统一升） | `8e1bc88`、`f722ed6`、`4bbc4fe`、`1c58156` | vm 定向单测 + MI 8 SE（安装被 MIUI `INSTALL_FAILED_USER_RESTRICTED` 拦截，待手机授权） | tv-components 焦点用例、app `ChipDownTarget/PlayerKeyRouter/FocusRecovery/FocusRestore/DiagRedact` 均 BUILD SUCCESSFUL；全量 `allTests`/`lint`/`assembleRelease` 见本轮构建日志 | 真机 FOCUS-01/02/13/14、PLAYER-04/05、SUB-08 **待装包复测**，未装包前不记通过；TV 真机未验；SUB-01~07 以 JVM 固定样例测试为准 | 订阅 JSON/TVBox 增强；设置页开关形态 UI 复核（SOURCE-04）；默认源口径待拍板；「一镜」UI 待真机截图方案 |
