@@ -128,6 +128,13 @@ fun FocusableSurface(
             onReleasedLatest.value()
         }
     }
+    // 登记「当前已组合的恢复目标」：分区行 DOWN 消费按键前，用它判断记忆中的卡是否还在墙上。
+    // 与节点同生命周期，LazyGrid 回收 / 页面 pop 都会注销，避免对着已不存在的卡做异步恢复。
+    DisposableEffect(focusKey, focusIndex) {
+        val hasTarget = focusKey != null || focusIndex != null
+        if (hasTarget) FocusMemory.mountTarget(focusKey, focusIndex)
+        onDispose { if (hasTarget) FocusMemory.unmountTarget(focusKey, focusIndex) }
+    }
     // 入口动作登记。
     // 真机上 FocusRequester.requestFocus() 对"刚进页面的节点"会正常返回、却不真的给焦点
     // （16 次重试、间隔 90ms，onFocusChanged 一次都没触发），于是页面进来永远没有高亮、
@@ -443,6 +450,39 @@ object FocusMemory {
         lastKey = null
         lastIndex = null
         restorePending = false
+    }
+
+    // ---- 当前已组合、可作为分区行 DOWN 恢复落点的卡片（key / index 引用计数） ----
+    // 仅由 FocusableSurface 在进入 / 离开组合时维护；LazyGrid 回收与页面 pop 都会注销。
+    private val mountedKeyCount = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val mountedIndexCount = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+
+    internal fun mountTarget(key: String?, index: Int?) {
+        if (key != null) mountedKeyCount.merge(key, 1) { _, old -> old + 1 }
+        if (index != null) mountedIndexCount.merge(index, 1) { _, old -> old + 1 }
+    }
+
+    internal fun unmountTarget(key: String?, index: Int?) {
+        if (key != null) mountedKeyCount.computeIfPresent(key) { _, count -> if (count <= 1) null else count - 1 }
+        if (index != null) mountedIndexCount.computeIfPresent(index) { _, count -> if (count <= 1) null else count - 1 }
+    }
+
+    /**
+     * 同步判断记忆中的恢复点此刻是否真的能被当前已组合的卡片接住（认 key 或认位置）。
+     * 命中口径与 [claimsRestore] 一致，但额外要求目标已经组合、可聚焦；spot 为空（从未在卡片上
+     * 停留）时返回 false，调用方应直接交给声明式首卡焦点桥，而不是发起一次注定落空的恢复。
+     */
+    fun canRestoreSpot(spot: Spot?): Boolean {
+        if (spot == null) return false
+        val byKey = spot.key != null && mountedKeyCount.containsKey(spot.key)
+        val byIndex = spot.index != null && mountedIndexCount.containsKey(spot.index)
+        return byKey || byIndex
+    }
+
+    /** 测试隔离：清空挂载登记（生产代码不调用）。 */
+    internal fun clearMountedTargets() {
+        mountedKeyCount.clear()
+        mountedIndexCount.clear()
     }
 
     /** 返回动作发生时调用：下一次组合里命中 key 的控件会要回焦点。 */

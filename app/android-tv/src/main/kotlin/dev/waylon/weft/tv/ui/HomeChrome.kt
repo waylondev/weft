@@ -363,17 +363,22 @@ internal fun ChipRow(
                     return@onKeyEvent false
                 }
                 if (wallHasContent) {
-                    // 有卡片：优先恢复本分区上次聚焦的卡；新分区（切区时已 clearSpot）落到第一张。
-                    // 恢复点可能是深处的卡，而声明式 down=firstCardRequester 只到第一卡，所以这里
-                    // 手动恢复并消费事件，避免默认焦点导航把焦点抢走。
-                    if (FocusMemory.spot != null) {
+                    // 只有恢复点确实还挂在当前墙上（认卡或认位置）时，才消费 DOWN 并异步恢复到深处卡。
+                    // 否则（跨页返回后记忆被详情/播放页的焦点覆盖、卡片被「看过即隐藏」过滤或被
+                    // 懒加载回收、从未在卡片上停留）一次注定无人认领的 requestRestore 会旁路声明式
+                    // down 焦点桥，真机表现为「按 DOWN 没反应」，要再按一次 BACK 清掉记忆才恢复。
+                    // 此时不消费事件，交给上面的 focusProperties.down=firstCardRequester 与框架几何
+                    // 导航：首卡已挂载就精确落首卡，深处滚动位置由几何导航落到视口内最近的卡。
+                    val spot = FocusMemory.spot
+                    if (spot != null && FocusMemory.canRestoreSpot(spot)) {
                         // 只发恢复信号：目标卡的 LaunchedEffect 会在派发结束后自己 requestFocus，
                         // 不在按键回调里同步抢焦（同步 requestFocus 真机上可能"成功但焦点不动"）。
                         FocusMemory.requestRestore()
-                    } else {
-                        firstCardRequester.focusAfterDispatch()
+                        return@onKeyEvent true
                     }
-                    return@onKeyEvent true
+                    // 用户已主动按 DOWN 接管：中止可能仍在进行的「返回原位」恢复，避免它稍后抢焦。
+                    FocusMemory.cancelRestore()
+                    return@onKeyEvent false
                 }
                 // 无卡（加载中 / 错误 / 空态）：只发统一「进入墙」信号，作为目标晚挂载时的延迟落焦
                 // 兜底——加载中按钮和首卡都还没组合，声明式焦点桥此刻没有可聚焦目标。
