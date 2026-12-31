@@ -118,9 +118,12 @@ if ($Apk) {
 }
 
 Write-Host "== version =="
-Invoke-Adb shell dumpsys package $Package |
+$verLines = Invoke-Adb shell dumpsys package $Package |
     Select-String -Pattern "versionCode|versionName" |
-    Select-Object -First 2
+    Select-Object -First 2 |
+    ForEach-Object { $_.Line.Trim() }
+$verLines | ForEach-Object { Write-Host $_ }
+$verOne = ($verLines -join "；")
 
 Write-Host "== cold launch =="
 Invoke-Adb shell am force-stop $Package | Out-Null
@@ -157,9 +160,12 @@ Save-Shot "10-paused-right"
 Step -Title "D5 暂停态 DOWN：在按钮行/高能行/画面层间下移" -Key "KEYCODE_DPAD_DOWN" -WaitMs 800 -Shot "11-paused-down"
 
 # ---------- E. 控制条隐藏后 UP/DOWN：换台语义，且不拉出按钮行 ----------
+# 注意：D3 是暂停态，控制条常显且不会自动隐藏；必须先 CENTER 恢复播放，
+# 播放中控制条才会在数秒无操作后自动隐藏。D5 的 DOWN 已把焦点从按钮行带回画面层，
+# 因此此处 CENTER 在画面层的语义是「恢复播放」。若人工改过焦点层，请先 BACK 退出重进。
 Write-Host ""
-Write-Host "== E 回到画面层并等待控制条自动隐藏（FOCUS-04/05、PLAYER-10/12） ==" -ForegroundColor Cyan
-for ($i = 0; $i -lt 3; $i++) { Send-Key "KEYCODE_DPAD_UP" -WaitMs 450 }
+Write-Host "== E 恢复播放并等待控制条自动隐藏（FOCUS-04/05、PLAYER-10/12） ==" -ForegroundColor Cyan
+Step -Title "E0 画面层 CENTER 恢复播放（暂停常显不会自动隐藏）" -Key "KEYCODE_DPAD_CENTER" -WaitMs 1500
 Start-Sleep -Seconds 5
 Save-Shot "12-controls-hidden"
 Step -Title "E1 控制条隐藏时 DOWN（有队列=下一个/换台；无队列=no-op；均不得弹出按钮行或 seek）" -Key "KEYCODE_DPAD_DOWN" -WaitMs 4500 -Shot "13-hidden-down"
@@ -203,5 +209,44 @@ Write-Host "== 人工判定清单（对照 docs/regression-matrix.md） ==" -For
 ) | ForEach-Object { Write-Host "  [ ] $_" }
 
 Write-Host ""
+# ---------- H. 生成可勾选回归登记表（每次改动一轮，人工核对后回填矩阵） ----------
+$report = Join-Path $Shots "回归登记.md"
+$fatals = if ($crash -match "FATAL EXCEPTION") { "**发现 FATAL EXCEPTION，见同目录 logcat**" } else { "未发现 FATAL EXCEPTION" }
+$md = @"
+# weft 焦点 / 播放专项回归登记
+
+- 时间：$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+- 设备：$Device
+- 包：$Package
+- 版本：$verOne
+- 截图 / 日志目录：$Shots
+- 崩溃检测：$fatals
+
+> 用法：逐张查看截图中的青色焦点框（Compose 的 uiautomator 焦点上报可能误报，以青框为准），
+> 在「结果」列勾选，并把结论回填到 `docs/regression-matrix.md` 第 7 节执行记录。
+> 脚本只做按键 / 截图 / 日志采集，不自动判定焦点对错；任何 ☐失败 都要附截图与复现按键序列。
+
+| 用例 | 对应截图 | 预期 | 结果 | 备注 / 复现 |
+|---|---|---|---|---|
+| FOCUS-13 深滚稳定 | 03-deep-* | 逐行下移、焦点行稳定，无相邻卡振荡 / 横跳 / 半张卡选中 | ☐通过 ☐失败 | |
+| FOCUS-01/02 返回恢复 | 05-back-home、06-down-after-back | 返回恢复原卡或分区行；紧接着 DOWN 立即响应，不吞键、不需再按 BACK | ☐通过 ☐失败 | |
+| FOCUS-14 暂停即进按钮行 | 09-paused-bar、10-paused-right | OK 暂停瞬间控制条常显且播放钮有青框；RIGHT 是移动按钮而非快进（进度不变） | ☐通过 ☐失败 | |
+| FOCUS-04/05 分层与隐藏换台 | 11-paused-down、12-controls-hidden、13/14 | 按钮行 / 高能行 / 画面层分层正确；控制条隐藏后 DOWN/UP 为换台（有队列）且不弹出按钮行 | ☐通过 ☐失败 | |
+| PLAYER-12 切视频后可用 | 13-hidden-down、14-hidden-up | 切换后播放、快进、底部按钮、弹幕仍可用，不出现切换后快进失效 | ☐通过 ☐失败 ☐无队列 | |
+| LIVE-04 直播（如适用） | 全程 | 上下换台、频道焦点闭环；直播无进度条 / 倍速，左右给不支持提示 | ☐通过 ☐失败 ☐不适用 | |
+| COMMON-08 无崩溃 / 黑屏 / 出屏 | 全程 + logcat | 无 FATAL、无黑屏、焦点不消失到屏幕外；BACK 层级符合预期 | ☐通过 ☐失败 | |
+
+## 未验 / 遗留（禁止记通过）
+
+- TV 85 寸 / 真实遥控器 / overscan / 低端盒（FOCUS-12）：手机不可替代，需 TV 真机。
+- B站登录态云端收藏默认夹双写、点赞按钮（DETAIL-04）：需手机扫码登录后补测；本地收藏已可验。
+- 订阅 JSON / TVBox 真实端到端 SUB-08：需用户提供可用订阅 URL，当前仅 JVM 固定样例。
+- 多 P / 连播队列：单集视频在控制条隐藏态 UP/DOWN 为 no-op 属预期，需真实多 P / 队列视频验证换台。
+- 搜索返回恢复与中文输入（SEARCH-09）、A站 / PeerTube 切换、我的 / 下载 / 历史 / 设置：本焦点脚本不覆盖，按矩阵源×场景表另跑。
+"@
+Set-Content -Path $report -Value $md -Encoding utf8
+Write-Host ("回归登记表：{0}" -f $report) -ForegroundColor Green
+
+Write-Host ""
 Write-Host ("截图 / 日志 / 诊断目录：{0}" -f $Shots) -ForegroundColor Green
-Write-Host "完成。请逐张查看青框并把结果登记到 docs/regression-matrix.md 第 7 节执行记录。"
+Write-Host "完成。请逐张查看青框，填写《回归登记.md》，并把结果登记到 docs/regression-matrix.md 第 7 节。"
