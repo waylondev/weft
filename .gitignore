@@ -10,3 +10,10 @@ keystore/*.jks
 .kotlin/
 keystore/keystore.properties
 keystore/*.properties
+keystore/*.keystore
+
+# 本地 agent / 评审工作区状态
+.workbuddy/
+
+# 发布产物
+*.aab
