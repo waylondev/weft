@@ -1,7 +1,7 @@
 # Weft 分页与加载真实性矩阵
 
 > 实测时间：2026-12-29 初测，2026-12-30 复核（含 wbi 签名复测），2026-12-30 晚补测 A站频道流 `query/match` 与 B站登录态对照。环境：云主机出口，桌面 Chrome UA、未登录、无账号 cookie（仅公开指纹参数）；登录态对照使用真机扫码 Cookie（见第 6 节）。
-> 适用分支：`feat/multi-source-local-first`。
+> 代码主线：`main`（以 GitHub 远端为准，见 `AGENTS.md` §2）。
 > 总原则：**服务端给页码 / 游标才翻页；固定榜单、一次性清单第一页给全，不做本地切片、不伪造下一页、不重复加载凑数。**
 
 ---
@@ -93,6 +93,39 @@ A 站现行一级频道 `channelId`（名称以 `query/match` 的 `channelInfo.n
 - App 域名 `api-new.app.acfun.cn` 可能另有签名接口；PC 端 `query/match` 已满足分页，无需再碰签名。
 
 > 产品口径（2026-12-30 晚更新，当日真机复核修正）：A 站 **10 个视频频道 + 搜索**都是真分页（每页约 30，实测 28/29/30 波动），可滚动加载；**热榜**是固定日/周榜、一次给完，到底统一「已经到底了」，不显示条数、不做本地切片、不伪造下一页。文章频道 63 不接入。
+
+---
+
+## 2.5 PeerTube（provider/peertube，默认实例 tilvids.com）
+
+> 2026-12-31 实测，云主机出口、桌面 UA、匿名。默认实例国内可达；分类/列表走具体实例，搜索走联邦索引 `sepiasearch.org`，两者数据源不同：搜索结果的 `host` 取自视频 `url` 字段，详情/播放回各实例。
+
+### 2.5.1 首页分区、分页与搜索排序
+
+| 模块 | 端点 | 参数 | 实测 | App 行为 |
+|---|---|---|---|---|
+| 热门 | `https://<host>/api/v1/videos` | `sort=-trending&count=20&start=0&nsfw=false&isLive=false` | `start=0/20` 各 20 条、id 不同；`total` 可判底 | 首页「热门」分区，真分页 |
+| 内容分类 | 同上 | 追加 **`categoryOneOf=<id>`**（不是 `category=<id>`） | 旧 `category=` 被静默忽略、仍返回全量；`categoryOneOf` 才真过滤。16 个实测非空分类（id：中文）：15 科技、13 教育、10 娱乐、7 游戏、12 教程、11 新闻时政、6 旅行、1 音乐、2 电影、9 喜剧、3 交通工具、18 美食、4 艺术、5 体育、8 人物、14 公益 | 分类表为内置实测静态表（`PeerTubeProvider.CATEGORIES`，与 B/A 分区表同性质）；分类 id 是实例枚举，换 host 需重测；小分类一次给完，空分类走统一空态，不造假 |
+| 搜索 | `https://sepiasearch.org/api/v1/search/videos` | `search=<q>&count=20&start=<n>&nsfw=false&isLive=false` | 真分页，`total` 随词变化；`start=0/20` 不同 id | 单源搜索；`nextPage` 按本页是否满 `COUNT` 给 |
+| 搜索排序 | 同上追加 `sort=` | 综合不传；最新 `-createdAt`；最多播放 `-views` | 2026-12-31 实测：`-createdAt` 日期严格降序（2026-12-08→06-19），`-views` 播放量严格降序（52→6）；**无弹幕排序参数** | `FilterableSearch.supportedSorts = {综合, 最新, 最多播放}`，UI 不露出「最多弹幕」；`Danmaku` 若被传入 fail-closed 抛 `Unsupported`，不静默降级成综合 |
+
+### 2.5.2 相关推荐与已知受限端点
+
+- 官方 `/api/v1/videos/{uuid}/recommendations`、`/api/v1/channels`、`/api/v1/video-tags`、`/api/v1/video-categories` 在 tilvids / framatube / peertube.tv 均返回空 body 或 400（响应头含 `X-SSO-WAT`，疑为 SSO/网关拦截），**不做动态分类、不伪装官方推荐**。
+- 相关推荐兜底：取当前视频**同分类热门流**并排除自己，明确是「同分类热门」而非官方推荐；无分类或取流失败时整块隐藏，不留空白骨架。
+- 视频 id 编码为 `host|uuid`；详情/播放走 `https://<host>/api/v1/videos/<uuid>`；播放地址优先 HLS（progressive 常只有 “Audio only” 一条）。
+
+---
+
+## 2.6 我的播单（provider/playlist，M3U）
+
+> 2026-12-31 实测 `https://iptv-org.github.io/iptv/countries/cn.m3u`：167 个频道。
+
+- 播单是**容器型源**：一个 M3U 地址 = 一个容器卡，`genres=emptyList()`，摘要「共 N 个频道」；不把频道平铺成首页视频卡。
+- 频道分组取 `group-title`：`Undefined`/空/`Unknown` 归并为「未分组」；分号复合组（如 `Animation;Kids`）取首段；常见英文组映射中文（General→综合、News→新闻、Movies→电影、Sports→体育、Education→教育、Kids→少儿、Music→音乐、Entertainment→娱乐、Documentary→纪录片、Lifestyle→生活、Business→财经、Religious→宗教、Culture→文化 等）。
+- 详情页 `ChannelBrowser`：分组 chip 横滑 + 频道网格（单元宽约 208dp、高 58dp），焦点链闭环；`channelValue="<playlistId>#<index>"`，按第一个 `#` 拆分；M3U 缓存 10 分钟。
+- 播放页上下键在该播单频道队列换台（复用直播队列）；仅 `isLive && episodes.size>1` 时显示频道浏览器。
+- 需用户自备 M3U 地址，**默认关闭**，添加成功后自动启用；不内置任何第三方社区订阅地址。
 
 ---
 
