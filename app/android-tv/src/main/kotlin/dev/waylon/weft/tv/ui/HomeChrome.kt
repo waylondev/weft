@@ -321,8 +321,14 @@ internal fun ChipRow(
     compact: Boolean,
     /** 当前选中 chip 的焦点入口：从顶栏往下、从内容墙往上都落到它身上。 */
     chipRequester: FocusRequester,
-    /** 分区行按下：进内容墙并落到该分区上次聚焦的卡（新分区默认第一张）。 */
+    /** 分区行按下：有卡片时进墙并落到该分区上次聚焦的卡（新分区默认第一张）。 */
     firstCardRequester: FocusRequester,
+    /** 墙上没有卡片（加载 / 错误 / 空态）时，DOWN 落到状态主按钮（重试 / 去配置）。 */
+    wallActionRequester: FocusRequester,
+    /** 当前墙是否已有卡片：决定 DOWN 走卡片恢复还是状态主按钮。 */
+    wallHasContent: Boolean,
+    /** 无卡片（加载中/错误/空态）时按 DOWN：发出统一「进入内容墙」信号，由就绪后的组件落焦。 */
+    onRequestEnterWall: () -> Unit,
     /** 分区行按上：回顶栏当前源。 */
     sourceRequester: FocusRequester,
     /** 某枚分区 chip 获得焦点：参数是分区 key（"更多"为空串），首页据此防抖即切。 */
@@ -344,15 +350,16 @@ internal fun ChipRow(
         val verticalBridge = Modifier
             .focusProperties {
                 up = sourceRequester
-                // 兜底：没有可恢复焦点时（冷启动/刚切分区），默认进第一张卡。
-                down = firstCardRequester
+                // 有卡片：默认进第一张（或由恢复信号落到上次的卡）；
+                // 无卡片：声明式指向错误 / 空态主按钮，框架在目标挂载时直接聚焦。
+                down = if (wallHasContent) firstCardRequester else wallActionRequester
             }
             .onKeyEvent { event ->
-                // 分区行 DOWN 进墙：优先恢复本分区上次聚焦的卡，而不是固定回第一张。
-                // 必须消费这次按键、阻止默认 down=首卡导航：首卡一旦先获焦，会在 note() 里把
-                // lastKey 覆盖成首卡，随后的恢复认领反而失败（焦点被钉在第一行第一列）。
-                // 长按的重复 DOWN 也安全：恢复信号幂等，焦点进墙后事件就不再发给 chip。
-                if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
+                if (event.type != KeyEventType.KeyDown || event.key != Key.DirectionDown) {
+                    return@onKeyEvent false
+                }
+                if (wallHasContent) {
+                    // 有卡片：优先恢复本分区上次聚焦的卡；新分区（切区时已 clearSpot）落到第一张。
                     if (FocusMemory.spot != null) {
                         // 只发恢复信号：目标卡的 LaunchedEffect 会在派发结束后自己 requestFocus，
                         // 不在按键回调里同步抢焦（同步 requestFocus 真机上可能"成功但焦点不动"）。
@@ -360,10 +367,13 @@ internal fun ChipRow(
                     } else {
                         firstCardRequester.focusAfterDispatch()
                     }
-                    true
                 } else {
-                    false
+                    // 内容还没就绪（慢源/慢分区首屏加载中、错误、空态）：发统一「进入墙」信号，
+                    // 由内容/状态组件在目标挂载后重试落焦。不能对尚未挂载的首卡一次性 requestFocus
+                    // 就吞键——全站整榜、PeerTube 等慢加载分区会表现为「按 DOWN 没反应」。
+                    onRequestEnterWall()
                 }
+                true
             }
         shown.forEach { section ->
             Pill(
@@ -417,23 +427,4 @@ internal fun chipSlots(sections: List<FeedSection>, selectedKey: String): List<F
     }
 }
 
-/** 换分区时的细进度条：告诉用户"正在换，上一屏先留着"，而不是整片变空。 */
-@Composable
-internal fun SwitchProgressBar() {
-    val transition = rememberInfiniteTransition(label = "switch")
-    val alpha by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.85f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(700),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "switchAlpha",
-    )
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(2.dp)
-            .background(WeftColors.Accent.copy(alpha = alpha)),
-    )
-}
+

@@ -10,8 +10,10 @@ import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.PlaybackCandidate
 import dev.waylon.weft.core.model.PlaybackSpec
+import dev.waylon.weft.core.model.PagedState
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
+import dev.waylon.weft.core.model.RelatedPage
 import dev.waylon.weft.core.provider.CloudFavoriteProvider
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.provider.RelatedProvider
@@ -55,6 +57,8 @@ class DetailViewModelTest {
         private val detailFails: ProviderError? = null,
         private val relatedFails: Boolean = false,
         private val related: List<MediaItem> = emptyList(),
+        private val relatedMore: List<MediaItem> = emptyList(),
+        private val relatedNext: Int? = null,
         private val comment: Boolean = true,
         private val cloudResult: Boolean = true,
         private val cloudThrows: Boolean = false,
@@ -62,6 +66,9 @@ class DetailViewModelTest {
 
         /** 每次云端收藏同步的目标状态（true=收藏，false=取消）。 */
         val cloudCalls = mutableListOf<Boolean>()
+
+        /** 第 2 页前 N 次请求抛网络异常，用于模拟「翻页失败后重试成功」。 */
+        var secondPageFailures = 0
 
         override val id: String = "fake"
         override val displayName: String = "假源"
@@ -84,9 +91,20 @@ class DetailViewModelTest {
         override suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec =
             PlaybackSpec(listOf(PlaybackCandidate("https://x/y.mp4", Container.PROGRESSIVE)))
 
-        override suspend fun related(id: MediaId, limit: Int): List<MediaItem> {
+        override suspend fun relatedPage(id: MediaId, page: Int, limit: Int): RelatedPage {
             if (relatedFails) error("相关推荐炸了")
-            return related
+            if (page == 2 && secondPageFailures > 0) {
+                secondPageFailures--
+                throw ProviderError.Network("page2 down")
+            }
+            val items = when (page) {
+                1 -> related
+                2 -> relatedMore
+                else -> emptyList()
+            }
+            // 只模拟「第 1 页声明有下一页、第 2 页到底」；page>2 不再给游标。
+            val next = if (page == 1) relatedNext else null
+            return RelatedPage(items, next)
         }
 
         override suspend fun setCloudFavorite(id: MediaId, added: Boolean): Boolean {
@@ -164,7 +182,8 @@ class DetailViewModelTest {
         val state = viewModel.state.value
         assertFalse(state.loading)
         assertNull(state.detail)
-        assertTrue(state.error!!.contains("不可访问"), "别把上游的 -10403 直接甩给用户，实际：${state.error}")
+        // 地区受限统一走 ContentMessages：「当前地区暂时无法访问该内容。」，不把 -10403 甩给用户。
+        assertTrue(state.error!!.contains("无法访问"), "别把上游的 -10403 直接甩给用户，实际：${state.error}")
     }
 
     @Test
@@ -186,6 +205,57 @@ class DetailViewModelTest {
         advanceUntilIdle()
 
         assertEquals(listOf("别的片子"), viewModel.state.value.related.map { it.title })
+    }
+
+    @Test
+    fun `related paging appends dedupes and reaches end`() = runTest(dispatcher) {
+        val first = listOf(
+            MediaItem(MediaId("fake", "r1"), "一"),
+            MediaItem(MediaId("fake", "r2"), "二"),
+        )
+        // r2 在第二页重复出现，验证按 id 去重；r3 是新内容。
+        val second = listOf(
+            MediaItem(MediaId("fake", "r2"), "二重复"),
+            MediaItem(MediaId("fake", "r3"), "三"),
+        )
+        val (viewModel, _, _) = vm(
+            FakeProvider(related = first, relatedMore = second, relatedNext = 2),
+        )
+        advanceUntilIdle()
+        assertEquals(listOf("一", "二"), viewModel.state.value.related.map { it.title })
+        assertEquals(2, viewModel.state.value.relatedNextPage)
+
+        viewModel.loadMoreRelated()
+        advanceUntilIdle()
+
+        assertEquals(listOf("一", "二", "三"), viewModel.state.value.related.map { it.title })
+        assertNull(viewModel.state.value.relatedNextPage)
+        assertTrue(viewModel.state.value.relatedPaged is PagedState.End)
+    }
+
+    @Test
+    fun `related paging failure keeps rows and retries`() = runTest(dispatcher) {
+        val first = listOf(MediaItem(MediaId("fake", "r1"), "一"))
+        val second = listOf(MediaItem(MediaId("fake", "r2"), "二"))
+        val provider = FakeProvider(related = first, relatedMore = second, relatedNext = 2)
+        provider.secondPageFailures = 1
+        val (viewModel, _, _) = vm(provider)
+        advanceUntilIdle()
+
+        viewModel.loadMoreRelated()
+        advanceUntilIdle()
+
+        val failed = viewModel.state.value
+        assertEquals(listOf("一"), failed.related.map { it.title }, "翻页失败不能卸掉已加载横条")
+        assertTrue(failed.relatedPaged is PagedState.Error, "翻页失败要在尾部给错误态")
+        assertEquals(2, failed.relatedNextPage, "失败后游标保留，重试仍取第 2 页")
+
+        viewModel.loadMoreRelated()
+        advanceUntilIdle()
+
+        val retried = viewModel.state.value
+        assertEquals(listOf("一", "二"), retried.related.map { it.title })
+        assertTrue(retried.relatedPaged is PagedState.End)
     }
 
     @Test

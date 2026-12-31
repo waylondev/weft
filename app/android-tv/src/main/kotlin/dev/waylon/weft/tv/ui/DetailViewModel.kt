@@ -4,10 +4,11 @@ package dev.waylon.weft.tv.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.waylon.weft.core.model.Capability
+import dev.waylon.weft.core.model.ContentFailures
 import dev.waylon.weft.core.model.MediaDetail
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.MediaId
-import dev.waylon.weft.core.model.ProviderError
+import dev.waylon.weft.core.model.PagedState
 import dev.waylon.weft.core.provider.CloudFavoriteProvider
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.provider.ReactionProvider
@@ -50,6 +51,10 @@ class DetailViewModel(
         val notice: String? = null,
         /** 相关推荐。空表示该源不给或暂时取不到——不显示这一块，而不是显示"暂无"。 */
         val related: List<MediaItem> = emptyList(),
+        /** 相关推荐下一页页码；null 表示没有更多（源不支持分页或已到底）。 */
+        val relatedNextPage: Int? = null,
+        /** 相关推荐翻页尾部状态：加载中 / 失败重试；首屏失败整块隐藏，不进这个状态。 */
+        val relatedPaged: PagedState = PagedState.Idle,
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -91,7 +96,7 @@ class DetailViewModel(
                     }
                 }
                 .onFailure { error ->
-                    _state.update { it.copy(loading = false, error = error.toUserMessage()) }
+                    _state.update { it.copy(loading = false, error = ContentFailures.from(error).message) }
                 }
             // 点赞态单独问一次：它是写操作的前置。
             // 问不到（没登录的源会直接失败）就不出现这枚按钮 —— 以前一律置 true，
@@ -101,14 +106,59 @@ class DetailViewModel(
                 val liked = runCatching { reactions.isLiked(mediaId) }.getOrNull()
                 _state.update { it.copy(likedSupported = liked != null, liked = liked == true) }
             }
-            // 相关推荐独立加载：它是"锦上添花"，慢或失败都不能拖住详情页主体
-            runCatching { hub.related(mediaId, limit = 30) }
-                .onSuccess { items ->
-                    // 不做"看过就摘"的过滤：上游给什么就是什么，只把"当前这条自己"剔掉。
-                    _state.update {
-                        it.copy(related = items.filterNot { item -> item.id == mediaId })
-                    }
+            // 相关推荐独立加载：它是"锦上添花"，慢或失败都不能拖住详情页主体。
+            // 首屏失败（含 Hub 超时 / 不支持）统一收敛为空，整块隐藏；翻页失败走
+            // loadMoreRelated 的尾部错误，保留已加载横条，不把异常当成"到底"。
+            val first = runCatching {
+                hub.relatedPage(mediaId, page = 1, limit = RELATED_PAGE_SIZE)
+            }.getOrNull()
+            if (first == null) {
+                _state.update {
+                    it.copy(related = emptyList(), relatedNextPage = null, relatedPaged = PagedState.Idle)
                 }
+            } else {
+                // 不做"看过就摘"的过滤：上游给什么就是什么，只把"当前这条自己"剔掉。
+                val items = first.items.filterNot { item -> item.id == mediaId }
+                _state.update {
+                    it.copy(
+                        related = items,
+                        relatedNextPage = first.nextPage,
+                        relatedPaged = if (first.nextPage != null) PagedState.Idle else PagedState.End,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * 相关推荐横条触底加载下一页。防重入；翻页失败保留已加载内容，只在尾部给可重试错误，
+     * 不卸掉横条、不把失败伪装成"已经到底"。
+     */
+    fun loadMoreRelated() {
+        val current = _state.value
+        val nextPage = current.relatedNextPage ?: return
+        if (current.relatedPaged is PagedState.Loading) return
+        viewModelScope.launch {
+            _state.update { it.copy(relatedPaged = PagedState.Loading) }
+            val result = runCatching {
+                hub.relatedPage(mediaId, page = nextPage, limit = RELATED_PAGE_SIZE)
+            }
+            result.onSuccess { page ->
+                // 游标翻页理论上不重复，仍按 id 去重兜底，避免上游边界重叠时横条出现同一张卡。
+                val merged = (current.related + page.items.filterNot { it.id == mediaId })
+                    .distinctBy { it.id.toString() }
+                _state.update {
+                    it.copy(
+                        related = merged,
+                        relatedNextPage = page.nextPage,
+                        relatedPaged = if (page.nextPage != null) PagedState.Idle else PagedState.End,
+                    )
+                }
+            }.onFailure { error ->
+                _state.update {
+                    it.copy(relatedPaged = PagedState.Error(ContentFailures.from(error)))
+                }
+            }
         }
     }
 
@@ -215,16 +265,12 @@ class DetailViewModel(
             _state.update { it.copy(favoritePending = false) }
         }
     }
-}
 
-/** 错误按类型给话术，不把上游原文丢给用户。 */
-fun Throwable.toUserMessage(): String = when (this) {
-    is ProviderError.AuthRequired -> message?.takeIf { it.isNotBlank() } ?: "这个源需要登录，暂时不支持。"
-    is ProviderError.RegionBlocked -> "该内容在当前网络下不可访问。"
-    is ProviderError.RateLimited -> "请求太频繁，稍后再试。"
-    is ProviderError.NotFound -> message?.takeIf { it.isNotBlank() } ?: "内容不存在或已被移除。"
-    is ProviderError.UpstreamChanged -> "上游接口有变化，这个源可能需要更新。"
-    is ProviderError.Timeout -> "请求超时，检查网络后重试。"
-    is ProviderError.Network -> "网络不可用，检查网络后重试。"
-    else -> message ?: "未知错误"
+    private companion object {
+        /**
+         * 相关推荐的期望页大小：真分页源（PeerTube）按此固定步长翻页（一屏宽卡多一点）；
+         * 无分页的固定清单源（B站 archive/related）一次返回上游全集，不按此截断，nextPage=null。
+         */
+        const val RELATED_PAGE_SIZE = 14
+    }
 }

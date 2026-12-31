@@ -60,6 +60,7 @@ import kotlinx.coroutines.delay
 import dev.waylon.weft.core.model.Episode
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.model.PagedState
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
@@ -75,9 +76,12 @@ import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.LoadingPane
 import dev.waylon.weft.ui.tv.MetaChip
 import dev.waylon.weft.ui.tv.PosterArt
+import dev.waylon.weft.ui.tv.RailPagedFooter
+import dev.waylon.weft.ui.tv.loadMoreNearEnd
 import dev.waylon.weft.ui.tv.PosterCard
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import dev.waylon.weft.tv.download.DownloadEntry
 import dev.waylon.weft.ui.tv.WeftButton
 
@@ -209,6 +213,13 @@ fun DetailScreen(
                     val railCellWidth = ((maxWidth - WeftDimen.ScreenPadding * 2 - WeftDimen.CardGap * (railColumns - 1)) / railColumns)
                         .coerceAtLeast(150.dp)
                     val railCover = (railCellWidth * 9f / 16f)
+                    // 相关推荐横条：触底自动续页（仅 nextPage 非空的真分页源），与首页/搜索共用同一判据。
+                    val relatedListState = rememberLazyListState()
+                    relatedListState.loadMoreNearEnd(
+                        enabled = state.relatedNextPage != null &&
+                            state.relatedPaged !is PagedState.Loading,
+                        onLoadMore = vm::loadMoreRelated,
+                    )
                     // 选集数字格列数：固定宽高/间距，按内容宽反推（与下方数字格同一套常量）。
                     // 放在 Column 外：这里处于 BoxWithConstraintsScope，能直接拿到 maxWidth；
                     // 放进 Column 的内层 lambda 会因多 receiver 隐式解析而编译失败。
@@ -557,7 +568,10 @@ fun DetailScreen(
                             )
                         }
                         Spacer(Modifier.height(10.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap)) {
+                        LazyRow(
+                            state = relatedListState,
+                            horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
+                        ) {
                             itemsIndexed(state.related, key = { _, it -> it.id.toString() }) { index, item ->
                                 PosterCard(
                                     item = item,
@@ -569,6 +583,22 @@ fun DetailScreen(
                                     // 相关推荐与当前详情同源，不重复挂源名角标。
                                     showBadge = false,
                                 )
+                            }
+                            // 触底加载 / 失败重试尾部；Idle/End 不占位。失败保留已加载卡片，不卸横条。
+                            if (state.relatedPaged is PagedState.Loading ||
+                                state.relatedPaged is PagedState.Error
+                            ) {
+                                item {
+                                    RailPagedFooter(
+                                        state = state.relatedPaged,
+                                        onRetry = vm::loadMoreRelated,
+                                        modifier = Modifier
+                                            .width(railCellWidth)
+                                            .height(railCover)
+                                            .then(railUpModifier)
+                                            .then(railDownModifier),
+                                    )
+                                }
                             }
                         }
                     }

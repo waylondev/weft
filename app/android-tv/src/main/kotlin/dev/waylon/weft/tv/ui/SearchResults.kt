@@ -1,33 +1,26 @@
 package dev.waylon.weft.tv.ui
 
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import dev.waylon.weft.core.model.ContentFailures
 import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.model.PagedState
 import dev.waylon.weft.ui.tokens.LocalCompactUi
-import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
-import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.FocusMemory
+import dev.waylon.weft.ui.tv.PagedFooter
 import dev.waylon.weft.ui.tv.PosterCard
 import dev.waylon.weft.ui.tv.loadMoreNearEnd
 
@@ -40,6 +33,10 @@ import dev.waylon.weft.ui.tv.loadMoreNearEnd
  *
  * 唯一的显式焦点桥是「第一行按上」：用 [focusProperties] 声明式指向排序行 / 搜索框，
  * 替代旧的容器 onPreviewKeyEvent 手动改下标。
+ *
+ * 列表尾部的加载更多 / 失败重试 / 到底统一用公共 [PagedFooter]，与首页内容墙同一套状态与视觉；
+ * 搜索页刻意让分页错误不可聚焦（[PagedFooter.errorFocusable] = false），TV 触底自动重试，
+ * 焦点始终留在卡片上。
  */
 @Composable
 internal fun ResultsBlock(
@@ -111,61 +108,20 @@ internal fun ResultsBlock(
                 )
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
-                SearchListFooter(
-                    loadingMore = state.loadingMore,
-                    loadMoreError = state.loadMoreError,
-                    hasMore = state.hasMore,
-                    onRetryLoadMore = vm::loadMore,
+                PagedFooter(
+                    state = when {
+                        state.loadingMore -> PagedState.Loading
+                        state.loadMoreError -> PagedState.Error(ContentFailures.unavailable())
+                        !state.hasMore -> PagedState.End
+                        else -> PagedState.Idle
+                    },
+                    onRetry = vm::loadMore,
+                    endText = "已经到底了",
+                    // 搜索墙尾错误只响应触摸 / 触底自动重试，不进遥控器焦点链。
+                    errorFocusable = false,
                 )
             }
         }
-        }
-    }
-}
-
-/**
- * 结果墙底部唯一的状态行：加载更多 / 分页失败重试 / 到底提示。
- *
- * 只在对应状态出现，常态不占位；不弹对话框，也不挤占顶部排序行。
- * 排序 / 筛选刷新失败不在此占位：旧结果保留、排序高亮回退，并用瞬时 Toast 说明
- * （见 SearchScreen 的 notice 副作用），避免在列表末尾常驻一行「刷新失败重试」。
- * 分页失败的重试只接触摸手势、不进遥控器焦点链：TV 上滚到底会由 loadMoreNearEnd 自动重试，
- * 焦点始终留在卡片上，不会被一个底部按钮抢走。
- */
-@Composable
-private fun SearchListFooter(
-    loadingMore: Boolean,
-    loadMoreError: Boolean,
-    hasMore: Boolean,
-    onRetryLoadMore: () -> Unit,
-) {
-    val footer: Triple<String, Boolean, (() -> Unit)?>? = when {
-        loadingMore -> Triple("正在加载更多…", false, null)
-        loadMoreError -> Triple("加载失败，点此重试", true, onRetryLoadMore)
-        // 到底文案全站统一：footer 在列表末尾、滚到底才可见，第一页就到底也明确告知，避免误以为卡住。
-        !hasMore -> Triple("已经到底了", false, null)
-        else -> null
-    }
-
-    footer?.let { (text, isAction, onClick) ->
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 14.dp, bottom = 8.dp)
-                .then(
-                    if (onClick != null) {
-                        Modifier.pointerInput(Unit) { detectTapGestures { onClick.invoke() } }
-                    } else {
-                        Modifier
-                    },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = text,
-                style = WeftType.Body.copy(fontSize = 13.sp),
-                color = if (isAction) WeftColors.Accent else WeftColors.TextDisabled,
-            )
         }
     }
 }

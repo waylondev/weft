@@ -23,6 +23,7 @@
 |---|---|---|---|---|
 | 排行榜（全站 + 18 个题材分区） | `x/web-interface/ranking/v2?rid=<rid>&type=all` | **无页码**；`pn`、`ps` 均被忽略，`pn=1/2` 首条完全相同 | 整榜约 90–100 条：`rid=0` 全站 100、`1` 动画 93、`181` 影视 91、`4` 游戏 96、`36` 知识 94；`ps=20/100` 返回一致 | `rankAll(rid)` 一次取全量（缓存 10 分钟），`nextPage=null`，网格自然滚动到底；到底统一文案「已经到底了」（不显示条数，2026-12-30 产品口径） |
 | 入站必刷 | `x/web-interface/popular/precious` | **忽略 `page` / `page_size`**，`page=1/2` 首条相同 | 固定全集约 98 条 | `preciousAll()` 一次取全量，`nextPage=null`；到底统一文案「已经到底了」 |
+| 详情页相关推荐（横条） | `x/web-interface/archive/related?bvid=<bvid>` | **无分页游标，也不识别 `limit`**：一次返回该视频相关数组（实测约 40 条），`page` 无效 | 响应是**数组**而非 `data.list`；可能含当前视频自己（Provider 剔除）；`code!=0`（如 `-412` 风控）由 `BiliApi` 降级为空 | `relatedPage()` 诚实单批、`nextPage=null`，横条不触底加载、不按页截断；首屏失败整块隐藏，不影响详情主体。真分页的相关推荐仅 PeerTube，见 §2.5.2 |
 
 排行榜 `rid` 映射（`BiliProvider.specs`）：
 
@@ -112,7 +113,8 @@ A 站现行一级频道 `channelId`（名称以 `query/match` 的 `channelInfo.n
 ### 2.5.2 相关推荐与已知受限端点
 
 - 官方 `/api/v1/videos/{uuid}/recommendations`、`/api/v1/channels`、`/api/v1/video-tags`、`/api/v1/video-categories` 在 tilvids / framatube / peertube.tv 均返回空 body 或 400（响应头含 `X-SSO-WAT`，疑为 SSO/网关拦截），**不做动态分类、不伪装官方推荐**。
-- 相关推荐兜底：取当前视频**同分类热门流**并排除自己，明确是「同分类热门」而非官方推荐；无分类或取流失败时整块隐藏，不留空白骨架。
+- 相关推荐兜底：取当前视频**同分类热门流**（`sort=-trending&categoryOneOf=<当前视频分类>`）并排除自己，明确是「同分类热门」而非官方推荐；拿不到分类（无法构造推荐）时返回空页、整块隐藏，不留空白骨架。
+- **相关推荐真分页（2026-12-31 实测）**：复用同分类流的 `start` 偏移与 `total`。以分类 15（科技）为例，`count=14&start=0` 与 `start=14` 各 14 条、**零重叠**，`total=1936` 两页一致；单跳约 4–6s（国外实例偏慢，走独立相关推荐超时预算，不阻塞详情主体）。`PeerTubeProvider.relatedPage` 固定每页 14，`start=(page-1)*14`，按 `start+count<total` 判底（缺 `total` 时退回「本页原始条数满员」）；过滤自己 / 直播不回退 `start`，避免重叠或丢条。详情页横条触底自动加载（公共 `LazyListState.loadMoreNearEnd` + `RailPagedFooter`），翻页失败保留已加载卡片、尾部给「重试」；仅首屏失败整块隐藏。
 - 视频 id 编码为 `host|uuid`；详情/播放走 `https://<host>/api/v1/videos/<uuid>`；播放地址优先 HLS（progressive 常只有 “Audio only” 一条）。
 
 ---

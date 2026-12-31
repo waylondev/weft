@@ -149,24 +149,37 @@ class PlayerKeyRouterTest {
     }
 
     @Test
-    fun `vertical keys leave the bar down to the picture and up into it`() {
-        // 亮着但没进选择态：↓ 收起回画面，↑ 进选择态（这是个纯"进/出"开关）
-        val down = route(RemoteKey.Down, barOnly)
-        assertFalse(down.state.controlsVisible, "控制条亮着时按下键是收起，回到画面")
-        assertNull(down.command, "收起控制条不该顺手切视频")
-        assertEquals(1, down.state.controlIndex, "收起来不清空当前按钮，再叫出来还在原处")
+    fun `down enters the control bar and up layers back to the picture`() {
+        // 控制条亮着、焦点在画面层：↓ 必须进入底部按钮行（播放/弹幕/清晰度够得到），
+        // 而不是收起控制条、更不能直接切下一个视频（真机投诉：暂停后按下就跳到下一个）。
+        val enter = route(RemoteKey.Down, barOnly)
+        assertTrue(enter.consumed)
+        assertTrue(enter.state.controlsVisible)
+        assertTrue(enter.state.onBar)
+        assertEquals(0, enter.state.controlIndex, "进入按钮行默认落在最左的播放/暂停")
+        assertNull(enter.command, "进入按钮行不该切视频")
 
-        val up = route(RemoteKey.Up, barOnly)
-        assertTrue(up.state.controlsVisible, "↑ 是进控制条，不是收起来")
-        assertTrue(up.state.onBar)
-        assertEquals(0, up.state.controlIndex)
-        assertNull(up.command)
-
-        // 已经进了选择态：↓ 先退回画面（控制条还留着）
+        // 已经在按钮行：↓ 退回画面层，控制条保留。
         val out = route(RemoteKey.Down, controls)
         assertTrue(out.state.controlsVisible)
         assertFalse(out.state.onBar)
         assertNull(out.command)
+
+        // 画面层且没有高能行：↑ 吞键，既不收起控制条也不切上一个视频（控制条还亮着）。
+        val upBlocked = route(RemoteKey.Up, barOnly)
+        assertTrue(upBlocked.consumed)
+        assertTrue(upBlocked.state.controlsVisible)
+        assertFalse(upBlocked.state.onBar)
+        assertNull(upBlocked.command)
+    }
+
+    @Test
+    fun `up from the picture jumps straight to the hot row when present`() {
+        val bar = barOnly.copy(hotCount = 3)
+        val up = route(RemoteKey.Up, bar)
+        assertTrue(up.state.controlsVisible)
+        assertTrue(up.state.onBar)
+        assertTrue(up.state.onHotRow, "画面层 ↑ 有高能时刻时直达高能行")
     }
 
     @Test
@@ -227,10 +240,13 @@ class PlayerKeyRouterTest {
     }
 
     @Test
-    fun `without hot moments up from the buttons leaves the bar`() {
-        // 短视频、直播没有高能行：在控制条里按上键必须还是"收起控制条"，不能多出一次空按
+    fun `without hot moments up from the buttons returns to the picture layer`() {
+        // 短视频、直播没有高能行：按钮行按 ↑ 回到画面层（控制条保留），不直接消失，避免误触。
         val bar = idle.copy(controlsVisible = true, controlCount = 4, hotCount = 0, onBar = true)
-        assertFalse(route(RemoteKey.Up, bar).state.controlsVisible)
+        val up = route(RemoteKey.Up, bar)
+        assertTrue(up.state.controlsVisible)
+        assertFalse(up.state.onBar)
+        assertFalse(up.state.onHotRow)
     }
 
     @Test

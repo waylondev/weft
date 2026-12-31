@@ -18,12 +18,15 @@ import dev.waylon.weft.core.provider.SearchFilter
 import dev.waylon.weft.core.provider.SearchSort
 import dev.waylon.weft.core.provider.VideoProvider
 import dev.waylon.weft.core.store.WeftStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import okio.Path.Companion.toPath
 import kotlin.random.Random
 import org.junit.After
@@ -132,6 +135,47 @@ class SearchViewModelTest {
                 )
             }
             return FeedPage(items, nextPage = null)
+        }
+
+        override suspend fun detail(id: MediaId): MediaDetail = MediaDetail(id = id, title = id.value)
+
+        override suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec =
+            PlaybackSpec(listOf(PlaybackCandidate("https://x/y.mp4", Container.PROGRESSIVE)))
+    }
+
+    /**
+     * 可按「词#页」挂起的搜索源：命中 [gates] 的请求停在闸门上，模拟慢源（PeerTube）首屏 / 分页
+     * 迟迟不返回；未配置的请求立即给两条，第一页声明有下一页。等待放在 [NonCancellable] 里，
+     * 模拟不可中断的网络调用在协程被取消后仍晚到，以验证 VM 的代际校验是最后一道防线。
+     */
+    private class GatedSearchProvider(
+        private val gates: Map<String, CompletableDeferred<FeedPage>> = emptyMap(),
+    ) : VideoProvider, FilterableSearch {
+        override val id: String = "gate"
+        override val displayName: String = "闸门源"
+        override val capabilities: Set<Capability> = setOf(Capability.FEED, Capability.SEARCH)
+        override val supportedSorts: Set<SearchSort> = SearchSort.entries.toSet()
+
+        val calls = mutableListOf<String>()
+
+        override suspend fun home(): List<FeedSection> = emptyList()
+
+        override suspend fun search(query: String, page: Int): FeedPage =
+            search(query, page, SearchFilter.Default)
+
+        override suspend fun search(query: String, page: Int, filter: SearchFilter): FeedPage {
+            val key = "$query#$page"
+            calls += key
+            gates[key]?.let { return withContext(NonCancellable) { it.await() } }
+            return FeedPage(
+                items = (1..2).map { index ->
+                    MediaItem(
+                        id = MediaId(id, "$query-$page-$index"),
+                        title = "$query p$page #$index",
+                    )
+                },
+                nextPage = if (page == 1) 2 else null,
+            )
         }
 
         override suspend fun detail(id: MediaId): MediaDetail = MediaDetail(id = id, title = id.value)
@@ -518,6 +562,80 @@ class SearchViewModelTest {
         assertFalse(vm.state.value.loadMoreError)
         assertEquals(4, vm.state.value.results.size)
         assertFalse(vm.state.value.hasMore)
+    }
+
+    @Test
+    fun `slow first search is discarded when a newer query starts`() = runTest(dispatcher) {
+        // 真机复现（PeerTube 慢源）：输入后先闪「没有内容」、没有 loading，一两秒后结果才到。
+        // 根因是旧防抖协程被取消后无条件把 loading 复位。这里让旧词首屏挂起，再发新词。
+        val oldGate = CompletableDeferred<FeedPage>()
+        val provider = GatedSearchProvider(mapOf("旧词#1" to oldGate))
+        val (vm, _) = viewModel(provider)
+        advanceUntilIdle()
+
+        vm.useKeyword("旧词")
+        advanceUntilIdle()
+        assertTrue(vm.state.value.loading, "慢源首屏在途必须明确显示 loading，不能闪空态")
+        assertTrue(vm.state.value.results.isEmpty())
+
+        vm.useKeyword("新词")
+        advanceUntilIdle()
+        assertFalse(vm.state.value.loading)
+        assertEquals(
+            listOf("新词 p1 #1", "新词 p1 #2"),
+            vm.state.value.results.map { it.title },
+            "新词立即返回后墙上只能是新词结果",
+        )
+
+        // 旧词首屏此时才晚到（不可中断网络）：代际校验必须丢弃，不能覆盖新词、不能把 loading 打回。
+        oldGate.complete(
+            FeedPage(
+                listOf(MediaItem(id = MediaId("gate", "old-late"), title = "旧词晚到")),
+                nextPage = null,
+            ),
+        )
+        advanceUntilIdle()
+
+        assertEquals(2, vm.state.value.results.size, "过期首屏不得覆盖新词结果")
+        assertTrue(vm.state.value.results.none { it.title.contains("旧词") })
+        assertFalse(vm.state.value.loading)
+    }
+
+    @Test
+    fun `in flight paging is discarded when the query changes`() = runTest(dispatcher) {
+        // 分页加载更多途中换词 / 切源：旧词第 2 页晚到也不得 merge 进新词结果墙。
+        val page2Gate = CompletableDeferred<FeedPage>()
+        val provider = GatedSearchProvider(mapOf("旧词#2" to page2Gate))
+        val (vm, _) = viewModel(provider)
+        advanceUntilIdle()
+
+        vm.useKeyword("旧词")
+        advanceUntilIdle()
+        assertEquals(2, vm.state.value.results.size)
+        assertTrue(vm.state.value.hasMore)
+
+        vm.loadMore()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.loadingMore, "旧词第 2 页在途，尾部应是加载中")
+
+        vm.useKeyword("新词")
+        advanceUntilIdle()
+        val switched = vm.state.value
+        assertEquals(listOf("新词 p1 #1", "新词 p1 #2"), switched.results.map { it.title })
+        assertFalse(switched.loadingMore, "换词后旧分页的 loadingMore 必须复位，否则会卡住后续分页")
+
+        page2Gate.complete(
+            FeedPage(
+                listOf(MediaItem(id = MediaId("gate", "old-p2"), title = "旧词第二页")),
+                nextPage = null,
+            ),
+        )
+        advanceUntilIdle()
+
+        val finalState = vm.state.value
+        assertEquals(2, finalState.results.size, "旧词分页晚到不得追加到新词结果")
+        assertTrue(finalState.results.none { it.title.contains("旧词") })
+        assertFalse(finalState.loadingMore)
     }
 
     // --- 错误与最近搜索 ------------------------------------------------------

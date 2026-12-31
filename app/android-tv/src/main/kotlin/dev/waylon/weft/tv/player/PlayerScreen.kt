@@ -35,9 +35,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.waylon.weft.core.model.StateAction
 import dev.waylon.weft.tv.di.PlayerRequest
 import dev.waylon.weft.tv.di.koinGet
 import dev.waylon.weft.ui.tokens.WeftColors
+import dev.waylon.weft.ui.tv.BufferingIndicator
 import dev.waylon.weft.ui.tv.ErrorPane
 import dev.waylon.weft.ui.tv.InputMode
 import dev.waylon.weft.ui.tv.LoadingPane
@@ -183,7 +185,7 @@ fun PlayerScreen(
     // 换台重建（showKeyHint=false）时不弹，否则会盖掉 switchVideo 刚打出的「上一个/下一个」标题。
     LaunchedEffect(Unit) {
         if (request.showKeyHint) {
-            page.showHud("← → 快退 / 快进 · 确认 播放/暂停", "↑ 进控制条 · ↓ 收起 · 返回退出")
+            page.showHud("← → 快退 / 快进 · 确认 播放/暂停", "↓ 播放控制（弹幕/清晰度）· ↑ 高能时刻 · 返回退出")
         }
     }
 
@@ -276,7 +278,7 @@ fun PlayerScreen(
             if (!page.hasFrame) {
                 LoadingPane(label = "正在缓冲…")
             } else {
-                BufferingPill(
+                BufferingIndicator(
                     Modifier
                         .align(Alignment.BottomStart)
                         // 108dp 时正好压在进度条左侧的时间码上；210dp 落在底栏之上、画面之内
@@ -312,8 +314,8 @@ fun PlayerScreen(
                     message = message,
                     onRetry = vm::load,
                     modifier = Modifier.fillMaxSize(),
-                    secondaryText = "返回",
-                    onSecondary = onExit,
+                    actions = listOf(StateAction.back()),
+                    onAction = { action -> if (action.key == StateAction.BACK) onExit() },
                 )
             }
         }

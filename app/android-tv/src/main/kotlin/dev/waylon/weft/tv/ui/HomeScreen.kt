@@ -25,8 +25,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import dev.waylon.weft.core.model.FeedSection
+import dev.waylon.weft.core.model.ContentState
+import dev.waylon.weft.core.model.ContentFailures
 import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.model.PagedState
+import dev.waylon.weft.core.model.StateAction
 import dev.waylon.weft.ui.tv.AmbientBackdrop
 import dev.waylon.weft.ui.tv.FocusMemory
 import dev.waylon.weft.ui.tv.FocusOnReady
@@ -45,6 +48,7 @@ fun HomeScreen(
     reselectTick: Int = 0,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val wallState by vm.wallState.collectAsStateWithLifecycle()
     val mineLoggedIn by vm.accountLoggedIn.collectAsStateWithLifecycle()
     /** 「更多 N」展开的类别面板：纯界面状态，不进 VM，退出首页自然收起。 */
     var categoriesOpen by remember { mutableStateOf(false) }
@@ -53,7 +57,7 @@ fun HomeScreen(
 
     // 注意：首屏/慢源加载绝不能整屏 return 替换掉顶栏——源切换、搜索、设置和返回键必须
     // 始终可用（真机复现：PeerTube/Archive 超时的十几秒里整屏骨架，用户无法切源也无法返回）。
-    // 加载态只占内容墙区域，见 HomeContent 的 WallFeedback.Loading。
+    // 加载态只占内容墙区域，由 HomeContent 内的 StateHost 统一承接，不遮挡顶栏与分区行。
 
     // chip 与分区永远按"骨架"画：还没取到内容的分区也得在，否则用户会以为它没了。
     val sections = remember(state.tabs, state.sections) {
@@ -75,29 +79,21 @@ fun HomeScreen(
     val sourceSections = remember(groups, activeSource) {
         groups.firstOrNull { it.first == activeSource }?.second.orEmpty()
     }
-    val section = state.sections.firstOrNull { it.key == chosenKey }
-    // 只看"这一区的第一页是不是真的在路上"。
-    val sectionLoading = chosenKey.isNotEmpty() && chosenKey in state.loadingSections
     val gridState = vm.gridState(chosenKey)
 
     // 「分区行 DOWN 进墙」的位置恢复不再用索引 Map：FocusMemory 已按 key+index 记录最后聚焦卡，
     // ChipRow 按 DOWN 时发 requestRestore()，由目标卡自己要回焦点（与详情返回同一条真机验证过的
     // 链路）。gridState 也按 chosenKey 独立保存滚动位置，BACK 墙→chip 不重置滚动。
 
-    // 换分区时旧内容先留着（顶部细进度条），新内容回来再整体替换，避免"先白一下再出图"。
-    var lastSection by remember { mutableStateOf<FeedSection?>(null) }
-    LaunchedEffect(section) {
-        if (section != null && section.items.isNotEmpty()) lastSection = section
+    // 当前墙的统一状态（加载 / 错误 / 空 / 内容）与墙尾分页状态，全部来自 VM 派生，
+    // 页面不再自己拼 loading / error / empty 布尔。
+    val hasWallContent = wallState is ContentState.Success || wallState is ContentState.Refreshing
+    val pagedState = when {
+        chosenKey in state.loadMoreError -> PagedState.Error(ContentFailures.unavailable())
+        chosenKey in state.loadingMore -> PagedState.Loading
+        else -> PagedState.Idle
     }
-    // 整页型源换源加载中：上一源卡片与尚未出现的当前源 chip 行不匹配，不保留旧墙，
-    // 让内容区显示“正在加载”，避免用户以为切换没生效（旧源内容还停在屏上）。
-    val homeSourceLoading = state.loadingProvider == activeSource
-    val shownSection = when {
-        homeSourceLoading -> null
-        section != null -> section
-        sectionLoading -> lastSection
-        else -> null
-    }
+    val loadingLabel = if (state.loadingProvider != null) "正在连接内容源…" else "正在加载这个分区…"
 
     // 再点一次「首页」= 回顶（外部导航触发）。
     LaunchedEffect(reselectTick) {
@@ -112,6 +108,15 @@ fun HomeScreen(
     val searchRequester = remember { FocusRequester() }
     val chipRequester = remember { FocusRequester() }
     val firstCardRequester = remember { FocusRequester() }
+    /** 错误 / 空态主按钮（重试 / 去配置）的焦点入口，分区行 DOWN 在无卡片时落到它。 */
+    val wallActionRequester = remember { FocusRequester() }
+    // 分区行 DOWN「进入内容墙」信号：慢加载 / 错误 / 空态下目标尚未挂载，先记一次请求，
+    // 由 HomeContent / StateHost 在首卡或主按钮就绪后用公共 FocusOnReady 重试落焦。
+    // 信号只在「内容墙首卡真正落焦」（HomeContent 的 onEntryLanded 回调）或切分区 / 切源
+    // （chosenKey 变化）时清零：错误/空态先落到「重试」按钮只是中间态，不能提前清零，
+    // 否则用户点重试、内容墙切到 Success 后首卡挂载时已没有进入信号，会出现零焦点。
+    var entrySignal by remember { mutableStateOf(0) }
+    LaunchedEffect(chosenKey) { entrySignal = 0 }
 
     // 真实焦点所在区域：驱动首页 BACK「墙 → 分区行 → 源行 → 双击退出」的逐级返回。
     var homeZone by remember { mutableStateOf(HomeZone.Chip) }
@@ -210,6 +215,9 @@ fun HomeScreen(
                     compact = shortViewport,
                     chipRequester = chipRequester,
                     firstCardRequester = firstCardRequester,
+                    wallActionRequester = wallActionRequester,
+                    wallHasContent = hasWallContent,
+                    onRequestEnterWall = { entrySignal += 1 },
                     sourceRequester = sourceRequester,
                     onChipFocus = ::onChipFocus,
                     onZone = { homeZone = it },
@@ -227,38 +235,34 @@ fun HomeScreen(
                 key = sourceSections.firstOrNull()?.key,
                 isFocused = { FocusMemory.hasContentFocus() },
             )
-            if (sectionLoading && shownSection != null && shownSection !== section) {
-                // 细进度条：告诉用户"正在换，上一屏先留着"，而不是整片变空。
-                SwitchProgressBar()
-            }
             HomeContent(
-                section = shownSection,
+                wall = wallState,
                 onOpen = onOpen,
                 gridState = gridState,
                 firstCardRequester = firstCardRequester,
                 firstRowUpRequester = chipRequester,
+                actionFocusRequester = wallActionRequester,
                 onZone = { homeZone = it },
-                loadingMore = chosenKey in state.loadingMore,
+                pagedState = pagedState,
+                onRetryLoadMore = { if (chosenKey.isNotBlank()) vm.loadMore(chosenKey) },
+                onLoadMore = { if (chosenKey.isNotBlank()) vm.loadMore(chosenKey) },
+                loadingLabel = loadingLabel,
                 // 固定榜单/必刷是一次性全量，滚到末尾给一句真实条数；真分页源到底只说一句。
                 endHint = if (chosenKey in state.endedKeys) "已经到底了" else null,
-                loadingSection = sectionLoading,
-                initialLoading = state.loading || homeSourceLoading,
-                emptyConfirmed = chosenKey in state.emptyKeys,
-                emptyHint = when {
-                    chosenKey in state.emptyKeys -> "这个分区暂时没有内容"
-                    else -> "没取到这个分区，检查网络后重试"
-                },
-                onLoadMore = { if (chosenKey.isNotBlank()) vm.loadMore(chosenKey) },
-                loadMoreError = chosenKey in state.loadMoreError,
-                onRetryLoadMore = { if (chosenKey.isNotBlank()) vm.loadMore(chosenKey) },
-                error = state.error,
-                // 空态的「重试」只该重取这一区：接整页刷新时它只抓推荐区，
-                // 在别的分区按下去画面一动不动（真机复现），看起来就是按钮坏了。
-                onRetry = {
-                    if (state.error != null || chosenKey.isBlank()) vm.refresh() else vm.retryCurrentSection()
-                },
                 failedSources = if (state.loading) emptyList() else state.failedSources,
+                // 错误 / 空态的「重试」只重取当前这一屏（整页型源走 home()，目录型源重取分区），
+                // 不接整页 refresh——否则在别的分区点重试，画面只抓推荐区、一动不动（真机复现）。
+                onRetry = vm::retryCurrentSection,
+                onAction = { action ->
+                    when (action.key) {
+                        StateAction.CONFIGURE -> onSettings()
+                        StateAction.BACK -> chipRequester.requestFocus()
+                    }
+                },
+                onBack = { chipRequester.requestFocus() },
                 compact = shortViewport,
+                entrySignal = entrySignal,
+                onEntryLanded = { entrySignal = 0 },
                 modifier = Modifier.weight(1f),
             )
         }

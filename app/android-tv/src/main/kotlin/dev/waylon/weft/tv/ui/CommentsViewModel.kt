@@ -2,6 +2,7 @@ package dev.waylon.weft.tv.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.waylon.weft.core.model.ContentFailures
 import dev.waylon.weft.core.model.CommentPage
 import dev.waylon.weft.core.model.MediaComment
 import dev.waylon.weft.core.model.MediaId
@@ -94,7 +95,7 @@ class CommentsViewModel(
                         it.copy(
                             loading = false,
                             loadingMore = false,
-                            error = error.toUserMessage(),
+                            error = ContentFailures.from(error).message,
                         )
                     }
                 }

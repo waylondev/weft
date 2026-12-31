@@ -10,7 +10,8 @@ package dev.waylon.weft.tv.player
  *
  * 规则刻意保持"跟手"而不是"聪明"：
  * 1. 面板优先于控制条：面板开着时上下键只在面板里走，右键不跳进度（否则用户挑选集时突然快进十秒）；
- * 2. 控制条亮着时左右键在这排按钮里走、上下键把它收起来；只有收起状态左右才是快退/快进；
+ * 2. 方向键按屏幕空间分层：画面层左右是快退/快进，↓ 进底部按钮行；按钮行内左右换按钮、
+ *    ↑/↓ 在高能行与画面层之间逐层返回；只有控制条收起时，上下才让给「换视频」；
  * 3. BACK：面板开着先关面板，其余一律交回系统退出播放（用户把"只收控制条"当成返回键坏了）；
  * 4. 控制条收起时按确认 = 播放/暂停，展开时按确认 = 点当前控件——同一个键两种含义，由可见性决定。
  */
@@ -30,13 +31,11 @@ data class PlayerKeyState(
     /** 焦点是不是已经爬到高能那一行了（按钮行 ↔ 高能行，靠上下键切换）。 */
     val onHotRow: Boolean = false,
     /**
-     * 是不是"进了控制条"（按钮行的选择态）。
+     * 焦点是否在底部按钮行（播放/暂停、弹幕、清晰度……）。
      *
-     * 这一位存在的唯一原因是：左右键在电视上有两个都想抢的含义——快进/快退，
-     * 和在控制条里换按钮。以前只要控制条亮着，左右就一律归按钮行，于是用户
-     * "播了一会儿"（控制条因为暂停/换集亮起来）再按左右，就只剩高亮在按钮间挪，
-     * 画面一动不动，体感就是"快进坏了"。现在默认不在选择态，左右永远是快进；
-     * 要动按钮先按 ↑ 进控制条。
+     * 左右键有两个都想抢的含义——快进/快退，和在按钮行里换按钮，靠这一位区分：
+     * 默认在画面层（[onBar] = false），左右永远是快进/快退；画面层按 ↓ 进入按钮行
+     * （[onBar] = true）后，左右才在按钮间移动，再按 ↑/↓ 在高能行与画面层之间逐层返回。
      */
     val onBar: Boolean = false,
 )
@@ -153,34 +152,42 @@ object PlayerKeyRouter {
                 else -> PlayerKeyResult(true, state, PlayerCommand.Seek(-SEEK_STEP_MS))
             }
 
-            // 上下键：面板里翻条目 / 控制条亮着时收起来回到画面 / 看片时换视频（换台手感）。
-            // 控制条用上下键"翻按钮"是错的：一排水平按钮配上下翻，手柄上按十次也记不住。
+            // 上下键按屏幕空间分层，方向必须和界面位置一致（电视遥控器的肌肉记忆）：
+            //   高能行（进度条上方）
+            //   画面层（控制条亮着但未选按钮，左右仍是快进/快退）
+            //   底部按钮行（播放/暂停、弹幕、清晰度……）
+            // 控制条可见时：↓ 一路向底部按钮行，↑ 一路向高能行/画面；只有控制条隐藏时，
+            // 上下才让给「换视频」（电视换台手感）。
             RemoteKey.Down -> if (state.panelOpen) {
                 PlayerKeyResult(
                     consumed = true,
                     state = state.copy(panelIndex = clamp(state.panelIndex + 1, state.panelCount)),
                 )
             } else if (state.controlsVisible && state.onBar && state.onHotRow) {
-                // 从「高能」行下来 = 回按钮行，仍然在选择态里（上下是一层一层退，不是一把跳出去）。
+                // 高能行 ↓ = 回底部按钮行，仍在选择态（逐层退，不是一把跳出去）。
                 PlayerKeyResult(
                     consumed = true,
                     state = state.copy(onHotRow = false),
                     interacted = true,
                 )
             } else if (state.controlsVisible && state.onBar) {
-                // 控制条里 ↓ = 退出选择态，回画面（控制条先留着，再按一次才收起）。
+                // 按钮行 ↓ = 回画面层（控制条保留，左右恢复快进/快退）。
                 PlayerKeyResult(
                     consumed = true,
                     state = state.copy(onBar = false, onHotRow = false),
                     interacted = true,
                 )
             } else if (state.controlsVisible) {
+                // 画面层 ↓ = 进入底部按钮行，焦点落到最左的播放/暂停。
+                // 旧实现这里是「收起控制条」，再按一次才切下一个视频，用户感知为
+                // 「暂停后按下去直接跳到下一个视频、底部按钮永远够不到」。
                 PlayerKeyResult(
                     consumed = true,
-                    state = state.copy(controlsVisible = false, onBar = false, onHotRow = false),
+                    state = state.copy(onBar = true, controlIndex = 0, onHotRow = false),
                     interacted = true,
                 )
             } else {
+                // 控制条已收起：↓ 换台（下一个视频）。
                 PlayerKeyResult(true, state, PlayerCommand.SwitchVideo(1), interacted = true)
             }
 
@@ -189,16 +196,16 @@ object PlayerKeyRouter {
                     consumed = true,
                     state = state.copy(panelIndex = (state.panelIndex - 1).coerceAtLeast(0)),
                 )
-            } else if (state.controlsVisible && !state.onBar) {
-                // 控制条亮着但还没进选择态：↑ 就是"进控制条"，焦点落到暂停/播放那一枚。
+            } else if (state.controlsVisible && state.onBar && state.onHotRow) {
+                // 高能行 ↑ = 回画面层（控制条保留，不直接消失）。
                 PlayerKeyResult(
                     consumed = true,
-                    state = state.copy(onBar = true, controlIndex = 0, onHotRow = false),
+                    state = state.copy(onBar = false, onHotRow = false),
                     interacted = true,
                 )
-            } else if (state.controlsVisible) {
-                // 已经在控制条里：再往上是「高能」那一行（有的话），没有就收起。
-                if (!state.onHotRow && state.hotCount > 0) {
+            } else if (state.controlsVisible && state.onBar) {
+                // 按钮行 ↑：有高能时刻先上高能行；没有就回画面层（不直接收起，避免误触）。
+                if (state.hotCount > 0) {
                     PlayerKeyResult(
                         consumed = true,
                         state = state.copy(onHotRow = true),
@@ -207,11 +214,23 @@ object PlayerKeyRouter {
                 } else {
                     PlayerKeyResult(
                         consumed = true,
-                        state = state.copy(controlsVisible = false, onHotRow = false, onBar = false),
+                        state = state.copy(onBar = false, onHotRow = false),
                         interacted = true,
                     )
                 }
+            } else if (state.controlsVisible) {
+                // 画面层 ↑：有高能时刻直接上高能行；没有则吞键（控制条还亮着，不能换视频）。
+                if (state.hotCount > 0) {
+                    PlayerKeyResult(
+                        consumed = true,
+                        state = state.copy(onBar = true, onHotRow = true),
+                        interacted = true,
+                    )
+                } else {
+                    PlayerKeyResult(consumed = true, state = state, interacted = true)
+                }
             } else {
+                // 控制条已收起：↑ 换台（上一个视频）。
                 PlayerKeyResult(true, state, PlayerCommand.SwitchVideo(-1), interacted = true)
             }
 

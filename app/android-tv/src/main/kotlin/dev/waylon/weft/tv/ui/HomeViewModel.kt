@@ -3,22 +3,31 @@ package dev.waylon.weft.tv.ui
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.waylon.weft.core.model.ContentFailure
+import dev.waylon.weft.core.model.ContentFailures
+import dev.waylon.weft.core.model.ContentState
+import dev.waylon.weft.core.model.ContentStates
+import dev.waylon.weft.core.model.EmptyReason
 import dev.waylon.weft.core.model.FeedKeys
 import dev.waylon.weft.core.model.FeedPage
 import dev.waylon.weft.core.model.FeedSection
 import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.store.WeftStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withTimeout
 import dev.waylon.weft.tv.diag.Diag
 
 class HomeViewModel(
@@ -38,7 +47,10 @@ class HomeViewModel(
          */
         val tabs: List<FeedSection> = emptyList(),
         val activeSources: Int = 0,
-        val error: String? = null,
+        /** 当前选中内容墙的首屏失败（含分类 / 文案 / 动作）；有内容或加载中为 null。 */
+        val wallFailure: ContentFailure? = null,
+        /** 一个可用源都没有：内容墙走「去配置」空态，而不是网络错误或无限加载。 */
+        val unconfigured: Boolean = false,
         /** 正在续页的分区 key，内容墙尾部状态条用得到。 */
         val loadingMore: Set<String> = emptySet(),
         /** 续页失败/超时的分区 key：墙尾显示「加载失败，点此重试」，与「已经到底了」互斥。 */
@@ -88,9 +100,9 @@ class HomeViewModel(
         _state.update {
             it.copy(
                 hotKey = key,
-                // 切走就不该再挂着上一分区/上一源的整页错误条：分区级失败由内容墙空态的
-                // 「重试」承接，避免 A 站内容已经出来，顶部还留着 Internet Archive 的重试。
-                error = null,
+                // 切走就不该再挂着上一分区/上一源的失败：新区间加载中由统一 Loading 承接，
+                // 避免 A 站内容已经出来，墙上还留着 Internet Archive 的重试。
+                wallFailure = null,
                 // 选了某源的分区，当前站点也跟到该源（分区行本就按源过滤，这里是兜底保持一致）。
                 activeProvider = providerId?.takeIf { pid -> pid.isNotBlank() } ?: it.activeProvider,
             )
@@ -142,7 +154,30 @@ class HomeViewModel(
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     /**
-     * 右上角「我的」图标是否点亮：任一支持登录的源（当前仅哔哩哔哩）已有本机凭证。
+     * 当前选中内容墙的统一状态：目录型分区与整页型源（播单 / 演示源等）共用同一份裁决，
+     * UI 只消费 [ContentState]，不再各自拼 loading / error / empty 布尔。
+     * 派生自 [UiState] 与已发布的分区内容，任何写点都不必手动维护它。
+     */
+    val wallState: StateFlow<ContentState<List<MediaItem>>> = _state
+        .map { snapshot ->
+            val key = snapshot.hotKey.ifBlank { snapshot.tabs.firstOrNull()?.key.orEmpty() }
+            val items = snapshot.sections.firstOrNull { it.key == key }?.items.orEmpty()
+            val emptyReason = when {
+                snapshot.unconfigured -> EmptyReason.Unconfigured
+                key.isNotBlank() && key in snapshot.emptyKeys -> EmptyReason.NoData
+                else -> null
+            }
+            homeWallState(
+                items = items,
+                firstPageLoading = key.isNotBlank() && key in snapshot.loadingSections,
+                failure = snapshot.wallFailure,
+                emptyReason = emptyReason,
+            )
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ContentState.Loading)
+
+    /**
+     * 右上角「我的」图标是否点亮：任一支持登录的源（当前仅 B站）已有本机凭证。
      * 多源时代码无需改 UI，只要有一个源登录就亮；登录 / 退出随 settings 流自动刷新。
      */
     private val _accountLoggedIn = MutableStateFlow(false)
@@ -167,6 +202,13 @@ class HomeViewModel(
      * 不写分区/选中态，避免“已关闭的源被晚到的响应重新写回”。
      */
     private var homeGeneration = 0
+
+    /**
+     * 分区续页代际：[refresh] 整轮重建（清空 rawItems / 页码 / 到底标记）时自增并取消在途续页，
+     * 旧分区的下一页晚到不得追加到新缓存，也不得覆盖新的页码与 hasMore。
+     */
+    private var moreGeneration = 0
+    private var moreJob: Job? = null
 
     init {
         // 在「源管理」里关掉某个源之后，首页必须立刻只剩其余源的内容。
@@ -243,7 +285,12 @@ class HomeViewModel(
         // Internet Archive）的「重试」会一直挂在新源内容墙上（真机复现：切到 A 站仍显示
         // Archive 重试）。分区级失败由新源自己的空态 + 重试承接。
         _state.update {
-            it.copy(error = null, loadMoreError = emptySet(), failedSources = emptyList())
+            it.copy(
+                wallFailure = null,
+                unconfigured = false,
+                loadMoreError = emptySet(),
+                failedSources = emptyList(),
+            )
         }
         // 只允许落到已启用源；外部回灌/连点传到已关闭 id 时回退第一个可用源，避免状态指向禁用源。
         val active = hub.active()
@@ -304,28 +351,36 @@ class HomeViewModel(
                 activeProvider = providerId,
                 hotKey = placeholder,
                 loadingProvider = providerId,
-                error = null,
+                wallFailure = null,
                 emptyKeys = it.emptyKeys - placeholder,
             )
         }
         publish()
         val gen = ++homeGeneration
         viewModelScope.launch {
-            // 超时与异常都收成 null，由下面的错误态统一处理；空列表（未配置播单等）单独走空态。
-            val result = runCatching {
-                withTimeoutOrNull(homeLoadTimeoutMs) { hub.provider(providerId)?.home() }
-            }.getOrNull()
+            // 超时 / 异常都转成领域失败，不能吞成 null 后被当成「空分区」；协程取消必须继续抛。
+            var homeError: Throwable? = null
+            val result = try {
+                withTimeout(homeLoadTimeoutMs) { hub.provider(providerId)?.home() }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                homeError = t
+                null
+            }
             loadingKeys -= placeholder
             // 加载途中发生过整轮 refresh 或切到别的源：本次结果已过期，只清理自己的占位，绝不写状态。
             if (gen != homeGeneration) return@launch
             val name = displayName(providerId) ?: providerId
             when {
                 result == null -> {
+                    val failure = homeError?.let(ContentFailures::from)
+                        ?: ContentFailures.from(ProviderError.Timeout("home timeout"))
                     _state.update {
                         it.copy(
                             loadingProvider = null,
                             hotKey = placeholder,
-                            error = "没有取到「$name」的内容，检查网络后重试",
+                            wallFailure = failure,
                             emptyKeys = it.emptyKeys - placeholder,
                         )
                     }
@@ -336,7 +391,7 @@ class HomeViewModel(
                         it.copy(
                             loadingProvider = null,
                             hotKey = placeholder,
-                            error = null,
+                            wallFailure = null,
                             emptyKeys = it.emptyKeys + placeholder,
                         )
                     }
@@ -360,7 +415,7 @@ class HomeViewModel(
                         it.copy(
                             loadingProvider = null,
                             hotKey = scoped.first().key,
-                            error = null,
+                            wallFailure = null,
                             emptyKeys = it.emptyKeys - placeholder,
                         )
                     }
@@ -377,13 +432,16 @@ class HomeViewModel(
 
     fun refresh() {
         refreshJob?.cancel()
-        // 整轮刷新会重建分区：让所有在途的整页型源 home() 结果作废，防止旧响应晚到覆盖新状态。
+        moreJob?.cancel()
+        // 整轮刷新会重建分区：让所有在途的整页型源 home() 结果与分区续页作废，防止旧响应晚到覆盖新状态。
         homeGeneration++
+        moreGeneration++
         refreshJob = viewModelScope.launch {
             _state.update {
                 it.copy(
                     loading = true,
-                    error = null,
+                    wallFailure = null,
+                    unconfigured = false,
                     failedSources = emptyList(),
                     emptyKeys = emptySet(),
                     loadingSections = emptySet(),
@@ -392,14 +450,40 @@ class HomeViewModel(
                 )
             }
             store.load()
+            val activeProviders = hub.active()
             val catalog = hub.catalog()
-            Diag.log("home", "enabled=" + hub.active().map { it.id } + " sections=" + catalog.size)
-            if (catalog.isEmpty()) {
-                // 源没有分区目录：退回"整页渲染"的老路径（第三方源仍走这条路）。
-                refreshWholePage()
+            Diag.log("home", "enabled=" + activeProviders.map { it.id } + " catalog=" + catalog.size)
+            if (activeProviders.isEmpty()) {
+                // 一个源都没启用：这是「未配置」而不是网络失败，内容墙走 Empty(Unconfigured)
+                // 并由公共 StateHost 给「去配置」按钮，不转圈、不假装空、不造错误分类。
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        loadingProvider = null,
+                        unconfigured = true,
+                        wallFailure = null,
+                    )
+                }
                 return@launch
             }
-            // 类别先上屏：这一步不发任何内容请求，所以点开首页就已经"有东西可点"。
+            // 首屏只抓当前站点：当前站点失效（源被关）时回退第一个可用源，并纠正共享设置。
+            // 必须用 hub.active()（已启用且有实例）校验：hub.provider(id) 会返回被禁用的注册源，
+            // 不拦的话关闭当前整页型源后会把它的 home() 重新拉起（源“复活”、墙与 chip 错位）。
+            val activeIds = activeProviders.map { it.id }.toSet()
+            val preferredId = _state.value.activeProvider
+                .ifBlank { store.settings.value.searchScopeProvider.orEmpty() }
+                .takeIf { it in activeIds }
+                ?: activeProviders.first().id
+            val preferredProvider = hub.provider(preferredId)
+            // 整页型源（我的播单 / 演示源 / Internet Archive 等无分区目录的源）：home() 一次取回，
+            // 加载 / 失败 / 空态都由 loadHomeProvider 统一收尾，不再走多源聚合的旧整页路径。
+            if (preferredProvider != null && preferredProvider.catalog().isEmpty()) {
+                _state.update { it.copy(loading = false, wallFailure = null) }
+                loadHomeProvider(preferredId)
+                return@launch
+            }
+            // 目录型源（B站 / A站 / PeerTube / 订阅源）：类别骨架先上屏（不发内容请求），
+            // 首屏只取当前源第一区，一个内容请求而不是二十个。
             rawSections = HomeOrdering.sections(
                 catalog.map { (_, providerId, ref) ->
                     FeedSection(
@@ -414,27 +498,15 @@ class HomeViewModel(
             pageOf.clear()
             hasMore.clear()
             loadingKeys.clear()
-            _state.update { it.copy(loading = false, sections = emptyList()) }
-            publish()
-            // 首屏只抓当前站点的第一区（B 站就是「推荐」这一栏）：一个内容请求，而不是二十个。
-            // 当前站点失效（源被关）时回退到第一个可用源，并把共享设置纠正过去。
-            // 必须用 hub.active()（已启用且有实例）校验：hub.provider(id) 会返回被禁用的注册源，
-            // 不拦的话，关闭当前整页型源后这里会把它的 home() 重新拉起（源“复活”，chip 行按
-            // 启用源渲染、内容墙却取到被关源的分区，两者错位）。
-            val activeIds = hub.active().map { it.id }.toSet()
-            val preferredId = _state.value.activeProvider
-                .ifBlank { store.settings.value.searchScopeProvider.orEmpty() }
-                .takeIf { it in activeIds }
-                ?: hub.active().firstOrNull()?.id.orEmpty()
-            // 当前站点是整页型源（PeerTube/Archive/播单）：目录骨架里没有它，改走 home()。
-            // 不能让 finishLoading 把“骨架还空着”误判成“内容源无响应”，故自行落 loading=false
-            // 后直接返回；加载中/失败/空态都由 loadHomeProvider 收尾。
-            val preferredProvider = preferredId.takeIf { it.isNotBlank() }?.let { hub.provider(it) }
-            if (preferredProvider != null && preferredProvider.catalog().isEmpty()) {
-                _state.update { it.copy(loading = false, error = null) }
-                loadHomeProvider(preferredId)
-                return@launch
+            _state.update {
+                it.copy(
+                    loading = false,
+                    sections = emptyList(),
+                    wallFailure = null,
+                    unconfigured = false,
+                )
             }
+            publish()
             val first = rawSections.firstOrNull { it.providerId == preferredId }
                 ?: rawSections.firstOrNull()
             if (first != null) {
@@ -479,20 +551,40 @@ class HomeViewModel(
         if (rawItems.containsKey(key) || key in loadingKeys) return
         loadingKeys += key
         _state.update { it.copy(loadingSections = loadingKeys.toSet()) }
-        val page = hub.section(section.providerId, key, 1)
+        val outcome = hub.section(section.providerId, key, 1)
         loadingKeys -= key
-        if (page == null) {
-            // 没取到 ≠ 没有内容：文案必须说的是"网没通"，否则用户以为这个分区废了。
-            markFailed(section.providerId)
-            _state.update { it.copy(emptyKeys = it.emptyKeys - key) }
-            Diag.log("home", "section $key failed")
-        } else if (page.items.isEmpty()) {
-            _state.update { it.copy(emptyKeys = it.emptyKeys + key) }
-            Diag.log("home", "section $key empty")
-        } else {
-            // 内容真的到了，任何残留的整页错误条都该让位（覆盖“切源时命中缓存提前 return”之外的异步路径）。
-            _state.update { it.copy(emptyKeys = it.emptyKeys - key, error = null) }
-            applyPage(key, page, at = 1)
+        when (outcome) {
+            is ProviderHub.SectionResult.Page -> {
+                val page = outcome.page
+                if (page.items.isEmpty()) {
+                    // 成功但上游确实没有：真空分区走 Empty，而不是「网络失败」。
+                    _state.update { it.copy(emptyKeys = it.emptyKeys + key, wallFailure = null) }
+                    Diag.log("home", "section $key empty")
+                } else {
+                    // 内容真的到了，残留失败态让位（覆盖“切源命中缓存提前 return”之外的异步路径）。
+                    _state.update { it.copy(emptyKeys = it.emptyKeys - key, wallFailure = null) }
+                    applyPage(key, page, at = 1)
+                }
+            }
+
+            is ProviderHub.SectionResult.Failure -> {
+                // 没取到 ≠ 没有内容：写统一失败态（分类 / 文案 / 重试动作），并保留源级健康行；
+                // UI 不再把失败误判成空盒（真机复现：断网切 B站却显示「内容没取到」）。
+                markFailed(section.providerId)
+                _state.update {
+                    it.copy(
+                        emptyKeys = it.emptyKeys - key,
+                        wallFailure = ContentFailures.from(outcome.error),
+                    )
+                }
+                Diag.log("home", "section $key failed: ${outcome.error.message}")
+            }
+
+            ProviderHub.SectionResult.Unsupported -> {
+                // 源不认识这个 key（分区下线 / 切源残留）：按空分区处理，不误导成断网重试。
+                _state.update { it.copy(emptyKeys = it.emptyKeys + key, wallFailure = null) }
+                Diag.log("home", "section $key unsupported")
+            }
         }
         publish()
     }
@@ -516,7 +608,13 @@ class HomeViewModel(
         rawItems.remove(key)
         pageOf.remove(key)
         hasMore.remove(key)
-        _state.update { it.copy(failedSources = emptyList(), emptyKeys = it.emptyKeys - key) }
+        _state.update {
+            it.copy(
+                failedSources = emptyList(),
+                emptyKeys = it.emptyKeys - key,
+                wallFailure = null,
+            )
+        }
         viewModelScope.launch { loadFirstPage(key) }
     }
 
@@ -562,63 +660,12 @@ class HomeViewModel(
             it.copy(
                 loading = false,
                 activeSources = hub.active().size,
-                // 整页空才说"哪里出了问题"；单个源挂了由 failedSources 那一行交代，
-                // 不要用一条红字盖掉还能看的内容。
-                error = when {
-                    shown.isNotEmpty() -> null
-                    hub.active().isEmpty() -> "还没有启用任何内容源（或播单为空）。去「源管理」打开一个，或在「演示源」里先看片。"
-                    else -> "内容源暂时没有响应，检查网络后重试。"
-                },
-                // 整页错误时清空源级横幅：ErrorPane 已唯一承接，否则同一轮失败会同时出现
-                // 中央错误卡和左下角「X 没响应」横幅、各带一个重试（真机复现）。
+                // 整页失败由各取数路径（loadFirstPage / loadHomeProvider）写入 wallFailure，
+                // 这里不预判：首区可能仍在途，提前写「无响应」会闪一下错误再被成功覆盖。
+                // 有内容时保留源级弱提示；整页空时清空，避免与中央错误态同时出现两个重试。
                 failedSources = if (shown.isNotEmpty()) it.failedSources else emptyList(),
             )
         }
-    }
-
-    /**
-     * 老路径：源不给分区目录时，把它的 [home] 整页渲染出来。
-     *
-     * 逐源到达就渲染，一个源卡到超时不用让整页空等。
-     */
-    private suspend fun refreshWholePage() {
-        var rendered: List<FeedSection> = emptyList()
-        hub.homeUpdates().collect { progress ->
-            rendered = stableMerge(rendered, progress.sections)
-            progress.sections.forEach {
-                pageOf.putIfAbsent(it.key, 1)
-                // 整页型源没有 section() 续页接口：一次性内容直接标记到底，
-                // 否则滚到底会去调 sectionPage 拿到 null 并误报“加载失败”。
-                hasMore[it.key] = false
-                rawItems[it.key] = it.items
-            }
-            rawSections = rendered
-            val deadNames = progress.failed.mapNotNull(::displayName)
-            _state.update {
-                it.copy(
-                    loading = rendered.isEmpty() && !progress.done,
-                    failedSources = deadNames,
-                    error = null,
-                )
-            }
-            publish()
-        }
-        _state.update { it.copy(loading = false) }
-        finishLoading()
-    }
-
-    /**
-     * 行位稳定合并：已经上屏的行保持原位，新到的行一律追加到尾部。
-     *
-     * 慢源如果按 provider 顺序插到前面，用户会看到整页往下跳一格——
-     * 这正是"换页/换行一跳一跳"的来源。宁可把它放到末尾，也不动用户已经看住的位置。
-     * 已经从新快照里消失的行（源关闭/行清空）照样移除，不留幽灵。
-     */
-    private fun stableMerge(old: List<FeedSection>, incoming: List<FeedSection>): List<FeedSection> {
-        val byKey = incoming.associateBy { it.key }
-        val kept = old.mapNotNull { byKey[it.key] }
-        val seen = kept.mapTo(HashSet()) { it.key }
-        return kept + incoming.filter { it.key !in seen }
     }
 
     /**
@@ -643,7 +690,9 @@ class HomeViewModel(
                 loadMoreError = it.loadMoreError - sectionKey,
             )
         }
-        viewModelScope.launch {
+        val gen = moreGeneration
+        moreJob?.cancel()
+        moreJob = viewModelScope.launch {
             var failed = false
             try {
             // 续页只看上游给的 nextPage：上游真分页就一直往下接（热门 pn、推荐 fresh_idx、
@@ -659,11 +708,18 @@ class HomeViewModel(
             var fetched: Int? = null
             var tries = 0
             while (merged.size < 8 && more && tries < 4) {
-                // Hub 把超时/异常收成 null；provider 正常但无更多时返回的是空 FeedPage（非 null）。
-                val page = hub.sectionPage(providerId, sectionKey, next)
-                if (page == null) {
-                    failed = true
-                    break
+                // 三态：成功（含空页）继续；失败保留墙尾重试；不支持续页则诚实判到底，不反复请求。
+                val outcome = hub.sectionPage(providerId, sectionKey, next)
+                val page = when (outcome) {
+                    is ProviderHub.SectionResult.Page -> outcome.page
+                    is ProviderHub.SectionResult.Failure -> {
+                        failed = true
+                        break
+                    }
+                    ProviderHub.SectionResult.Unsupported -> {
+                        more = false
+                        break
+                    }
                 }
                 fetched = next
                 var added = 0
@@ -677,6 +733,8 @@ class HomeViewModel(
                     next += 1
                 }
             }
+            // 整轮刷新 / 切源重建后本续页已过期：丢弃，不写 rawItems / 页码 / 到底标记。
+            if (gen != moreGeneration) return@launch
             if (fetched != null) {
                 pageOf[sectionKey] = fetched
                 rawItems[sectionKey] = rawItems[sectionKey].orEmpty() + merged
@@ -694,8 +752,29 @@ class HomeViewModel(
             publish()
             } finally {
                 // 取页里任何一步抛错都不能把这只锁留在身上：留着就是"永远不再续页"。
-                _state.update { it.copy(loadingMore = it.loadingMore - sectionKey) }
+                // 已被整轮刷新作废的旧协程不碰新状态（refresh 已清空 loadingMore）。
+                if (gen == moreGeneration) {
+                    _state.update { it.copy(loadingMore = it.loadingMore - sectionKey) }
+                }
             }
         }
     }
 }
+
+/**
+ * 首页内容墙状态的唯一纯裁决（可单测）。
+ *
+ * 优先级与全站 [ContentStates] 一致：有数据 > 首屏加载 > 失败 > 上游确认空；
+ * 都不满足时兜底 Loading，绝不留一块无法操作的空白，也不把「失败」误判成「空」。
+ */
+internal fun homeWallState(
+    items: List<MediaItem>,
+    firstPageLoading: Boolean,
+    failure: ContentFailure?,
+    emptyReason: EmptyReason?,
+): ContentState<List<MediaItem>> = ContentStates.resolve(
+    data = items.takeIf { it.isNotEmpty() },
+    initialLoading = firstPageLoading,
+    failure = failure,
+    emptyReason = emptyReason,
+)

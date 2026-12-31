@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.waylon.weft.core.model.StateAction
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
@@ -54,12 +55,21 @@ fun LoadingPane(modifier: Modifier = Modifier, label: String = "正在织入内�
     }
 }
 
+/** 错误态上的一个按钮（内部统一渲染，避免重试 / 返回 / 登录各写一套）。 */
+private data class ErrorButtonSpec(
+    val text: String,
+    val onClick: () -> Unit,
+    val icon: ImageVector? = null,
+)
+
 @Composable
 fun ErrorPane(
     message: String,
-    onRetry: () -> Unit,
+    /** 传 null 表示该错误不可重试（如未登录 / 不存在），不渲染重试按钮。 */
+    onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
-    /** 遥控器方向键从上方进入时，把焦点落到「重试」上；不传则由系统默认遍历。 */
+    icon: ImageVector = Icons.Rounded.WifiOff,
+    /** 遥控器方向键从上方进入时，把焦点落到第一个主操作上；不传则由系统默认遍历。 */
     actionFocusRequester: FocusRequester? = null,
     /**
      * 搜索结果区这种「头部已占掉大半屏」的矮容器用紧凑版：
@@ -67,10 +77,20 @@ fun ErrorPane(
      * 真机上只剩一个图标、文案被压成一条线。
      */
     compact: Boolean = false,
-    /** 次要出口（如播放出错时的「返回」）：错误态不能只给一条重试、把用户困在原地。 */
-    secondaryText: String? = null,
-    onSecondary: (() -> Unit)? = null,
+    /** 数据驱动的额外动作（登录 / 配置 / 返回等），点击经 [onAction] 回调；组件不认识具体源。 */
+    actions: List<StateAction> = emptyList(),
+    onAction: (StateAction) -> Unit = {},
 ) {
+    // 统一按钮顺序：重试（若有）→ 数据动作。重试由专用 onRetry 承载，
+    // 因此 onRetry 存在时去掉 actions 里重复的 RETRY，避免出现两颗重试。
+    val buttons = buildList {
+        if (onRetry != null) add(ErrorButtonSpec("重试", onRetry, Icons.Rounded.Refresh))
+        actions
+            .filter { action -> onRetry == null || action.key != StateAction.RETRY }
+            .forEach { action ->
+                add(ErrorButtonSpec(text = action.label, onClick = { onAction(action) }))
+            }
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -79,7 +99,7 @@ fun ErrorPane(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
-            imageVector = Icons.Rounded.WifiOff,
+            imageVector = icon,
             contentDescription = null,
             tint = WeftColors.TextSecondary,
             modifier = Modifier.size(if (compact) 32.dp else 40.dp),
@@ -91,21 +111,19 @@ fun ErrorPane(
             color = WeftColors.TextSecondary,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(if (compact) 12.dp else 20.dp))
-        WeftButton(
-            text = "重试",
-            icon = Icons.Rounded.Refresh,
-            onClick = onRetry,
-            tone = ButtonTone.Ghost,
-            focusRequester = actionFocusRequester,
-        )
-        if (secondaryText != null && onSecondary != null) {
-            Spacer(Modifier.height(10.dp))
-            WeftButton(
-                text = secondaryText,
-                onClick = onSecondary,
-                tone = ButtonTone.Ghost,
-            )
+        if (buttons.isNotEmpty()) {
+            Spacer(Modifier.height(if (compact) 12.dp else 20.dp))
+            buttons.forEachIndexed { index, button ->
+                if (index > 0) Spacer(Modifier.height(10.dp))
+                WeftButton(
+                    text = button.text,
+                    icon = button.icon,
+                    onClick = button.onClick,
+                    tone = ButtonTone.Ghost,
+                    // 焦点只给第一个按钮（通常是重试；不可重试时是返回 / 登录）。
+                    focusRequester = if (index == 0) actionFocusRequester else null,
+                )
+            }
         }
     }
 }

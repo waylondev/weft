@@ -7,6 +7,7 @@ import dev.waylon.weft.core.playback.DanmakuHeat
 import dev.waylon.weft.core.playback.HotMoment
 import dev.waylon.weft.core.model.Container
 import dev.waylon.weft.core.model.MediaId
+import dev.waylon.weft.core.model.ContentFailures
 import dev.waylon.weft.core.model.PlaybackSpec
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.PlaybackCandidate
@@ -25,7 +26,6 @@ import dev.waylon.weft.tv.diag.Diag
 import dev.waylon.weft.core.store.WeftStore
 import dev.waylon.weft.tv.di.PlayerRequest
 import dev.waylon.weft.tv.download.OfflineDownloads
-import dev.waylon.weft.tv.ui.toUserMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -192,7 +192,7 @@ class PlayerViewModel(
                     loadQueue(target, spec.isLive)
                 }
                 .onFailure { error ->
-                    _state.update { it.copy(loading = false, error = error.toUserMessage()) }
+                    _state.update { it.copy(loading = false, error = ContentFailures.from(error).message) }
                 }
         }
     }
@@ -308,7 +308,7 @@ class PlayerViewModel(
             }
             // 相关推荐是网络请求：先放当前视频占位，避免返回前快速按 DOWN 撞到空队列。
             _state.update { it.copy(queue = listOf(currentQueueItem()), queueIndex = 0) }
-            val related = runCatching { hub.related(target, limit = 30) }.getOrElse { emptyList() }
+            val related = hub.relatedPage(target, page = 1, limit = 30).items
             val cleaned = related.filter { it.id.value != request.mediaId.value }
             val seed = listOf(currentQueueItem()) + cleaned
             _state.update { it.copy(queue = seed, queueIndex = 0) }

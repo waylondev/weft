@@ -13,6 +13,7 @@ import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.PlaybackSpec
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
+import dev.waylon.weft.core.model.RelatedPage
 import dev.waylon.weft.core.model.SubtitleDocument
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -89,28 +90,50 @@ class ProviderHub(
         active().flatMap { provider -> provider.catalog().map { Triple(provider, provider.id, it) } }
 
     /**
-     * 取分区的一页。[open] 由调用方选是"现取"（[VideoProvider.section]）还是"续页"
-     * （[VideoProvider.sectionPage]）——两者除了这一步没有别的差别，超时与容错只有一份。
+     * 分区首屏 / 续页的统一结果。刻意区分三种情况，避免上层把「网络失败」误当成「真空分区」：
+     * - [Page]：请求成功，[FeedPage.items] 可能为空（这才是真空分区，可显示空态）；
+     * - [Failure]：超时 / 网络 / 上游变更等，[error] 是领域错误，可重试；
+     * - [Unsupported]：源不存在 / 被禁用，或不认识这个分区 key（不是网络问题，不该提示"重试网络"）。
      */
-    private suspend fun page(
-        providerId: String,
-        sectionKey: String,
-        open: suspend (VideoProvider, String, Int) -> FeedPage?,
-        page: Int,
-    ): FeedPage? {
-        val target = provider(providerId) ?: return null
-        // 界面上的 key 带源前缀（`bili/popular`），回到源里要还原成它自己的分区名。
-        val key = FeedKeys.local(sectionKey)
-        return runCatching { withTimeoutOrNull(homeTimeoutMs) { open(target, key, page) } }.getOrNull()
+    sealed interface SectionResult {
+        data class Page(val page: FeedPage) : SectionResult
+        data class Failure(val error: Throwable) : SectionResult
+        data object Unsupported : SectionResult
     }
 
-    /** 现取某个分区的一页（page 从 1 开始）。失败/超时当"没有内容"，不拖垮整页。 */
-    suspend fun section(providerId: String, sectionKey: String, page: Int): FeedPage? =
-        page(providerId, sectionKey, { target, key, at -> target.section(key, at) }, page)
+    /**
+     * 取分区的一页。[open] 由调用方选是"现取"（[VideoProvider.section]）还是"续页"
+     * （[VideoProvider.sectionPage]）——两者除了这一步没有别的差别，超时与错误转换只有一份。
+     *
+     * 取消（[CancellationException]）必须继续上抛，不能被当成一次失败写进状态。
+     */
+    private suspend fun sectionOutcome(
+        providerId: String,
+        sectionKey: String,
+        page: Int,
+        open: suspend (VideoProvider, String, Int) -> FeedPage?,
+    ): SectionResult {
+        val target = provider(providerId) ?: return SectionResult.Unsupported
+        // 界面上的 key 带源前缀（`bili/popular`），回到源里要还原成它自己的分区名。
+        val key = FeedKeys.local(sectionKey)
+        return try {
+            val feed = withProviderTimeout(homeTimeoutMs) { open(target, key, page) }
+            // section 首屏返回 null 表示源不认识该 key；sectionPage 默认返回空页（非 null）。
+            if (feed == null) SectionResult.Unsupported else SectionResult.Page(feed)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Throwable) {
+            SectionResult.Failure(error)
+        }
+    }
 
-    /** 首页分区续页：超时/失败都当成「没有下一页」，界面滑到底就停，不弹错误。 */
-    suspend fun sectionPage(providerId: String, sectionKey: String, page: Int): FeedPage? =
-        page(providerId, sectionKey, { target, key, at -> target.sectionPage(key, at) }, page)
+    /** 现取某个分区的一页（page 从 1 开始），三态结果见 [SectionResult]。 */
+    suspend fun section(providerId: String, sectionKey: String, page: Int = 1): SectionResult =
+        sectionOutcome(providerId, sectionKey, page) { target, key, at -> target.section(key, at) }
+
+    /** 首页分区续页：失败 / 超时收敛为 [SectionResult.Failure]，由分页尾条决定是否可重试。 */
+    suspend fun sectionPage(providerId: String, sectionKey: String, page: Int): SectionResult =
+        sectionOutcome(providerId, sectionKey, page) { target, key, at -> target.sectionPage(key, at) }
 
     /** 界面按能力位决定入口显不显示，不写 provider 特判。 */
     fun supports(providerId: String, capability: Capability): Boolean =
@@ -363,18 +386,16 @@ class ProviderHub(
     }
 
     /**
-     * 相关推荐。源不支持、失败、超时都返回空——这条链路不允许影响详情页主体。
+     * 相关推荐分页。源**不支持**该能力时返回空页（[RelatedPage.nextPage]=null），这是能力缺失；
+     * 网络 / 超时 / 上游异常原样抛出（超时由 [withProviderTimeout] 转成 ProviderError.Timeout），
+     * 由调用方区分：首屏失败隐藏整块推荐，翻页失败保留已加载横条并在尾部给重试，
+     * 不能把异常吞成空页冒充"已经到底"。
+     *
      * 有意不做跨源聚合：相关度只在同一源内部有意义（拿 B 站的相关推荐去混 PeerTube 没有道理）。
      */
-    suspend fun related(id: MediaId, limit: Int = 12): List<MediaItem> {
-        val provider = provider(id.providerId) as? RelatedProvider ?: return emptyList()
-        return try {
-            withProviderTimeout(relatedTimeoutMs) { provider.related(id, limit) }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (error: Throwable) {
-            emptyList()
-        }
+    suspend fun relatedPage(id: MediaId, page: Int = 1, limit: Int = 12): RelatedPage {
+        val provider = provider(id.providerId) as? RelatedProvider ?: return RelatedPage(emptyList(), null)
+        return withProviderTimeout(relatedTimeoutMs) { provider.relatedPage(id, page, limit) }
     }
 
     suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec {

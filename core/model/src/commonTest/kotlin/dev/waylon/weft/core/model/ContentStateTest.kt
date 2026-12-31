@@ -1,0 +1,159 @@
+package dev.waylon.weft.core.model
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * 统一内容状态内核的契约测试：
+ * - 失败分类映射完整、可重试性与出口动作正确；
+ * - [ContentStates.resolve] 的互斥优先级（有内容不被错误盖墙、加载优先于旧错误、失败与真空区分）。
+ */
+class ContentStateTest {
+
+    // ---- ContentFailures ----
+
+    @Test
+    fun nullErrorMapsToUnavailableAndRetryable() {
+        val f = ContentFailures.from(null)
+        assertEquals(FailureKind.Unavailable, f.kind)
+        assertTrue(f.retryable)
+        assertTrue(f.message.isNotBlank())
+    }
+
+    @Test
+    fun providerErrorsMapToKinds() {
+        assertEquals(FailureKind.Network, ContentFailures.from(ProviderError.Network()).kind)
+        assertEquals(FailureKind.Timeout, ContentFailures.from(ProviderError.Timeout()).kind)
+        assertEquals(FailureKind.RateLimited, ContentFailures.from(ProviderError.RateLimited(1500)).kind)
+        assertEquals(FailureKind.UpstreamChanged, ContentFailures.from(ProviderError.UpstreamChanged()).kind)
+    }
+
+    @Test
+    fun authErrorIsNotRetryableButHasLoginAndBackExit() {
+        val f = ContentFailures.from(ProviderError.AuthRequired())
+        assertEquals(FailureKind.AuthRequired, f.kind)
+        assertFalse(f.retryable)
+        assertTrue(f.actions.any { it.key == StateAction.LOGIN })
+        assertTrue(f.actions.any { it.key == StateAction.BACK })
+    }
+
+    @Test
+    fun notFoundAndRegionAndUnsupportedGiveBackExitWithoutRetry() {
+        listOf(
+            ProviderError.NotFound(),
+            ProviderError.RegionBlocked(),
+            ProviderError.Unsupported(),
+        ).forEach { error ->
+            val f = ContentFailures.from(error)
+            assertFalse(f.retryable, "分类 ${f.kind} 不应给无意义的重试")
+            assertTrue(f.actions.any { it.key == StateAction.BACK }, "分类 ${f.kind} 必须有返回出口")
+        }
+    }
+
+    @Test
+    fun rateLimitCarriesRetryAfter() {
+        val f = ContentFailures.from(ProviderError.RateLimited(retryAfterMs = 4200))
+        assertEquals(4200, f.retryAfterMs)
+    }
+
+    @Test
+    fun unknownThrowableMapsToUnknownWithoutLeakingMessage() {
+        val f = ContentFailures.from(IllegalStateException("secret stack detail"))
+        assertEquals(FailureKind.Unknown, f.kind)
+        // 统一文案，不把技术异常 message 透给用户。
+        assertFalse(f.message.contains("secret stack detail"))
+    }
+
+    @Test
+    fun platformNetworkExceptionNameIsFallbackClassified() {
+        // commonTest 没有 java.io.IOException，用类名兜底验证边界识别。
+        class FakeIOException : RuntimeException()
+
+        val f = ContentFailures.from(FakeIOException())
+        assertEquals(FailureKind.Network, f.kind)
+    }
+
+    // ---- ContentStates.resolve ----
+
+    @Test
+    fun dataWithoutRefreshingIsSuccess() {
+        assertEquals(
+            ContentState.Success("wall"),
+            ContentStates.resolve(data = "wall", initialLoading = false),
+        )
+    }
+
+    @Test
+    fun dataWithRefreshingIsRefreshingAndKeepsWall() {
+        val state = ContentStates.resolve(
+            data = "wall",
+            initialLoading = false,
+            refreshing = true,
+            failure = ContentFailures.from(ProviderError.Timeout()),
+        )
+        assertEquals(ContentState.Refreshing("wall"), state)
+    }
+
+    @Test
+    fun loadingWinsOverStaleFailureWhenNoData() {
+        val state = ContentStates.resolve(
+            data = null,
+            initialLoading = true,
+            failure = ContentFailures.from(ProviderError.Network()),
+        )
+        assertEquals(ContentState.Loading, state)
+    }
+
+    @Test
+    fun failureWhenEmptyAndNotLoading() {
+        val state = ContentStates.resolve(
+            data = null,
+            initialLoading = false,
+            failure = ContentFailures.from(ProviderError.Timeout()),
+        )
+        assertTrue(state is ContentState.Error)
+        assertEquals(FailureKind.Timeout, state.failure.kind)
+    }
+
+    @Test
+    fun confirmedEmptyIsDistinctFromFailure() {
+        val state = ContentStates.resolve(
+            data = null,
+            initialLoading = false,
+            emptyReason = EmptyReason.NoData,
+        )
+        assertEquals(ContentState.Empty(EmptyReason.NoData), state)
+    }
+
+    @Test
+    fun unconfiguredEmptyCarriesReason() {
+        val state = ContentStates.resolve(
+            data = null,
+            initialLoading = false,
+            emptyReason = EmptyReason.Unconfigured,
+        )
+        assertEquals(ContentState.Empty(EmptyReason.Unconfigured), state)
+    }
+
+    @Test
+    fun nothingResolvesToLoadingFallbackNeverBlank() {
+        // 理论上的非法空窗（无数据/加载/失败/空标记）兜底为加载，绝不留空白。
+        assertEquals(
+            ContentState.Loading,
+            ContentStates.resolve(data = null, initialLoading = false),
+        )
+    }
+
+    @Test
+    fun messagesAreNonBlankForEveryKind() {
+        FailureKind.entries.forEach { kind ->
+            assertTrue(ContentMessages.of(kind).isNotBlank(), "缺少 $kind 文案")
+        }
+        EmptyReason.entries.forEach { reason ->
+            assertTrue(ContentMessages.emptyTitle(reason).isNotBlank())
+            assertTrue(ContentMessages.emptyHint(reason).isNotBlank())
+        }
+    }
+}

@@ -1,10 +1,5 @@
 package dev.waylon.weft.tv.player
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -110,35 +105,3 @@ internal fun TopBar(
     }
 }
 
-/** 首帧之后的缓冲提示：一枚小胶囊，不遮挡画面中心。 */
-@Composable
-internal fun BufferingPill(modifier: Modifier = Modifier) {
-    val pulse = rememberInfiniteTransition(label = "buffering")
-    val dotAlpha by pulse.animateFloat(
-        initialValue = 0.30f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(680), RepeatMode.Reverse),
-        label = "bufferingDot",
-    )
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(Color(0xCC0B0E13))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(50))
-            .padding(horizontal = 16.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp),
-    ) {
-        Box(
-            Modifier
-                .size(6.dp)
-                .clip(RoundedCornerShape(50))
-                .background(WeftColors.Accent.copy(alpha = dotAlpha)),
-        )
-        Text(
-            text = "缓冲中",
-            style = WeftType.Mono.copy(fontSize = 12.sp, letterSpacing = 1.2.sp),
-            color = Color.White.copy(alpha = 0.72f),
-        )
-    }
-}

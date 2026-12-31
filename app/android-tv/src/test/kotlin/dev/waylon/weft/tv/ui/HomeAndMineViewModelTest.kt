@@ -2,6 +2,8 @@ package dev.waylon.weft.tv.ui
 
 import dev.waylon.weft.core.model.Capability
 import dev.waylon.weft.core.model.Container
+import dev.waylon.weft.core.model.ContentMessages
+import dev.waylon.weft.core.model.EmptyReason
 import dev.waylon.weft.core.model.FeedPage
 import dev.waylon.weft.core.model.FeedSection
 import dev.waylon.weft.core.model.FeedSectionRef
@@ -10,6 +12,7 @@ import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.PlaybackCandidate
 import dev.waylon.weft.core.model.PlaybackSpec
+import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.provider.VideoProvider
@@ -66,7 +69,9 @@ class HomeAndMineViewModelTest {
         override suspend fun home(): List<FeedSection> {
             homeCalls++
             gate?.let { return it.await() }
-            if (fail) error("首页炸了")
+            // 用真实网络类领域异常模拟「源全挂」，ContentFailures 才能归类成 Network 文案，
+            // 而不是被当成未知异常；普通 IllegalStateException 不代表用户能看懂的网络故障。
+            if (fail) throw ProviderError.Network("network down")
             return sections
         }
 
@@ -136,7 +141,7 @@ class HomeAndMineViewModelTest {
         val state = viewModel.state.value
         assertEquals(listOf("fake/hot", "fake/rank"), state.sections.map { it.key }, "跨源聚合后 key 带源前缀，滚动位置才不串")
         assertEquals(1, state.activeSources)
-        assertNull(state.error)
+        assertNull(state.wallFailure, "成功加载时不应有首屏失败")
     }
 
     @Test
@@ -159,7 +164,7 @@ class HomeAndMineViewModelTest {
             "类别要先全部列出来（chip 不能缺项）",
         )
         assertEquals(listOf("cat/recommend"), state.sections.map { it.key })
-        assertNull(state.error)
+        assertNull(state.wallFailure, "成功加载时不应有首屏失败")
     }
 
     @Test
@@ -335,7 +340,7 @@ class HomeAndMineViewModelTest {
 
         val state = viewModel.state.value
         assertTrue(state.sections.isEmpty())
-        assertTrue(state.error != null, "源全挂时首页应如实报错；续播入口在「我的」，不在首页")
+        assertTrue(state.wallFailure != null, "源全挂时首页应如实报错；续播入口在「我的」，不在首页")
     }
 
     @Test
@@ -346,8 +351,11 @@ class HomeAndMineViewModelTest {
         viewModel.refresh()
         advanceUntilIdle()
 
-        val message = viewModel.state.value.error
-        assertTrue(message != null && message.contains("源管理"), "空页面必须指路，实际：$message")
+        val state = viewModel.state.value
+        assertTrue(state.unconfigured, "没有启用源时应标记为未配置，而不是网络错误")
+        assertNull(state.wallFailure, "未配置是引导态，不是加载失败")
+        val hint = ContentMessages.emptyHint(EmptyReason.Unconfigured)
+        assertTrue(hint.contains("源管理"), "空页面必须指路源管理，实际：$hint")
     }
 
     @Test
@@ -358,7 +366,7 @@ class HomeAndMineViewModelTest {
         viewModel.refresh()
         advanceUntilIdle()
 
-        val message = viewModel.state.value.error
+        val message = viewModel.state.value.wallFailure?.message
         assertTrue(message != null && message.contains("网络"), "全挂了要说网络，而不是让用户以为片库空了，实际：$message")
     }
 

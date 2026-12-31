@@ -32,9 +32,12 @@ fun FocusOnReady(
      * 不传时沿用旧行为：`requestFocus()` 不抛异常即视为成功（搜索页等已验证场景）。
      */
     isFocused: (() -> Boolean)? = null,
+    /** 真正拿到焦点（或无需判据且请求未抛异常）后回调一次，用于清除"等待进入"信号。 */
+    onLanded: (() -> Unit)? = null,
 ) {
     val latestRequester by rememberUpdatedState(requester)
     val latestIsFocused by rememberUpdatedState(isFocused)
+    val latestOnLanded by rememberUpdatedState(onLanded)
     LaunchedEffect(key, requester) {
         if (key == null) return@LaunchedEffect
         // 这一页是"返回"回来的：焦点该还给离开时那张卡，首卡不能先把它抢走
@@ -53,9 +56,15 @@ fun FocusOnReady(
             if (!threw) {
                 val check = latestIsFocused
                 // 没传真实焦点判据：沿用"不抛异常即成功"。
-                if (check == null) return@LaunchedEffect
+                if (check == null) {
+                    latestOnLanded?.invoke()
+                    return@LaunchedEffect
+                }
                 delay(intervalMs)
-                if (check.invoke()) return@LaunchedEffect
+                if (check.invoke()) {
+                    latestOnLanded?.invoke()
+                    return@LaunchedEffect
+                }
             } else {
                 delay(intervalMs)
             }

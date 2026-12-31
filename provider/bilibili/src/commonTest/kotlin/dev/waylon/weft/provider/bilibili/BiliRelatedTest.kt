@@ -41,7 +41,7 @@ class BiliRelatedTest {
                 "archive/related" to resource("related_sample.json"),
             ),
         )
-        val items = BiliProvider(WeftHttp(transport)).related(MediaId(BiliProvider.ID, "BV1XQmmzfEhr"))
+        val items = BiliProvider(WeftHttp(transport)).relatedPage(MediaId(BiliProvider.ID, "BV1XQmmzfEhr")).items
         assertEquals(6, items.size, "夹具里 6 条全要")
         val first = items.first()
         assertTrue(first.id.value.startsWith("BV"), "必须是 bvid：${first.id.value}")
@@ -63,7 +63,7 @@ class BiliRelatedTest {
                 "archive/related" to resource("related_sample.json"),
             ),
         )
-        val items = BiliProvider(WeftHttp(transport)).related(MediaId(BiliProvider.ID, "BV1XQmmzfEhr"))
+        val items = BiliProvider(WeftHttp(transport)).relatedPage(MediaId(BiliProvider.ID, "BV1XQmmzfEhr")).items
         assertTrue(items.none { it.id.value == "BV1XQmmzfEhr" })
     }
 
@@ -71,7 +71,7 @@ class BiliRelatedTest {
     fun `live room has no related list and sends no request`(): Unit = runTest {
         val transport = FakeTransport(emptyList())
         val items = BiliProvider(WeftHttp(transport))
-            .related(MediaId(BiliProvider.ID, "${BiliProvider.LIVE_PREFIX}12345"))
+            .relatedPage(MediaId(BiliProvider.ID, "${BiliProvider.LIVE_PREFIX}12345")).items
         assertTrue(items.isEmpty())
         assertTrue(transport.calls.isEmpty(), "直播不该去问视频相关推荐接口")
     }
@@ -81,7 +81,7 @@ class BiliRelatedTest {
         val transport = FakeTransport(
             listOf("archive/related" to """{"code":-412,"message":"请求被拦截"}"""),
         )
-        val items = BiliProvider(WeftHttp(transport)).related(MediaId(BiliProvider.ID, "BV1XQmmzfEhr"))
+        val items = BiliProvider(WeftHttp(transport)).relatedPage(MediaId(BiliProvider.ID, "BV1XQmmzfEhr")).items
         assertTrue(items.isEmpty(), "相关推荐失败不能炸详情页")
     }
 }

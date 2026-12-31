@@ -7,6 +7,7 @@ import dev.waylon.weft.core.ai.IntentFilter
 import dev.waylon.weft.core.ai.IntentParser
 import dev.waylon.weft.core.ai.SearchIntent
 import dev.waylon.weft.core.model.Capability
+import dev.waylon.weft.core.model.ContentFailures
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.provider.FilterableSearch
 import dev.waylon.weft.core.provider.ProviderHub
@@ -143,6 +144,9 @@ class SearchViewModel(
     /** 第一页查询（输入防抖 / 回车 / 切源 / 改筛选 / AI）共用一个 Job，新查询取代旧查询。 */
     private var searchJob: Job? = null
 
+    /** 分页加载更多的 Job：换词 / 切源 / 重置时与首屏查询一起取消，旧页晚到也不得并入新结果。 */
+    private var moreJob: Job? = null
+
     private val sourceOrder: List<String> = hub.descriptors().map { it.id }
 
     /**
@@ -244,7 +248,7 @@ class SearchViewModel(
         loadHotFor(providerId)
         val query = _state.value.effectiveQuery.ifBlank { _state.value.query.trim() }
         if (query.isNotBlank()) {
-            searchJob?.cancel()
+            val gen = beginSearch()
             _state.update {
                 it.copy(
                     loading = true,
@@ -255,7 +259,7 @@ class SearchViewModel(
                     page = 1,
                 )
             }
-            searchJob = viewModelScope.launch { submit(query, keepResults = false) }
+            searchJob = viewModelScope.launch { submit(query, keepResults = false, gen = gen) }
         }
     }
 
@@ -288,8 +292,11 @@ class SearchViewModel(
 
     fun onQueryChange(query: String) {
         _state.update { it.copy(query = query) }
-        searchJob?.cancel()
         if (query.isBlank()) {
+            // 清空：作废在途搜索（含防抖等待）与分页，并让其迟到写回全部失效。
+            searchJob?.cancel()
+            moreJob?.cancel()
+            searchGeneration++
             _state.update {
                 it.copy(
                     loading = false,
@@ -299,14 +306,18 @@ class SearchViewModel(
                     error = null,
                     hasMore = false,
                     page = 1,
+                    loadingMore = false,
+                    loadMoreError = false,
                 )
             }
             return
         }
+        val gen = beginSearch()
         searchJob = viewModelScope.launch {
-            // 遥控器输入很慢，输入法每敲一个字就搜一次没必要，450ms 足够合并
+            // 遥控器输入很慢，输入法每敲一个字就搜一次没必要，450ms 足够合并。
+            // 代际在防抖等待前就已开启：等待期间旧请求的取消写回不会把 loading 清掉。
             delay(450)
-            submit(query)
+            submit(query, gen = gen)
         }
     }
 
@@ -323,9 +334,9 @@ class SearchViewModel(
         val sameWordOnWall = s.results.isNotEmpty() &&
             !s.loading && !s.refreshing && s.effectiveQuery == query
         if (sameWordOnWall) return
-        searchJob?.cancel()
+        val gen = beginSearch()
         _submitSeq.value++
-        searchJob = viewModelScope.launch { submit(query) }
+        searchJob = viewModelScope.launch { submit(query, gen = gen) }
     }
 
     /**
@@ -340,7 +351,7 @@ class SearchViewModel(
         val raw = _state.value.query.trim()
         if (raw.isEmpty()) return
         val parser = ai ?: return
-        searchJob?.cancel()
+        val gen = beginSearch()
         _submitSeq.value++
         searchJob = viewModelScope.launch {
             _state.update { it.copy(aiLoading = true, error = null, aiFallback = false) }
@@ -356,7 +367,7 @@ class SearchViewModel(
                 )
             }
             // 加载 / 错误 / 源计数 / 最近搜索统一走 submit；最近词记用户原句，不记 AI 改写词。
-            submit(query, keepResults = false, recentKeyword = raw)
+            submit(query, keepResults = false, recentKeyword = raw, gen = gen)
         }
     }
 
@@ -395,8 +406,8 @@ class SearchViewModel(
         val state = _state.value
         val query = state.effectiveQuery.ifBlank { state.query.trim() }
         if (query.isBlank()) return
-        searchJob?.cancel()
-        searchJob = viewModelScope.launch { submit(query, keepResults = true) }
+        val gen = beginSearch()
+        searchJob = viewModelScope.launch { submit(query, keepResults = true, gen = gen) }
     }
 
     /** 有旧结果时改筛选失败，顶部错误条上的「重试」：仍保留旧结果，按当前条件重发。 */
@@ -413,9 +424,9 @@ class SearchViewModel(
         val trimmed = keyword.trim()
         if (trimmed.isEmpty()) return
         _state.update { it.copy(query = trimmed) }
-        searchJob?.cancel()
+        val gen = beginSearch()
         _submitSeq.value++
-        searchJob = viewModelScope.launch { submit(trimmed) }
+        searchJob = viewModelScope.launch { submit(trimmed, gen = gen) }
     }
 
     /** 清除按钮 / 首页新搜索入口：连关键词一起清空，结果墙回顶。 */
@@ -432,6 +443,8 @@ class SearchViewModel(
 
     private fun resetSearch(keepQuery: Boolean) {
         searchJob?.cancel()
+        moreJob?.cancel()
+        searchGeneration++
         _state.update {
             it.copy(
                 query = if (keepQuery) it.query else "",
@@ -466,7 +479,36 @@ class SearchViewModel(
         }
     }
 
-    /** 加载下一页。分页只在结果已经有内容时出现，所以失败不回退成空页。 */
+    /**
+     * 搜索代际：每次发起新搜索（防抖、换词、切源、改筛选、点词）都自增。
+     * 旧请求被取消后，它迟到的成功 / 失败 / 取消写回必须按代际丢弃，否则旧协程会把新请求的
+     * loading 覆盖回 false；慢源（如 PeerTube）上就会先闪一下「没有内容」，一两秒后结果才到，
+     * 中间还没有 loading（真机实测）。
+     */
+    private var searchGeneration = 0
+
+    /**
+     * 取消上一轮首屏搜索与分页并开启新一代，返回新代际；调用方把它传给 [submit] / [loadMore]
+     * 做写回校验。同时复位 AI 解析态：普通搜索（打字 / 回车 / 切源）取代正在进行的 AI 解析时，
+     * 不能让「AI 理解中」残留在界面上（[submitWithAi] 随后会自己重新置 true）。
+     */
+    private fun beginSearch(): Int {
+        searchJob?.cancel()
+        moreJob?.cancel()
+        // 旧分页已随 moreJob 取消，同步清掉尾部状态：避免新首屏期间残留「加载更多」转圈，
+        // 或 loadingMore 卡住把后续分页永久挡在守卫外。
+        _state.update {
+            it.copy(aiLoading = false, loadingMore = false, loadMoreError = false)
+        }
+        return ++searchGeneration
+    }
+
+    /**
+     * 加载下一页。分页只在结果已经有内容时出现，所以失败不回退成空页。
+     *
+     * 分页与首屏共用 [searchGeneration]：加载途中换词 / 切源 / 改筛选 / 重置会取消 [moreJob]
+     * 并让代际自增，旧页即使晚到也按代际丢弃，绝不能把旧词 / 旧源的下一页 merge 进新结果墙。
+     */
     fun loadMore() {
         val snapshot = _state.value
         if (snapshot.loadingMore || snapshot.loading || !snapshot.hasMore) return
@@ -474,10 +516,14 @@ class SearchViewModel(
         // 第二页要是拿原话去请求，拼进来的就是另一个结果集的第 2 页。
         val query = snapshot.effectiveQuery.ifBlank { snapshot.query.trim() }
         if (query.isBlank()) return
-        viewModelScope.launch {
+        val gen = searchGeneration
+        moreJob?.cancel()
+        moreJob = viewModelScope.launch {
             _state.update { it.copy(loadingMore = true, loadMoreError = false) }
             try {
                 val next = fetchPage(query, snapshot.page + 1, snapshot.filter)
+                // 等待期间已换词 / 切源 / 重置：本页属于上一代查询，整体丢弃，不碰新结果。
+                if (gen != searchGeneration) return@launch
                 _state.update { current ->
                     val merged = (current.results + next.items).distinctBy { it.id.toString() }
                     // 上游忽略页码、整页都是已见过的内容：再翻只会重复，直接判到底，
@@ -493,11 +539,14 @@ class SearchViewModel(
                     )
                 }
             } catch (cancel: CancellationException) {
-                // 用户切走了，安静收场；取消不是错误
-                _state.update { it.copy(loadingMore = false) }
+                // 仅当代际仍是当前查询时才复位尾部状态；已被新一代取代时，复位会清掉新分页的 loading。
+                if (gen == searchGeneration) {
+                    _state.update { it.copy(loadingMore = false) }
+                }
                 throw cancel
             } catch (error: Throwable) {
-                // 不静默吞掉：列表底部给「点击重试」；TV 上滚到底也会自动再试一次。
+                // 旧一代的失败同样丢弃；当前代失败才在列表底部给「点击重试」，TV 触底也会自动再试。
+                if (gen != searchGeneration) return@launch
                 _state.update { it.copy(loadingMore = false, loadMoreError = true) }
             }
         }
@@ -523,6 +572,7 @@ class SearchViewModel(
         query: String,
         keepResults: Boolean = false,
         recentKeyword: String? = null,
+        gen: Int,
     ) {
         val snapshot = _state.value
         // 防抖自动搜与随后的回车 / 点词可能用同一个词各发一次。第二次虽是全新提交，
@@ -549,6 +599,9 @@ class SearchViewModel(
         val filter = _state.value.filter
         try {
             val page = fetchPage(query, page = 1, filter = filter)
+            // 等待期间已发起更新一代搜索（防抖 / 回车 / 切源）：本代结果与最近词一律丢弃，
+            // 绝不能用旧结果覆盖新请求的 loading 或结果墙。
+            if (gen != searchGeneration) return
             Diag.log("search", "submit ok items=${page.items.size} hasMore=${page.hasMore}")
             _state.update {
                 it.copy(
@@ -570,16 +623,21 @@ class SearchViewModel(
                 _state.update { it.copy(recent = store.settings.value.recentSearches) }
             }
         } catch (cancel: CancellationException) {
-            // 防抖 / 换词 / 切源 / 清空都会取消上一次请求，这不是失败，不能显示成错误
-            Diag.log("search", "submit cancelled")
-            _state.update { it.copy(loading = false, refreshing = false) }
+            // 防抖 / 换词 / 切源 / 清空都会取消上一次请求，这不是失败，不能显示成错误。
+            // 只有仍是最新一代时才复位 loading；已被新一代接管时，写回会把新请求的 loading 清掉。
+            Diag.log("search", "submit cancelled gen=$gen current=$searchGeneration")
+            if (gen == searchGeneration) {
+                _state.update { it.copy(loading = false, refreshing = false) }
+            }
             throw cancel
         } catch (error: Throwable) {
+            // 旧一代请求的失败直接丢弃：新一代可能正在加载，不能把它打成错误页或覆盖结果。
+            if (gen != searchGeneration) return
             // 搜索失败不能变成「没有结果」，否则用户会以为真的没有这部片。
             // 改排序/筛选失败且墙上还有旧结果：保留旧结果，排序高亮回退到上一次成功项，
             // 只用一条瞬时 Toast 说明（不占布局、不弹框、不把用户正在看的墙清空）。
             Diag.log("search", "submit failed: ${error.message}")
-            val message = error.toUserMessage()
+            val message = ContentFailures.from(error).message
             _state.update { current ->
                 if (keep && current.results.isNotEmpty()) {
                     val fallback = appliedFiltersBySource[current.sourceFilter]

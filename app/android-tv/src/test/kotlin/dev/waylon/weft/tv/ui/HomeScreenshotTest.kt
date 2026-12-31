@@ -12,9 +12,11 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.waylon.weft.core.model.ContentState
 import dev.waylon.weft.core.model.FeedSection
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.model.PagedState
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftTheme
 import org.junit.Assume.assumeTrue
@@ -92,15 +94,16 @@ class HomeScreenshotTest {
                         onZone = {},
                     )
                     HomeContent(
-                        section = section("recommend", "推荐", 12),
+                        wall = ContentState.Success(section("recommend", "推荐", 12).items),
                         onOpen = {},
                         gridState = rememberLazyGridState(),
                         firstCardRequester = firstCardRequester,
                         firstRowUpRequester = firstRowUpRequester,
+                        actionFocusRequester = remember { FocusRequester() },
                         onZone = {},
-                        loadingMore = false,
+                        pagedState = PagedState.End,
+                        onRetryLoadMore = {},
                         onLoadMore = {},
-                        error = null,
                         onRetry = {},
                         failedSources = emptyList(),
                         compact = false,
@@ -141,20 +144,24 @@ class HomeScreenshotTest {
                         compact = false,
                         chipRequester = chipRequester,
                         firstCardRequester = firstCardRequester,
+                        wallActionRequester = remember { FocusRequester() },
+                        wallHasContent = true,
+                        onRequestEnterWall = {},
                         sourceRequester = sourceRequester,
                         onChipFocus = {},
                         onZone = {},
                     )
                     HomeContent(
-                        section = section("rank_film", "影视", 12),
+                        wall = ContentState.Success(section("rank_film", "影视", 12).items),
                         onOpen = {},
                         gridState = rememberLazyGridState(),
                         firstCardRequester = firstCardRequester,
                         firstRowUpRequester = firstRowUpRequester,
+                        actionFocusRequester = remember { FocusRequester() },
                         onZone = {},
-                        loadingMore = false,
+                        pagedState = PagedState.End,
+                        onRetryLoadMore = {},
                         onLoadMore = {},
-                        error = null,
                         onRetry = {},
                         failedSources = emptyList(),
                         compact = false,

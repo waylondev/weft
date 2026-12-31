@@ -20,6 +20,7 @@ import dev.waylon.weft.core.model.PlaybackCandidate
 import dev.waylon.weft.core.model.PlaybackSpec
 import dev.waylon.weft.core.model.QualityPolicy
 import dev.waylon.weft.core.model.ProviderError
+import dev.waylon.weft.core.model.RelatedPage
 import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.network.WeftHttp
 import dev.waylon.weft.core.provider.CommentSort
@@ -450,13 +451,17 @@ class BiliProvider(
         }
     }
 
-    /** 相关推荐。直播不做（直播间的"相关"是另一个分区接口，收益不值这个复杂度）。 */
-    override suspend fun related(id: MediaId, limit: Int): List<MediaItem> {        if (id.value.startsWith(LIVE_PREFIX)) return emptyList()
+    /**
+     * 相关推荐。直播不做（直播间的"相关"是另一个分区接口，收益不值这个复杂度）。
+     * B站 archive/related 没有分页游标、也不识别 limit（一次返回约 40 条全集）：
+     * 诚实单批、nextPage 恒 null，UI 不触底、不造假，也不按页大小截断上游推荐。
+     * 网络 / 解析失败直接抛，由详情页首屏容错隐藏；业务 code!=0 由 BiliApi 降级为空。
+     */
+    override suspend fun relatedPage(id: MediaId, page: Int, limit: Int): RelatedPage {
+        if (id.value.startsWith(LIVE_PREFIX)) return RelatedPage(emptyList(), null)
         val bvid = bvidOf(id.value)
-        if (bvid.isBlank()) return emptyList()
-        return runCatching { api.related(bvid, limit) }
-            .getOrElse { emptyList() }
-            .map(::toItem)
+        if (bvid.isBlank()) return RelatedPage(emptyList(), null)
+        return RelatedPage(api.related(bvid, limit).map(::toItem), nextPage = null)
     }
 
     // ---------------- 我的库 ----------------

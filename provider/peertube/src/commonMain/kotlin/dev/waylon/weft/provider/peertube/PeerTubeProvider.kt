@@ -11,6 +11,7 @@ import dev.waylon.weft.core.model.PlaybackSpec
 import dev.waylon.weft.core.model.QualityPolicy
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
+import dev.waylon.weft.core.model.RelatedPage
 import dev.waylon.weft.core.network.WeftHttp
 import dev.waylon.weft.core.provider.FilterableSearch
 import dev.waylon.weft.core.provider.RelatedProvider
@@ -41,7 +42,7 @@ class PeerTubeProvider(
      *
      * 详情主体已经请求过 /videos/:uuid，related 再请求一次是重复的国外实例往返（单跳 1–2s，
      * 串行两跳容易贴满 related 超时预算，真机弱网下相关推荐整列空）。detail() 成功时写入，
-     * related() 命中即跳过。只缓存分类这一个小整数；并发写互相覆盖最多丢一条缓存，
+     * relatedPage() 命中即跳过。只缓存分类这一个小整数；并发写互相覆盖最多丢一条缓存，
      * 不可变 Map 整体替换 + volatile 可见性，不会损坏结构。
      */
     @Volatile
@@ -95,21 +96,29 @@ class PeerTubeProvider(
     /**
      * 相关推荐：PeerTube 官方 recommendations 端点在默认实例被网关拦截（空 400），
      * 退而取「同一内容分类」的热门流并排除自己——是真实的同分类内容，不是关键词搜索伪装。
-     * 拿不到分类或请求失败一律空列表，不影响详情页与连播主流程。
+     *
+     * 真分页：[PeerTubeApi.listing] 支持 `start` 偏移与 `total`（2026-12 实测分类流
+     * start=0/14 两页零重叠、total 稳定），按固定页大小推进。偏移始终按上游原始列表计算，
+     * 过滤掉自己 / 直播不回退 start，避免翻页重叠或丢条。拿不到分类（无法构造推荐）返回空页；
+     * 网络 / 超时异常上抛，由详情页决定首屏隐藏还是翻页尾部重试。
      */
-    override suspend fun related(id: MediaId, limit: Int): List<MediaItem> {
-        val (videoHost, uuid) = PtVideo.decode(id.value) ?: return emptyList()
-        val categoryId = categoryIdFor(videoHost, uuid) ?: return emptyList()
-        // 一屏约 10 张卡，取 14 条足够横滑余量；调用方常传 limit=30，若照拉 32 条
-        // （约 150KB）在国外实例上会明显拖慢首条相关推荐，这里统一收敛到一屏多一点。
-        val fetchCount = (limit + 2).coerceAtMost(RELATED_FETCH)
-        val listing = runCatching {
-            api.listing(videoHost, SORT_TRENDING, fetchCount, 0, categoryId)
-        }.getOrNull() ?: return emptyList()
-        return listing.items
+    override suspend fun relatedPage(id: MediaId, page: Int, limit: Int): RelatedPage {
+        val (videoHost, uuid) = PtVideo.decode(id.value) ?: return RelatedPage(emptyList(), null)
+        val categoryId = categoryIdFor(videoHost, uuid) ?: return RelatedPage(emptyList(), null)
+        // 单页收敛到一屏多一点：调用方给的 limit 只作期望页大小，clamp 后 start 与 count
+        // 必须用同一个固定值，翻页偏移才不会错位。
+        val pageSize = limit.coerceIn(1, RELATED_FETCH)
+        val start = (page - 1) * pageSize
+        val listing = api.listing(videoHost, SORT_TRENDING, pageSize, start, categoryId)
+        val items = listing.items
             .filterNot { it.isLive || it.uuid == uuid }
-            .take(limit)
             .map(::toItem)
+        // 优先用上游 total 判底；total 缺失时退回「本页原始条数满员才有下一页」。
+        val hasMore = when {
+            listing.total != null -> start + pageSize < listing.total
+            else -> listing.items.size >= pageSize
+        }
+        return RelatedPage(items, if (hasMore) page + 1 else null)
     }
 
     /** 命中分类缓存直接返回；未命中才请求一次详情，成功后回填。失败/无分类返回 null 且不缓存。 */
@@ -158,7 +167,7 @@ class PeerTubeProvider(
         val (videoHost, uuid) = PtVideo.decode(id.value)
             ?: throw ProviderError.Unsupported("PeerTube 视频 id 格式应为 host|uuid：${id.value}")
         val detail = api.detail(videoHost, uuid)
-        // 详情主体已拿到分类，顺手回填，related() 不必再请求一次详情。
+        // 详情主体已拿到分类，顺手回填，relatedPage() 不必再请求一次详情。
         detail.categoryId?.let { rememberCategory("$videoHost|$uuid", it) }
         return MediaDetail(
             id = MediaId(this.id, id.value),

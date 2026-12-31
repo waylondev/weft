@@ -110,6 +110,19 @@ data class FeedPage(
     val nextPage: Int? = null,
 )
 
+/**
+ * 相关推荐的一页。
+ *
+ * [nextPage] 为 null 表示该源的相关推荐没有分页游标（多数官方相关接口只给一批，
+ * 如 B站 archive/related），UI 据此不做触底加载、诚实展示单批；
+ * 只有官方接口真实支持偏移 / 游标分页的源（如 PeerTube 同分类热门流的 start）才返回非 null。
+ * 绝不允许在没有真实分页时用「再请求第一页」伪造下一页。
+ */
+data class RelatedPage(
+    val items: List<MediaItem>,
+    val nextPage: Int? = null,
+)
+
 data class Episode(
     val id: String,
     val title: String,
