@@ -143,8 +143,8 @@ data class AppSettings(
     val danmakuAreaTuned: Boolean = false,
 ) {
     /**
-     * 启用判定只有这一处：装完即可播，内置真源默认全开，
-     * 用户在「源管理」里可以逐源关掉。
+     * 启用判定只有这一处：主内容源装完即可播，扩展源按需默认关闭，
+     * 用户在「源管理」里可以逐源打开/关掉。
      * 任何页面都不得再写一套自己的默认值，否则首屏和源管理会互相打脸。
      */
     fun isProviderEnabled(providerId: String): Boolean =
@@ -157,21 +157,20 @@ data class AppSettings(
         const val RECENT_SEARCH_LIMIT = 8
 
         /**
-         * 首装默认开的源：所有真内容源全开，只有演示源默认关。
-         *
-         * 理由：源开关是"给用户一个关掉的按钮"，不是"给用户一个打开的门槛"。
-         * 装完还要先去源管理里逐个打开，等于把内容藏起来——用户会以为这个源没有内容。
+         * 首装默认开的只有两个主内容源：装完首屏即有内容，左上角切换器也只有这两枚。
+         * 其余源默认关，但能力、开关与添加入口全部保留，用户在「源管理」按需打开：
          *
          * - `bili` / `acfun`：两个主内容源，画质与能力都实测可用；
-         * - `subscription`：默认没有任何地址（不内置采集源），开着也不会多发一个请求，
-         *   用户一旦在源管理里贴了地址，首页立刻就有新类别；
-         * - `playlist`：同上，空播单时 home/catalog 都是空列表；
-         * - `peertube` / `archive`：画质与检索速度不如国内源，但用户明确要求默认开——
-         *   慢是它们自己那一栏慢，首页首屏只拉当前源的第一栏，不会拖累别人。
-         * - `demo`：仍然默认关。它是 Big Buck Bunny 那套离线样片，不是内容源，
-         *   出现在片单里只会让用户以为这就是产品内容。
+         * - `peertube` / `archive`：画质与检索速度不如国内源、且多为英文内容，默认关；
+         *   不是砍掉——在源管理打开后，首页切换器、分区与搜索立即接通（整页 home 型，
+         *   只在切到该源时才发请求，不拖累默认 B 站首屏）；
+         * - `playlist` / `subscription`：用户自建容器（M3U 播单 / CMS·TVBox 订阅），
+         *   不内置任何地址，默认关，避免首页出现点进去是空的入口；在源管理添加地址时
+         *   会由 SourcesViewModel 自动打开开关，添加完即可在首页切换；
+         * - `demo`：Big Buck Bunny 那套离线样片，不是内容源，默认关。
+         *
+         * 显式开关优先于本集合：用户手动开过/关过的源，升级后以其选择为准。
          */
-        val DEFAULT_ENABLED_PROVIDERS: Set<String> =
-            setOf("bili", "acfun", "subscription", "playlist", "peertube", "archive")
+        val DEFAULT_ENABLED_PROVIDERS: Set<String> = setOf("bili", "acfun")
     }
 }

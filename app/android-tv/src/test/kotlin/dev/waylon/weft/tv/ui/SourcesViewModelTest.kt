@@ -24,6 +24,7 @@ import org.junit.Before
 import org.junit.Test
 import kotlin.random.Random
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -74,7 +75,28 @@ class SourcesViewModelTest {
         val state = viewModel.state.value
         assertEquals(listOf("demo", "playlist", "bili"), state.providers.map { it.id })
         assertEquals(3, state.enabled.size)
-        assertTrue(state.enabled.values.any { it }, "至少演示源是默认开的，否则首屏就是空的")
+        assertTrue(state.enabled["bili"] == true, "主内容源 B 站默认开，否则首屏就是空的")
+    }
+
+    @Test
+    fun `only main sources are on by default while extensions and self-built containers stay off`() = runTest(dispatcher) {
+        val (viewModel, store) = vm()
+        advanceUntilIdle()
+
+        // 两个主源默认开，装完首屏即有内容。
+        assertTrue(store.settings.value.isProviderEnabled("bili"))
+        assertTrue(store.settings.value.isProviderEnabled("acfun"))
+        // 质量一般的扩展源、需要先填地址的自建容器默认关；能力与开关仍保留在源管理。
+        assertFalse(store.settings.value.isProviderEnabled("peertube"))
+        assertFalse(store.settings.value.isProviderEnabled("archive"))
+        assertFalse(store.settings.value.isProviderEnabled("playlist"))
+        assertFalse(store.settings.value.isProviderEnabled("subscription"))
+
+        // 手动打开扩展源后立即生效并进入启用集合（首页切换器据此出现）。
+        viewModel.toggleProvider("peertube", true)
+        advanceUntilIdle()
+        assertTrue(store.settings.value.isProviderEnabled("peertube"))
+        assertTrue(store.settings.value.enabledProviderIds.contains("peertube"))
     }
 
     @Test

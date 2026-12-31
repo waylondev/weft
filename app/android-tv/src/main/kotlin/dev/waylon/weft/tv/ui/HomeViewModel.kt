@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import dev.waylon.weft.tv.diag.Diag
 
 class HomeViewModel(
@@ -67,6 +68,10 @@ class HomeViewModel(
          * （[WeftStore.searchScopeProvider]）：在首页切站，搜索也按这个站搜；反之亦然。
          */
         val activeProvider: String = "",
+        /** 左上角源切换器：所有已启用源（id → 显示名），含分区尚未加载的整页型源。 */
+        val sourceList: List<Pair<String, String>> = emptyList(),
+        /** 正在用 home() 整页加载的源；加载中内容区显示“正在加载”，chip 行留等高占位。 */
+        val loadingProvider: String? = null,
     )
 
     /**
@@ -125,6 +130,7 @@ class HomeViewModel(
                 loadingSections = loadingKeys.toSet(),
                 endedKeys = hasMore.filterValues { !it }.keys,
                 sourceNames = hub.descriptors().associate { it.id to it.displayName },
+                sourceList = hub.active().map { it.id to it.displayName },
             )
         }
     }
@@ -148,6 +154,9 @@ class HomeViewModel(
 
     /** 正在取第一页的分区，防止切页签连点重复发请求。 */
     private val loadingKeys = mutableSetOf<String>()
+
+    /** 整页型源 home() 的硬超时：与 ProviderHub.homeTimeoutMs 对齐，超时走错误态而非无限等。 */
+    private val homeLoadTimeoutMs = 12_000L
 
     init {
         // 在「源管理」里关掉某个源之后，首页必须立刻只剩其余源的内容。
@@ -204,7 +213,16 @@ class HomeViewModel(
      * 源本身不是一屏内容，选完总得落在某一区上。
      */
     fun selectProvider(providerId: String) {
-        if (providerId == _state.value.activeProvider) return
+        val current = _state.value
+        if (providerId == current.activeProvider) {
+            // 已在该源：有分区就不重复请求；正在加载也不重复发；
+            // 加载失败/为空（还没有分区）时再点一次当前源，允许重新加载。
+            if (current.loadingProvider == providerId ||
+                rawSections.any { it.providerId == providerId }
+            ) {
+                return
+            }
+        }
         viewModelScope.launch { store.setSearchScope(providerId) }
         applyProvider(providerId, persist = false)
     }
@@ -213,10 +231,107 @@ class HomeViewModel(
     private fun applyProvider(providerId: String, persist: Boolean) {
         if (persist) viewModelScope.launch { store.setSearchScope(providerId) }
         _state.update { it.copy(activeProvider = providerId) }
-        val first = rawSections.firstOrNull { it.providerId == providerId }
-        if (first != null) {
-            _state.update { it.copy(hotKey = first.key) }
-            ensureSection(first.key)
+        val catalog = hub.provider(providerId)?.catalog().orEmpty()
+        if (catalog.isNotEmpty()) {
+            // 目录型源（B 站/A 站/订阅）：分区骨架在 refresh 时已建好，取第一区即可。
+            val first = rawSections.firstOrNull { it.providerId == providerId }
+            if (first != null) {
+                _state.update { it.copy(hotKey = first.key) }
+                ensureSection(first.key)
+            } else {
+                // 骨架缺失（如刚在源管理启用）：整轮刷新会重建目录并加载当前源。
+                refresh()
+            }
+        } else {
+            // 整页型源（PeerTube/Archive/我的播单），或暂无目录的订阅：home() 一次取回。
+            loadHomeProvider(providerId)
+        }
+    }
+
+    /**
+     * 整页型源的首屏加载：home() 一次返回多个分区和各自首屏，key 加源前缀后按源并入
+     * [rawSections]，与目录型源共用 chip 行、内容墙和滚动位置缓存；其它源的骨架原样保留。
+     *
+     * 这类源没有 section() 续页，一次性内容直接标记“到底”，避免滚到底去调 sectionPage
+     * 拿到 null 后误报加载失败。加载期间用一个不落库的占位 key 驱动分区级“正在加载”。
+     */
+    private fun loadHomeProvider(providerId: String) {
+        if (providerId.isBlank()) return
+        val cached = rawSections.firstOrNull { it.providerId == providerId }
+        if (cached != null) {
+            _state.update {
+                it.copy(activeProvider = providerId, hotKey = cached.key, loadingProvider = null)
+            }
+            publish()
+            return
+        }
+        val placeholder = "$providerId/__home_loading__"
+        loadingKeys += placeholder
+        _state.update {
+            it.copy(
+                activeProvider = providerId,
+                hotKey = placeholder,
+                loadingProvider = providerId,
+                error = null,
+                emptyKeys = it.emptyKeys - placeholder,
+            )
+        }
+        publish()
+        viewModelScope.launch {
+            // 超时与异常都收成 null，由下面的错误态统一处理；空列表（未配置播单等）单独走空态。
+            val result = runCatching {
+                withTimeoutOrNull(homeLoadTimeoutMs) { hub.provider(providerId)?.home() }
+            }.getOrNull()
+            loadingKeys -= placeholder
+            val name = displayName(providerId) ?: providerId
+            when {
+                result == null -> {
+                    _state.update {
+                        it.copy(
+                            loadingProvider = null,
+                            hotKey = placeholder,
+                            error = "没有取到「$name」的内容，检查网络后重试",
+                            emptyKeys = it.emptyKeys - placeholder,
+                        )
+                    }
+                    publish()
+                }
+                result.isEmpty() -> {
+                    _state.update {
+                        it.copy(
+                            loadingProvider = null,
+                            hotKey = placeholder,
+                            error = null,
+                            emptyKeys = it.emptyKeys + placeholder,
+                        )
+                    }
+                    publish()
+                }
+                else -> {
+                    val scoped = result.map { section ->
+                        section.copy(
+                            key = FeedKeys.scoped(providerId, FeedKeys.local(section.key).ifBlank { section.key }),
+                            providerId = providerId,
+                        )
+                    }
+                    scoped.forEach { section ->
+                        pageOf.putIfAbsent(section.key, 1)
+                        hasMore[section.key] = false
+                        rawItems[section.key] = section.items
+                    }
+                    // 按源替换：只移除该源旧分区，保留其它源的骨架/缓存与滚动位置。
+                    rawSections = rawSections.filterNot { it.providerId == providerId } + scoped
+                    _state.update {
+                        it.copy(
+                            loadingProvider = null,
+                            hotKey = scoped.first().key,
+                            error = null,
+                            emptyKeys = it.emptyKeys - placeholder,
+                        )
+                    }
+                    publish()
+                }
+            }
         }
     }
 
@@ -267,6 +382,15 @@ class HomeViewModel(
             // 当前站点失效（源被关）时回退到第一个可用源，并把共享设置纠正过去。
             val preferredId = _state.value.activeProvider
                 .ifBlank { store.settings.value.searchScopeProvider.orEmpty() }
+            // 当前站点是整页型源（PeerTube/Archive/播单）：目录骨架里没有它，改走 home()。
+            // 不能让 finishLoading 把“骨架还空着”误判成“内容源无响应”，故自行落 loading=false
+            // 后直接返回；加载中/失败/空态都由 loadHomeProvider 收尾。
+            val preferredProvider = preferredId.takeIf { it.isNotBlank() }?.let { hub.provider(it) }
+            if (preferredProvider != null && preferredProvider.catalog().isEmpty()) {
+                _state.update { it.copy(loading = false, error = null) }
+                loadHomeProvider(preferredId)
+                return@launch
+            }
             val first = rawSections.firstOrNull { it.providerId == preferredId }
                 ?: rawSections.firstOrNull()
             if (first != null) {
@@ -351,6 +475,21 @@ class HomeViewModel(
         viewModelScope.launch { loadFirstPage(key) }
     }
 
+    /**
+     * 内容墙空态/错误态那颗「重试」：整页型源重新走 home()（它没有 section() 续页接口），
+     * 目录型源重取当前分区；连当前 key 都没有时整页刷新。
+     */
+    fun retryCurrentSection() {
+        val id = _state.value.activeProvider
+        val isHomeSource = hub.provider(id)?.catalog()?.isEmpty() == true
+        if (isHomeSource) {
+            loadHomeProvider(id)
+        } else {
+            val key = _state.value.hotKey
+            if (key.isNotBlank()) retrySection(key) else refresh()
+        }
+    }
+
     private fun displayName(providerId: String): String? =
         hub.descriptors().firstOrNull { it.id == providerId }?.displayName
 
@@ -400,7 +539,9 @@ class HomeViewModel(
             rendered = stableMerge(rendered, progress.sections)
             progress.sections.forEach {
                 pageOf.putIfAbsent(it.key, 1)
-                hasMore.putIfAbsent(it.key, true)
+                // 整页型源没有 section() 续页接口：一次性内容直接标记到底，
+                // 否则滚到底会去调 sectionPage 拿到 null 并误报“加载失败”。
+                hasMore[it.key] = false
                 rawItems[it.key] = it.items
             }
             rawSections = rendered

@@ -6,7 +6,9 @@ import android.content.ContextWrapper
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -18,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -63,7 +66,9 @@ fun HomeScreen(
     val chosenKey = state.hotKey.ifBlank { sections.firstOrNull()?.key.orEmpty() }
     // 当前站点以 VM 与搜索共享的 activeProvider 为准；它尚未就绪时，用选中分区所属源兜底。
     val activeSource = state.activeProvider
-        .takeIf { id -> groups.any { it.first == id } }
+        // 用“所有启用源”判断，而不是已加载分区：整页型源切过去后分区还在 home() 路上，
+        // 若用 groups 会被立刻回退成 B 站，导致 chip 行/内容与选中源错位。
+        .takeIf { id -> state.sourceList.any { it.first == id } }
         ?: remember(sections, chosenKey) {
             sections.firstOrNull { it.key == chosenKey }?.let(HomeTabs::sourceOf)
                 ?: groups.firstOrNull()?.first.orEmpty()
@@ -159,8 +164,9 @@ fun HomeScreen(
                 onSettings = onSettings,
                 compact = shortViewport,
                 mineLoggedIn = mineLoggedIn,
-                // 左上角站点切换器常驻：哪怕只启用一个源，也显示当前站点品牌徽标。
-                sources = groups.map { (id, _) -> id to (state.sourceNames[id] ?: id) },
+                // 左上角站点切换器常驻：列出所有已启用源（含分区尚未加载的整页型源），
+                // 哪怕只启用一个源也显示当前站点品牌徽标。
+                sources = state.sourceList,
                 activeSource = activeSource,
                 onSelectSource = vm::selectProvider,
                 sourceRequester = sourceRequester,
@@ -185,6 +191,10 @@ fun HomeScreen(
                     onChipFocus = ::onChipFocus,
                     onZone = { homeZone = it },
                 )
+            } else if (state.loadingProvider == activeSource) {
+                // 整页型源分区还在 home() 路上：占住与 ChipRow 等高的位置（chip 34dp + 上下各 2dp），
+                // 避免分区行消失让内容墙上下跳动、焦点行丢失。
+                Spacer(Modifier.height(38.dp))
             }
             // 冷启动入口：分区行挂好后把真实系统焦点落到当前 chip（简单行节点，比懒加载首卡
             // 更易在真机拿到焦点）。key 取首个分区，列表就绪/切源后触发；详情返回时 key 不变
@@ -220,7 +230,7 @@ fun HomeScreen(
                 // 空态的「重试」只该重取这一区：接整页刷新时它只抓推荐区，
                 // 在别的分区按下去画面一动不动（真机复现），看起来就是按钮坏了。
                 onRetry = {
-                    if (state.error != null || chosenKey.isBlank()) vm.refresh() else vm.retrySection(chosenKey)
+                    if (state.error != null || chosenKey.isBlank()) vm.refresh() else vm.retryCurrentSection()
                 },
                 failedSources = if (state.loading) emptyList() else state.failedSources,
                 compact = shortViewport,

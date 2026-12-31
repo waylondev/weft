@@ -154,6 +154,40 @@ class HomeAndMineViewModelTest {
     }
 
     @Test
+    fun `home-only source is listed and loads on switch without touching catalog path`() = runTest(dispatcher) {
+        // 混用：一个目录型源（cat）+ 一个整页型源（peertube，只实现 home()）。
+        val home = FakeProvider(id = "peertube", sections = listOf(section("trending", 3), section("recent", 2)))
+        val catalog = CatalogProvider(listOf("recommend" to "推荐"))
+        val hub = ProviderHub(listOf(catalog, home), enabledIds = { setOf("cat", "peertube") })
+        val viewModel = HomeViewModel(hub, store())
+
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        // 整页型源的分区还没加载，也必须先出现在左上角切换器里，否则用户没有入口切过去。
+        val initial = viewModel.state.value
+        assertTrue(initial.sourceList.any { it.first == "peertube" })
+        assertEquals(listOf("cat/recommend"), initial.sections.map { it.key })
+
+        viewModel.selectProvider("peertube")
+        advanceUntilIdle()
+
+        val switched = viewModel.state.value
+        assertEquals("peertube", switched.activeProvider)
+        // 全局 sections 还保留目录型源缓存；当前源分组只应是 home() 返回的两区，key 带源前缀。
+        val homeKeys = switched.sections.filter { it.providerId == "peertube" }.map { it.key }
+        assertEquals(listOf("peertube/trending", "peertube/recent"), homeKeys)
+        assertTrue(switched.endedKeys.contains("peertube/trending"))
+        assertTrue(switched.endedKeys.contains("peertube/recent"), "home 一次性内容没有续页，应标记到底")
+
+        // 切回目录型源：走 section() 分页；CatalogProvider.home() 被调用会直接抛错，等于守护。
+        viewModel.selectProvider("cat")
+        advanceUntilIdle()
+        assertEquals("cat", viewModel.state.value.activeProvider)
+        assertTrue(viewModel.state.value.sections.any { it.key == "cat/recommend" })
+    }
+
+    @Test
     fun `switching to a hot section fetches just that one`() = runTest(dispatcher) {
         val provider = CatalogProvider(listOf("recommend" to "推荐", "popular" to "热门", "rank_all" to "全站排行"))
         val hub = ProviderHub(listOf(provider), enabledIds = { setOf("cat") })
