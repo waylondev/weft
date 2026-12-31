@@ -471,6 +471,9 @@ fun Badge(text: String, modifier: Modifier = Modifier, danger: Boolean = false) 
             text = text,
             style = WeftType.Mono,
             color = if (danger) WeftColors.Void else WeftColors.TextSecondary,
+            // 来源角标可能是较长的全名（如 Internet Archive），单行省略，避免换行把角标撑高。
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

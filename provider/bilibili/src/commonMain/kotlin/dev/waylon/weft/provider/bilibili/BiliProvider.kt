@@ -42,7 +42,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * 哔哩哔哩源。
+ * B站（哔哩哔哩）源。
  *
  * 定位：用平台自己的公开网页接口，不解析网页、不破解 App 签名、不碰需要登录的能力（1080P+ / 番剧 / 弹幕）。
  * 拿不到的东西就让用户看到「无登录仅 720P」这个事实，而不是假装能播。
@@ -272,7 +272,7 @@ class BiliProvider(
 
     override val id: String = ID
 
-    override val displayName: String = "哔哩哔哩"
+    override val displayName: String = "B站"
 
     override val loginHint: String =
         "当前版本播放最高 720P，大会员画质暂不支持，本应用不会绕过平台限制。"

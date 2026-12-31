@@ -272,15 +272,18 @@ private val SUGGESTED_PLAYLISTS = listOf(
     "Free-TV" to "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8",
 )
 
-/** 每个源的一句话定位：只讲用户能得到什么，不写技术架构。 */
+/**
+ * 每个源的一句话定位：只讲用户能得到什么，不写技术架构。
+ * 源名已由 [ProviderRow] 标题（Provider.displayName）单独展示，这里不再重复前缀，避免同一行念两遍。
+ */
 private val PROVIDER_BLURB = mapOf(
-    "bili" to "哔哩哔哩 · 分区、搜索、弹幕、直播",
-    "acfun" to "A站 · 分区、搜索、弹幕",
-    "archive" to "Internet Archive · 公共领域影片",
-    "peertube" to "PeerTube · 独立创作者视频 · 科技 / 教育 / 纪录片",
-    "playlist" to "M3U 播单 · 自建直播与片单",
-    "subscription" to "订阅源 · 自填采集接口 / TVBox 配置",
-    "demo" to "演示源 · 离线样片",
+    "bili" to "分区、搜索、弹幕、直播",
+    "acfun" to "分区、搜索、弹幕",
+    "archive" to "公共领域影片",
+    "peertube" to "独立创作者视频 · 科技 / 教育 / 纪录片",
+    "playlist" to "自建直播与片单 · 支持 M3U 地址",
+    "subscription" to "自填采集接口 / TVBox 配置",
+    "demo" to "离线样片",
 )
 
 /** 能力枚举 → 用户看得懂的中文。枚举名直接上屏是开发者视角，不是产品视角。 */

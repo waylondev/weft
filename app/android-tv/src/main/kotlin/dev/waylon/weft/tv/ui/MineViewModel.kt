@@ -172,22 +172,11 @@ class MineViewModel(
     }
 
     /**
-     * 卡片角标用短名（完整名在「源管理」与搜索结果里）。
+     * 来源名一律取 Provider.displayName，与首页切换器、源管理、搜索框、账号行是同一个名字，
+     * 不再维护第二张「短名」表——否则同一个源会在不同页面被叫成两个名字。
      * 未知源（未来新插件）回退 Hub 描述名，再不行用 id，绝不留空。
      */
     private fun sourceLabel(providerId: String): String =
-        SOURCE_SHORT[providerId]
-            ?: hub.descriptors().firstOrNull { it.id == providerId }?.displayName
+        hub.descriptors().firstOrNull { it.id == providerId }?.displayName
             ?: providerId.uppercase()
-
-    private companion object {
-        val SOURCE_SHORT = mapOf(
-            "bili" to "B站",
-            "acfun" to "A站",
-            "archive" to "Archive",
-            "peertube" to "PeerTube",
-            "playlist" to "播单",
-            "demo" to "演示",
-        )
-    }
 }

@@ -78,8 +78,8 @@ fun LibraryScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.onEnter() }
-    // 「我的库」当前由第一个云端库源提供（哔哩哔哩）；源名来自 VM，空态操作指引里用它。
-    val providerLabel = state.providerLabel ?: "哔哩哔哩"
+    // 「我的库」当前由第一个云端库源提供；源名来自 VM（Provider.displayName），空态操作指引里用它。
+    val providerLabel = state.providerLabel ?: "当前源"
     val inFolder = state.tab == LibraryViewModel.Tab.FOLDERS && state.openFolder != null
     val showGrid = when (state.tab) {
         LibraryViewModel.Tab.WATCH_LATER -> true
