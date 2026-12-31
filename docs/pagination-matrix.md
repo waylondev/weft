@@ -49,6 +49,25 @@
 - `x/web-interface/popular` 不支持按分区过滤：带 `rid=1` 仍返回全站热门 16 条，不能充当「分区热门」。
 - 空关键词 + `tids` 的分区浏览：Web 搜索返回 `code=-400`，搜索只能按关键词检索（可带 `tids` 做分区内关键词搜索），不能当无关键词的分区流。
 
+### 1.4 直播（`live:<roomId>`，`BiliLive.kt` / `BiliApi.liveRooms|liveStream`）
+
+直播是独立实体与取流链路，**不走视频的 `bvid|cid` 与 `archive/related`**。
+
+- 房间列表：首屏精选 `xlive/web-interface/v1/index/getList?platform=web`（不分页，2026-12-31 未登录实测 `code=0`、`room_list` 两层结构解析出 110 个房间）；翻页 `room/v1/room/get_user_recommend?page=&page_size=20`（见 §1.1，零重叠）。
+- 取流：`xlive/web-room/v2/index/getRoomPlayInfo?room_id=<room>&protocol=0,1&format=0,1,2&codec=0,1&qn=10000&platform=web&ptype=8`。
+  - 2026-12-31 未登录、机房 IP 实测（房间 `30571508`，`live_status=1`）：`code=0`，但 `playurl.accept_quality / accept_description / current_qn` 均为 `null`，载荷里只有 **`qn=250` 一档**；返回的 6 个 stream variant 是同一清晰度下的 `http_stream/flv`、`http_hls/ts|fmp4` × `avc/hevc` 多封装/编码，**不是多清晰度**。`BiliLiveParser` 按 `fmp4-HLS > ts-HLS > flv`、`avc` 优先只挑一路，因此 `PlaybackSpec.candidates` 只有单档。
+  - 要多清晰度需登录 `SESSDATA` 并按 `qn`（10000 原画 / 400 蓝光 / 250 超清 / 150 高清 / 80 流畅，部分档位需大会员）逐档请求；当前未接登录态取流，**清晰度切换无多档可选**。
+  - 未开播：`live_status != 1`（`2` 为轮播）解析为 `BiliLiveResult.Offline`，对用户显示「主播当前未开播」，与可重试的网络错误分开。
+- 直播弹幕：**与视频弹幕是两套协议，当前只实现了视频弹幕**。视频走 `x/v2/dm/web/seg.so?type=1&oid=<cid>`（protobuf 分段，见 `BiliApi.danmakuSliced`）；直播需先 `xlive/web-room/v1/index/getDanmuInfo?id=<roomId>&type=0` 用 `token` + `host_list`（wss 主机/端口）换长连接，再走 WebSocket 认证、心跳、收弹幕。2026-12-31 机房 IP 实测 `getDanmuInfo` 返回 `code=-352`（与 `second/getList` 同类 IP 风控），**该网络下未拿到 token/host，需家用网络或登录态复测，不能据此判定接口不可用**。
+- 直播相关推荐：不存在「相关视频」语义，`archive/related?bvid=` 对 `live:` id 无效；直播页的「相似直播」应是推荐房间（另一实体，复用 `get_user_recommend`），**不混进视频相关横条、不用搜索伪装**。当前详情对直播的 related 首屏失败/空即整块隐藏，不硬凑（行为合理）；后续可在能力层声明直播不支持 related，省掉一次注定失败的请求。
+- 播放控制现状（2026-12-31 代码核对，均为公共播放层逻辑，**无 `providerId` 分支**，Playlist 的 M3U 直播同样适用）：
+  - 已按 `PlaybackSpec.isLive` 处理：起播从直播边缘（`startMs=0`，不续播旧进度）；`saveProgress/markFinished` 直接返回（不写历史、不记看完）；不加载连播队列；隐藏底部进度细线；`BottomBar` 进度条在 `live=true` 时 `seekable=false`，**触屏点拖已禁用**；顶栏显示「直播」标；结束遮罩文案为「直播已结束 / 重新连接」，重连会重新 `resolve`（直播地址一次性）。
+  - **残留缺口（待修，按播放能力门控而非按源）**：
+    1. 倍速：`PlayerOsd.slots` 无条件加入 `Speed`，`PlayerController` 起播套用记忆倍速、面板与长按手势直接 `exo.setPlaybackSpeed`，全程不判 `isLive`。无 DVR 回看窗口的普通直播变速会追直播/卡顿，且点播留下的 `1.5x` 会被带到直播。应在「不支持回看」的直播隐藏倍速并强制 `1.0x`（将来支持时由能力打开）。
+    2. 遥控器左右快进/快退：触屏进度已禁拖，但 `PlayerScreen.onSeekBy/onSeekTo → PlayerController.seekTo/seekBy` 未判 `isLive`，按键仍会 `seekTo` 直播窗口内不确定位置。应在控制器统一收口，使遥控/手势/触屏所有输入一致。
+    3. 清晰度：单候选/单视频轨时按钮仍常驻，面板只有「自动/一档」，属无效入口；应按候选数与解码器真实视频轨数门控，只有多档才显示。
+    4. 弹幕开关：`danmakuSupported` 当前是**源级**判定（`hub.provider(providerId) is DanmakuProvider`），不区分点播/直播；B 站源实现了视频弹幕，于是直播也显示「弹幕 开/关」，但 `BiliProvider.danmaku("live:<roomId>")` 走 `cid` 解析必然为空，是假入口。应把弹幕能力细化到 media 级（如 `DanmakuProvider.supports(mediaId)`，默认 `true`；B 站对尚未实现直播弹幕的 `live:` 返回 `false`），将来接入 wss 直播弹幕后对直播返回 `true`，OSD 与面板零改动。
+
 ---
 
 ## 2. A 站（provider/acfun）
@@ -182,6 +201,13 @@ A 站现行一级频道 `channelId`（名称以 `query/match` 的 `channelInfo.n
 - 结论：各排序「条数不匹配」是 B站对该关键词在该排序下可召回视频少，属正常；UI 不显示总数，到底统一「已经到底了」。
 - **产品决策（2026-12-30 用户拍板，方案 B：保持现状）**：不把综合结果混入排序（会打乱播放量 / 时间 / 弹幕顺序，等同假排序），不客户端自动缩短 / 改写关键词（可能偏离用户意图），也不新增「结果较少」提示模块。排序结果少即服务端该词下可排序结果少，诚实到底；与 B站官方网页 / 客户端行为一致。热搜词多为完整标题式长句，点热搜直接搜整句最易触发，改搜短词即恢复。
 - **判底不使用「本页不足 pageSize」**：A站频道每页在 28/29/30 波动（游戏首页稳定 28），不满页是常态，用满页判底会把正常首页误判到底（见 2.1）。统一为「本页非空即给下一页；空页 / 整页 id 零新增 / 上游明确终止才停」。即使响应带 `numPages=1`，仍可能多探一次 `p=2`，拿到空页即停——这是兼容页数波动与字段不可靠而保留的一次无害探测，不产生重复内容、不跳顶。
+
+#### 3.1.1 2026-12-31 高频词对照与 `v_voucher` 软风控（未登录、机房 IP、wbi 签名、`page=1`）
+
+- 高频词 `linux`、`教程` 下，综合 / `click` 最多播放 / `pubdate` 最新 / `dm` 最多弹幕**正常时均为 `code=0、numResults=1000、numPages=50、result=20`**，且排序严格生效：`linux` 最多播放首条为 819 万播放的黑马 Linux 教程、`教程` 最多弹幕首条为 290 万弹幕的日语课；`pubdate` 为最新投稿（播放/弹幕多为 0）。与上一节长尾词「仅 6/10 条」对照，进一步确认条数差异来自**关键词在该排序维度的可召回集合**，不是 `order` 参数错误，也不是分页截断。
+- 连续请求中会**间歇**出现 `code=0、message=OK` 但 `data` 只有 `{"v_voucher":"voucher_..."}`、没有 `result/numResults` 的响应（本次 `教程` 综合、`linux` `dm` 各一次，间隔数秒重试即恢复 20 条）。这是 B 站的人机验证/软风控，**与排序维度、关键词都无关**，未登录 + 机房 IP + 高频连续请求时更易出现。
+- 客户端现状：`BiliApi.parseVideoList` 已识别 `data.v_voucher` 并抛 `ProviderError.RateLimited`，`search()` 按 `SEARCH_MAX_ATTEMPTS` 退避重试；重试耗尽走公共错误态（可重试、不显示「没有内容」、不卸已有内容）。
+- 残余边界（待修）：当 `data.result` 缺失且**没有** `v_voucher` 时，`parseVideoList` 末尾仍 `return emptyList()`，会被当成「真的没搜到」的成功空页。建议把「首页 `result` 字段缺失，或 `numResults` 缺失/与空数组矛盾」与「`result=[]` 且 `numResults=0/numPages=0` 的真空」分开：前者按可重试上游异常处理，后者才显示空态，避免任何「先闪没有内容、一两秒后又出结果」。
 
 ### 3.2 评论：只读浏览，不显示总数与「N 条回复」（2026-12-30 定稿）
 
