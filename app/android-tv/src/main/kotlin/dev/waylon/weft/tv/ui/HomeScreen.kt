@@ -81,11 +81,9 @@ fun HomeScreen(
     val sectionLoading = chosenKey.isNotEmpty() && chosenKey in state.loadingSections
     val gridState = vm.gridState(chosenKey)
 
-    // 每个分区「从分区行 DOWN 进墙」时要落到的卡片索引：记住用户上次在这一区聚焦的位置，
-    // BACK 回分区行再 DOWN 不重置到第一张。普通 Map 即可——只在 BACK 触发重组时读取，
-    // 不必让每张卡获焦都重组整页；gridState 本身也按 chosenKey 独立保存滚动位置。
-    val entryIndexBySection = remember { mutableMapOf<String, Int>() }
-    val entryIndex = entryIndexBySection[chosenKey]?.coerceAtLeast(0) ?: 0
+    // 「分区行 DOWN 进墙」的位置恢复不再用索引 Map：FocusMemory 已按 key+index 记录最后聚焦卡，
+    // ChipRow 按 DOWN 时发 requestRestore()，由目标卡自己要回焦点（与详情返回同一条真机验证过的
+    // 链路）。gridState 也按 chosenKey 独立保存滚动位置，BACK 墙→chip 不重置滚动。
 
     // 换分区时旧内容先留着（顶部细进度条），新内容回来再整体替换，避免"先白一下再出图"。
     var lastSection by remember { mutableStateOf<FeedSection?>(null) }
@@ -122,13 +120,21 @@ fun HomeScreen(
     // 分区左右移动即切（防抖）：焦点在 chip 间移动会连续回调，快速横扫只在停下 180ms 后发最后一次。
     val switchScope = rememberCoroutineScope()
     var chipSwitchJob by remember { mutableStateOf<Job?>(null) }
+    // 真正切换分区的唯一入口：换分区是新的浏览上下文，先清掉上一分区的焦点恢复点，
+    // 避免新列表 DOWN 时按旧 index 误恢复到深处；随后才请求该分区数据。
+    fun selectSection(key: String) {
+        if (key.isBlank() || key == chosenKey) return
+        FocusMemory.clearSpot()
+        vm.selectHotKey(key)
+    }
+
     fun onChipFocus(key: String) {
         // 程序化把焦点放回当前选中 chip（从墙/顶栏返回）时不重复请求加载。
         if (key.isBlank() || key == chosenKey) return
         chipSwitchJob?.cancel()
         chipSwitchJob = switchScope.launch {
             delay(180)
-            vm.selectHotKey(key)
+            selectSection(key)
         }
     }
 
@@ -144,20 +150,21 @@ fun HomeScreen(
         val awayFromTop = gridState.firstVisibleItemIndex > 0 ||
             gridState.firstVisibleItemScrollOffset > 0
         when {
-            // 内容墙层：只把焦点交还当前分区 chip，**不滚动、不重置**。gridState 与
-            // entryIndex 都按分区保留，用户再按 DOWN 直接回到离开时那张卡（修复"分区往返后
-            // 焦点和滚动都被打回第一行第一列"）。chip 行固定在顶部，墙停在深处也能明确感知。
+            // 内容墙层：只把焦点交还当前分区 chip，**不滚动、不重置**。gridState 按分区保留，
+            // FocusMemory 仍记着离开时那张卡，用户再按 DOWN 由 ChipRow 发恢复信号回到原卡
+            // （修复"分区往返后焦点和滚动都被打回第一行第一列"）。chip 行固定在顶部，墙停在
+            // 深处也能明确感知。
             homeZone == HomeZone.Wall -> {
                 chipRequester.requestFocus()
             }
             // 分区行层：上移到顶栏源/动作行；即便墙停在深处也不抢这一跳（用户正在操作分区）。
             homeZone == HomeZone.Chip -> sourceRequester.requestFocus()
             // 顶栏层但墙还滚在深处（常见于触摸滑动后焦点仍在顶栏、没有卡片持焦可恢复）：
-            // 先复位到顶部并把该分区的进入索引归零，再救回分区，保证随后 DOWN 有可见落点；
+            // 先复位到顶部并清掉深处的恢复点，再救回分区，保证随后 DOWN 落在第一行；
             // 不允许在深层浏览位置直接走到退出；墙已在顶部才执行双击退出防误触。
             awayFromTop -> {
                 backScope.launch { gridState.scrollToItem(0) }
-                entryIndexBySection[chosenKey] = 0
+                FocusMemory.clearSpot()
                 chipRequester.requestFocus()
             }
             else -> {
@@ -195,7 +202,7 @@ fun HomeScreen(
                 ChipRow(
                     sections = sourceSections,
                     selectedKey = chosenKey,
-                    onSelect = vm::selectHotKey,
+                    onSelect = ::selectSection,
                     // 打开面板时把游标落在当前分区上：一眼看到"我原来在哪"，一次按键换到隔壁。
                     onMore = {
                         categoryCursor = sourceSections.indexOfFirst { it.key == chosenKey }.coerceAtLeast(0)
@@ -230,8 +237,6 @@ fun HomeScreen(
                 onOpen = onOpen,
                 gridState = gridState,
                 firstCardRequester = firstCardRequester,
-                entryIndex = entryIndex,
-                onCardFocusedIndex = { index -> entryIndexBySection[chosenKey] = index },
                 firstRowUpRequester = chipRequester,
                 onZone = { homeZone = it },
                 loadingMore = chosenKey in state.loadingMore,
@@ -265,7 +270,7 @@ fun HomeScreen(
                 cursor = categoryCursor,
                 onCursor = { categoryCursor = it },
                 onPick = {
-                    vm.selectHotKey(it)
+                    selectSection(it)
                     categoriesOpen = false
                 },
                 onClose = { categoriesOpen = false },

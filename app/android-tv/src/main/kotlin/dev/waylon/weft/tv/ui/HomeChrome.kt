@@ -42,6 +42,11 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,6 +54,7 @@ import dev.waylon.weft.core.model.FeedSection
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
+import dev.waylon.weft.ui.tv.FocusMemory
 import dev.waylon.weft.ui.tv.FocusableSurface
 
 /**
@@ -335,10 +341,30 @@ internal fun ChipRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val verticalBridge = Modifier.focusProperties {
-            up = sourceRequester
-            down = firstCardRequester
-        }
+        val verticalBridge = Modifier
+            .focusProperties {
+                up = sourceRequester
+                // 兜底：没有可恢复焦点时（冷启动/刚切分区），默认进第一张卡。
+                down = firstCardRequester
+            }
+            .onKeyEvent { event ->
+                // 分区行 DOWN 进墙：优先恢复本分区上次聚焦的卡，而不是固定回第一张。
+                // 必须消费这次按键、阻止默认 down=首卡导航：首卡一旦先获焦，会在 note() 里把
+                // lastKey 覆盖成首卡，随后的恢复认领反而失败（焦点被钉在第一行第一列）。
+                // 长按的重复 DOWN 也安全：恢复信号幂等，焦点进墙后事件就不再发给 chip。
+                if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
+                    if (FocusMemory.spot != null) {
+                        // 只发恢复信号：目标卡的 LaunchedEffect 会在派发结束后自己 requestFocus，
+                        // 不在按键回调里同步抢焦（同步 requestFocus 真机上可能"成功但焦点不动"）。
+                        FocusMemory.requestRestore()
+                    } else {
+                        firstCardRequester.focusAfterDispatch()
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
         shown.forEach { section ->
             Pill(
                 text = HomeTabs.labelOf(section),

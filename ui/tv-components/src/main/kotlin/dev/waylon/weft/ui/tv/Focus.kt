@@ -433,6 +433,18 @@ object FocusMemory {
         restorePending = false
     }
 
+    /**
+     * 切换分区/视频源等浏览上下文时清掉「上次聚焦卡」。
+     *
+     * 否则新列表里按 DOWN 走位置恢复时，`claimRestore` 的 index 命中会把焦点跳到上一分区的
+     * 同序号卡片（用户刚切分区，预期是从第一行开始）。同分区内「墙→分区行→墙」不清，位置保留。
+     */
+    fun clearSpot() {
+        lastKey = null
+        lastIndex = null
+        restorePending = false
+    }
+
     /** 返回动作发生时调用：下一次组合里命中 key 的控件会要回焦点。 */
     fun requestRestore() {
         if (lastKey == null) return
