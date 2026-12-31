@@ -49,12 +49,14 @@ Install: grab `weft-*-release.apk` from Releases, or `adb install -r weft-<versi
 ```
 app/android-tv     TV app (Compose for TV, Media3)
 ui/*               design tokens and shared focus / card / row components
-core/*             model / provider contract / network / storage / playback orchestration / AI contract
+core/*             model / provider contract / network / storage / playback orchestration / AI contract / local usage log
 ai/openai          OpenAI-compatible implementation (own endpoint + key, off by default)
 provider/*         one module per source
 ```
 
-Three hard rules: `core/*` never imports `android.*`; `provider/*` never depends on UI or playback;
+Three hard rules: `core/*` never depends on business or UI code (the one exception is `core/analytics`, a
+pure-Android local usage log that needs `Context` for its private directory and toggle, and depends on no
+other core module); `provider/*` never depends on UI or playback;
 a new source = one module + one line in `di/AppModule.kt`.
 
 ## Built-in sources

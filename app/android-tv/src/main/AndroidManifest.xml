@@ -13,8 +13,9 @@
 
     <application
         android:name=".WeftApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:banner="@drawable/weft_banner"
+        android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="false"
