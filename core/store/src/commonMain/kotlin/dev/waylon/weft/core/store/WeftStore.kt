@@ -58,8 +58,16 @@ class WeftStore(
         settings.copy(providerSessions = next)
     }
 
-    suspend fun load() = mutex.withLock {
-        if (loaded.value) return@withLock
+    suspend fun load() = mutex.withLock { loadLocked() }
+
+    /**
+     * 读盘 + 迁移 + 过滤的唯一实现，调用方必须已持有 [mutex]。
+     *
+     * [load] 与写操作的懒加载入口 [ensureLoaded] 都走这里：启动 [load] 尚未完成时若先发生写，
+     * 旧实现的 ensureLoaded 只读盘不迁移、不过滤，会让一次性迁移与脏历史过滤被永久跳过。
+     */
+    private suspend fun loadLocked() {
+        if (loaded.value) return
         fs.createDirectories(root)
         _history.value = readList<HistoryEntry>(FILE_HISTORY).filter { it.isDisplayable }
         _favorites.value = readList<FavoriteEntry>(FILE_FAVORITES)
@@ -96,9 +104,10 @@ class WeftStore(
 
     /** 记录进度；同一内容的旧记录会被覆盖并顶到最前。 */
     suspend fun recordProgress(entry: HistoryEntry) = mutate {
-        val next = foldHistory(_history.value, entry.copy(updatedAt = nowMs()))
-        _history.value = next
-        write(FILE_HISTORY, next)
+        // 与 [stashProgress] 一样走 StateFlow.update 的 CAS：本协程在锁内读到的快照可能早于
+        // 一次无锁 stash，若用整表赋值会把刚 stash 的进度覆盖回去（快速换台时旧进度回滚）。
+        _history.update { foldHistory(it, entry.copy(updatedAt = nowMs())) }
+        write(FILE_HISTORY, _history.value)
     }
 
     /**
@@ -259,14 +268,7 @@ class WeftStore(
     private suspend fun <T> mutateReturning(block: suspend () -> T): T =
         withContext(NonCancellable) { mutex.withLock { ensureLoaded(); block() } }
 
-    private suspend fun ensureLoaded() {
-        if (loaded.value) return
-        fs.createDirectories(root)
-        _history.value = readList(FILE_HISTORY)
-        _favorites.value = readList(FILE_FAVORITES)
-        _settings.value = read(FILE_SETTINGS) ?: AppSettings()
-        loaded.value = true
-    }
+    private suspend fun ensureLoaded() = loadLocked()
 
     private inline fun <reified T> readList(name: String): List<T> = read<List<T>>(name) ?: emptyList()
 

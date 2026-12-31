@@ -143,6 +143,33 @@ class WeftStoreTest {
         reopened.clearRecentSearches()
         assertTrue(reopened.settings.value.recentSearches.isEmpty())
     }
+
+    @Test
+    fun firstWriteBeforeLoad_runsMigrationAndPersists() = runTest {
+        val root = tempRoot()
+        val store = WeftStore(root, nowMs = { 1L })
+        // 故意不先 load()：启动加载未完成时的首次写，旧 ensureLoaded 只读盘不迁移，
+        // 一次性迁移标记会停在 false 且不落盘。
+        store.setDanmakuEnabled(true)
+
+        val reopened = WeftStore(root, nowMs = { 1L })
+        reopened.load()
+        assertTrue(reopened.settings.value.demoSourcePurged)
+        assertTrue(reopened.settings.value.danmakuAreaTuned)
+        assertTrue(reopened.settings.value.danmakuEnabled, "写入的设置不应被迁移覆盖")
+    }
+
+    @Test
+    fun stashThenRecordProgress_mergesWithoutLosingKey() = runTest {
+        val store = WeftStore(tempRoot(), nowMs = { 1L })
+        store.load()
+
+        store.stashProgress(entry("a"))
+        store.recordProgress(entry("b"))
+
+        // B 置顶，无锁 stash 的 A 不被 recordProgress 的旧快照整表覆盖。
+        assertEquals(listOf("demo:b", "demo:a"), store.history.value.map { it.key })
+    }
 }
 
 class ResumePositionTest {
