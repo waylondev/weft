@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,7 +55,7 @@ fun HomeScreen(
     /** 「更多 N」展开的类别面板：纯界面状态，不进 VM，退出首页自然收起。 */
     var categoriesOpen by remember { mutableStateOf(false) }
     /** 面板里的遥控器游标。放在这里而不是面板内部：状态跟着"面板是否打开"走才不会被重组重建。 */
-    var categoryCursor by remember { mutableStateOf(0) }
+    var categoryCursor by remember { mutableIntStateOf(0) }
 
     // 注意：首屏/慢源加载绝不能整屏 return 替换掉顶栏——源切换、搜索、设置和返回键必须
     // 始终可用（真机复现：PeerTube/Archive 超时的十几秒里整屏骨架，用户无法切源也无法返回）。
@@ -115,7 +117,7 @@ fun HomeScreen(
     // 信号只在「内容墙首卡真正落焦」（HomeContent 的 onEntryLanded 回调）或切分区 / 切源
     // （chosenKey 变化）时清零：错误/空态先落到「重试」按钮只是中间态，不能提前清零，
     // 否则用户点重试、内容墙切到 Success 后首卡挂载时已没有进入信号，会出现零焦点。
-    var entrySignal by remember { mutableStateOf(0) }
+    var entrySignal by remember { mutableIntStateOf(0) }
     LaunchedEffect(chosenKey) { entrySignal = 0 }
 
     // 真实焦点所在区域：驱动首页 BACK「墙 → 分区行 → 源行 → 双击退出」的逐级返回。
@@ -147,7 +149,7 @@ fun HomeScreen(
     // 但焦点还停在深处卡片时，用户感知是"按返回没回到分区"，连按几次就误走到退出。
     val context = LocalContext.current
     val backScope = rememberCoroutineScope()
-    var lastBackAt by remember { mutableStateOf(0L) }
+    var lastBackAt by remember { mutableLongStateOf(0L) }
     BackHandler(enabled = !categoriesOpen) {
         // 网格是否停在第一页顶部：这是客观滚动状态，不依赖可能失同步的 homeZone
         // （触摸滑动不移动 Compose 焦点、卡片回收也会让区域上报短暂缺失）。

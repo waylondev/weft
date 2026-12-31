@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -233,8 +234,14 @@ internal fun HomeContent(
             else -> emptyList()
         }
         val lastCardIndex = itemsForHint.lastIndex
-        val lastCardVisible = lastCardIndex >= 0 &&
-            gridState.layoutInfo.visibleItemsInfo.any { it.index == lastCardIndex }
+        // 滚动时 layoutInfo 每帧变化，用 derivedStateOf 收敛：仅当「末卡是否可见」翻转时才重组，
+        // 避免整个内容墙在滚动帧反复重组（低端电视盒子尤其敏感）。
+        val lastCardVisible by remember(gridState, lastCardIndex) {
+            derivedStateOf {
+                lastCardIndex >= 0 &&
+                    gridState.layoutInfo.visibleItemsInfo.any { it.index == lastCardIndex }
+            }
+        }
         if (endHint != null && itemsForHint.isNotEmpty() &&
             pagedState !is PagedState.Loading && pagedState !is PagedState.Error && lastCardVisible
         ) {
