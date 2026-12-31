@@ -3,6 +3,7 @@ package dev.waylon.weft.provider.peertube
 import dev.waylon.weft.core.model.Capability
 import dev.waylon.weft.core.model.FeedPage
 import dev.waylon.weft.core.model.FeedSection
+import dev.waylon.weft.core.model.FeedSectionRef
 import dev.waylon.weft.core.model.MediaDetail
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
@@ -19,7 +20,8 @@ import dev.waylon.weft.core.provider.VideoProvider
  * 定位与 archive 互补：archive 是「老片档案」，PeerTube 是「正在更新的独立创作者」，
  * 内容以科技、教育、纪录片为主，正好补上 B 站之外的英文内容缺口。
  *
- * 默认关闭（和 archive 一样），用户在「源管理」里打开才出现。
+ * 默认开启：默认实例 tilvids.com 国内网络可达（2026-12 实测榜单与全局搜索均 200）；
+ * 三个榜单走 catalog + 真分页，搜索走 sepiasearch 联邦索引。
  */
 class PeerTubeProvider(
     private val http: WeftHttp = WeftHttp(),
@@ -34,19 +36,43 @@ class PeerTubeProvider(
 
     override val capabilities: Set<Capability> = setOf(Capability.FEED, Capability.SEARCH)
 
-    override suspend fun home(): List<FeedSection> {
-        val sections = listOf(
-            Triple("trending", "PeerTube · 本周热门", "-trending"),
-            Triple("recent", "PeerTube · 最新上传", "-publishedAt"),
-            Triple("popular", "PeerTube · 播放最多", "-views"),
-        )
-        return sections.mapNotNull { (key, title, sort) ->
-            val videos = runCatching { api.listing(host, sort, COUNT) }.getOrElse { emptyList() }
-            // 直播流不在这里做：列表接口拿不到稳定播放地址，硬塞卡片等于给用户一个点不开的入口
-            val items = videos.filterNot { it.isLive }.map(::toItem)
-            if (items.isEmpty()) null else FeedSection(key = key, title = title, items = items)
+    /**
+     * 三个固定榜单就是它的“分区”：catalog 瞬时给出，首页与 B 站/A 站走同一套
+     * 分区骨架 + 按需第一页 + 滚动续页，不再用 home() 一次性灌完、滚到底就停。
+     */
+    override fun catalog(): List<FeedSectionRef> =
+        RANKINGS.map { FeedSectionRef(key = it.key, title = it.title) }
+
+    override suspend fun section(key: String, page: Int): FeedPage? {
+        val rank = RANKINGS.firstOrNull { it.key == key } ?: return null
+        val start = (page - 1) * COUNT
+        val listing = runCatching { api.listing(host, rank.sort, COUNT, start) }.getOrNull()
+            ?: return null
+        // 直播流不在这里做：列表接口拿不到稳定播放地址，硬塞卡片等于给用户一个点不开的入口。
+        val items = listing.items.filterNot { it.isLive }.map(::toItem)
+        if (items.isEmpty()) return FeedPage(emptyList(), nextPage = null)
+        // 优先用上游 total 判底；total 缺失时退回“本页满员才有下一页”，空页由上面的分支终止。
+        val hasMore = when {
+            listing.total != null -> start + COUNT < listing.total
+            else -> listing.items.size >= COUNT
         }
+        return FeedPage(items, nextPage = if (hasMore) page + 1 else null)
     }
+
+    /** 续页与首屏同一个分页接口；不实现会落到默认空页，表现为第一屏后立刻“到底”。 */
+    override suspend fun sectionPage(sectionKey: String, page: Int): FeedPage =
+        section(sectionKey, page) ?: FeedPage(emptyList())
+
+    /**
+     * 整页聚合路径（catalog 为空的旧入口/预热）仍可用：拼三个榜单第一页。
+     * 首页正常流程走 [catalog] + [section]，不会调到这里。
+     */
+    override suspend fun home(): List<FeedSection> =
+        RANKINGS.mapNotNull { rank ->
+            section(rank.key, 1)?.items?.takeIf { it.isNotEmpty() }?.let { items ->
+                FeedSection(key = rank.key, title = rank.title, items = items, providerId = id)
+            }
+        }
 
     override suspend fun search(query: String, page: Int): FeedPage {
         val keyword = query.trim()
@@ -112,5 +138,14 @@ class PeerTubeProvider(
         const val DEFAULT_HOST = "tilvids.com"
 
         private const val COUNT = 20
+
+        /** 三个固定榜单：key 是分区标识，title 是 chip 文案，sort 是上游排序参数。 */
+        private data class Rank(val key: String, val title: String, val sort: String)
+
+        private val RANKINGS: List<Rank> = listOf(
+            Rank("trending", "本周热门", "-trending"),
+            Rank("recent", "最新上传", "-publishedAt"),
+            Rank("popular", "播放最多", "-views"),
+        )
     }
 }

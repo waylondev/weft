@@ -8,6 +8,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -89,8 +91,12 @@ internal fun HomeTopBar(
     ) {
         // 源选择：顶栏左边唯一的一簇，独立成"当前看哪家"。
         if (sources.isNotEmpty()) {
+            // 源多到一行放不下时横向滚动；焦点移到屏外那枚时 Compose 会自动 bringIntoView，
+            // 不用自己算偏移。weight(1f) 给滚动容器有界宽度，右侧搜索/我的/设置始终可见。
             Row(
-                modifier = Modifier,
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -109,15 +115,19 @@ internal fun HomeTopBar(
                         },
                     )
                 }
+                // 分隔线紧跟最后一枚源，作为“内容源”与右侧全局动作的视觉分界；
+                // 放在滚动内容末尾，源很多时随最后一枚一起滚入视野，不会固定在半空。
+                Box(
+                    Modifier
+                        .padding(start = 10.dp, end = 4.dp)
+                        .width(1.dp)
+                        .height(18.dp)
+                        .background(WeftColors.Outline.copy(alpha = 0.5f)),
+                )
             }
-            Box(
-                Modifier
-                    .width(1.dp)
-                    .height(18.dp)
-                    .background(WeftColors.Outline.copy(alpha = 0.5f)),
-            )
+        } else {
+            Spacer(Modifier.weight(1f))
         }
-        Spacer(Modifier.weight(1f))
         IconAction(
             icon = Icons.Rounded.Search,
             label = "搜索",
@@ -341,15 +351,19 @@ internal fun ChipRow(
                 onFocus = { onChipFocus(section.key) },
             )
         }
-        // 面板入口常驻行末，用图标 + 「更多」和分区区分开，不会被当成"又一个频道"。
-        Pill(
-            text = "更多",
-            selected = false,
-            icon = Icons.Rounded.GridView,
-            onClick = onMore,
-            tier = PillTier.Chip,
-            keyModifier = verticalBridge,
-        )
+        // 只有「一屏放不下、还有分区藏在面板里」时才给「更多」。
+        // PeerTube 这类只有三个榜单的源，再摆一个「更多」点进去是同一批内容，属于假入口。
+        // 阈值与 chipSlots 的常显数量共用 CHIP_VISIBLE，渲染和收纳口径始终一致。
+        if (sections.size > CHIP_VISIBLE) {
+            Pill(
+                text = "更多",
+                selected = false,
+                icon = Icons.Rounded.GridView,
+                onClick = onMore,
+                tier = PillTier.Chip,
+                keyModifier = verticalBridge,
+            )
+        }
     }
 }
 

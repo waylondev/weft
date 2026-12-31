@@ -79,24 +79,24 @@ class SourcesViewModelTest {
     }
 
     @Test
-    fun `only main sources are on by default while extensions and self-built containers stay off`() = runTest(dispatcher) {
+    fun `reachable built-in sources are on by default while dead or self-built containers stay off`() = runTest(dispatcher) {
         val (viewModel, store) = vm()
         advanceUntilIdle()
 
-        // 两个主源默认开，装完首屏即有内容。
+        // 免登录且国内实测可达的内置源默认开，装完首屏即有内容。
         assertTrue(store.settings.value.isProviderEnabled("bili"))
         assertTrue(store.settings.value.isProviderEnabled("acfun"))
-        // 质量一般的扩展源、需要先填地址的自建容器默认关；能力与开关仍保留在源管理。
-        assertFalse(store.settings.value.isProviderEnabled("peertube"))
+        assertTrue(store.settings.value.isProviderEnabled("peertube"))
+        // 国内持续超时的 Archive、需要先填地址的自建容器默认关；能力与开关仍保留在源管理。
         assertFalse(store.settings.value.isProviderEnabled("archive"))
         assertFalse(store.settings.value.isProviderEnabled("playlist"))
         assertFalse(store.settings.value.isProviderEnabled("subscription"))
 
-        // 手动打开扩展源后立即生效并进入启用集合（首页切换器据此出现）。
-        viewModel.toggleProvider("peertube", true)
+        // 手动打开默认关的源后立即生效并进入启用集合（首页切换器据此出现）。
+        viewModel.toggleProvider("archive", true)
         advanceUntilIdle()
-        assertTrue(store.settings.value.isProviderEnabled("peertube"))
-        assertTrue(store.settings.value.enabledProviderIds.contains("peertube"))
+        assertTrue(store.settings.value.isProviderEnabled("archive"))
+        assertTrue(store.settings.value.enabledProviderIds.contains("archive"))
     }
 
     @Test

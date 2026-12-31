@@ -88,6 +88,9 @@ class HomeViewModel(
         _state.update {
             it.copy(
                 hotKey = key,
+                // 切走就不该再挂着上一分区/上一源的整页错误条：分区级失败由内容墙空态的
+                // 「重试」承接，避免 A 站内容已经出来，顶部还留着 Internet Archive 的重试。
+                error = null,
                 // 选了某源的分区，当前站点也跟到该源（分区行本就按源过滤，这里是兜底保持一致）。
                 activeProvider = providerId?.takeIf { pid -> pid.isNotBlank() } ?: it.activeProvider,
             )
@@ -236,6 +239,12 @@ class HomeViewModel(
 
     /** 切换当前站点的本地状态与选中分区；[persist] 仅用于外部回灌时避免重复写 store。 */
     private fun applyProvider(providerId: String, persist: Boolean) {
+        // 切源先清掉上一源的整页错误条、续页失败与源健康行：否则旧源（如持续超时的
+        // Internet Archive）的「重试」会一直挂在新源内容墙上（真机复现：切到 A 站仍显示
+        // Archive 重试）。分区级失败由新源自己的空态 + 重试承接。
+        _state.update {
+            it.copy(error = null, loadMoreError = emptySet(), failedSources = emptyList())
+        }
         // 只允许落到已启用源；外部回灌/连点传到已关闭 id 时回退第一个可用源，避免状态指向禁用源。
         val active = hub.active()
         if (providerId !in active.map { it.id }.toSet()) {
@@ -481,7 +490,8 @@ class HomeViewModel(
             _state.update { it.copy(emptyKeys = it.emptyKeys + key) }
             Diag.log("home", "section $key empty")
         } else {
-            _state.update { it.copy(emptyKeys = it.emptyKeys - key) }
+            // 内容真的到了，任何残留的整页错误条都该让位（覆盖“切源时命中缓存提前 return”之外的异步路径）。
+            _state.update { it.copy(emptyKeys = it.emptyKeys - key, error = null) }
             applyPage(key, page, at = 1)
         }
         publish()

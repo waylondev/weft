@@ -201,8 +201,9 @@ class HomeAndMineViewModelTest {
         runTest(dispatcher) {
             val store = store()
             store.load()
-            // cat 非默认源需显式开启；peertube 保持默认关闭，先验证“打开开关后才进切换器”。
+            // cat 非默认源需显式开启；peertube 现为默认开，这里显式关掉，验证“打开开关后才进切换器”。
             store.setProviderEnabled("cat", true)
+            store.setProviderEnabled("peertube", false)
 
             val home = FakeProvider(id = "peertube", sections = listOf(section("trending", 3)))
             val catalog = CatalogProvider(listOf("recommend" to "推荐"))

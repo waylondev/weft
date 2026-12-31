@@ -42,6 +42,18 @@ class PeerTubeApiTest {
     }
 
     @Test
+    fun parseListing_readsTotalForPaging() {
+        val body = """
+            {"total":3253,"data":[
+              {"uuid":"u1","name":"A","url":"https://tilvids.com/videos/watch/u1"}
+            ]}
+        """.trimIndent()
+        val listing = PeerTubeApi.parseListing(body, "tilvids.com")
+        assertEquals(3253L, listing.total)
+        assertEquals(1, listing.items.size)
+    }
+
+    @Test
     fun parseVideos_malformedBodyThrowsUpstreamChanged() {
         val error = runCatching { PeerTubeApi.parseVideos("<html>502</html>", "x.com") }.exceptionOrNull()
         assertTrue(error is dev.waylon.weft.core.model.ProviderError.UpstreamChanged)

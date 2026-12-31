@@ -157,13 +157,14 @@ data class AppSettings(
         const val RECENT_SEARCH_LIMIT = 8
 
         /**
-         * 首装默认开的只有两个主内容源：装完首屏即有内容，左上角切换器也只有这两枚。
-         * 其余源默认关，但能力、开关与添加入口全部保留，用户在「源管理」按需打开：
+         * 首装默认开「免登录、国内网络实测可用」的内置源，装完首屏即有内容：
          *
-         * - `bili` / `acfun`：两个主内容源，画质与能力都实测可用；
-         * - `peertube` / `archive`：画质与检索速度不如国内源、且多为英文内容，默认关；
-         *   不是砍掉——在源管理打开后，首页切换器、分区与搜索立即接通（整页 home 型，
-         *   只在切到该源时才发请求，不拖累默认 B 站首屏）；
+         * - `bili` / `acfun`：两个主内容源，画质、分区、分页、搜索都实测可用；
+         * - `peertube`：联邦开源视频，默认实例 tilvids.com 国内可达（2026-12 实测榜单与
+         *   全局搜索均 200），科技/教育/纪录片为主，作为英文内容补充；三个榜单走标准
+         *   分区 + 真分页，搜索走 sepiasearch 联邦索引；
+         * - `archive`：Internet Archive，国内网络持续超时（云端实测 503 / 连接超时），
+         *   默认关；不是砍掉，源管理可开，超时走统一错误态与重试；
          * - `playlist` / `subscription`：用户自建容器（M3U 播单 / CMS·TVBox 订阅），
          *   不内置任何地址，默认关，避免首页出现点进去是空的入口；在源管理添加地址时
          *   会由 SourcesViewModel 自动打开开关，添加完即可在首页切换；
@@ -171,6 +172,6 @@ data class AppSettings(
          *
          * 显式开关优先于本集合：用户手动开过/关过的源，升级后以其选择为准。
          */
-        val DEFAULT_ENABLED_PROVIDERS: Set<String> = setOf("bili", "acfun")
+        val DEFAULT_ENABLED_PROVIDERS: Set<String> = setOf("bili", "acfun", "peertube")
     }
 }

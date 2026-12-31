@@ -39,6 +39,12 @@ internal data class PtVideo(
     }
 }
 
+/** 一页榜单结果 + 上游总数；[total] 缺失时调用方退回“本页满员才有下一页”。 */
+internal data class PtListing(
+    val items: List<PtVideo>,
+    val total: Long?,
+)
+
 /** 详情页需要的取流信息。 */
 internal data class PtDetail(
     val name: String,
@@ -65,9 +71,15 @@ internal data class PtDetail(
  */
 internal class PeerTubeApi(private val http: WeftHttp) {
 
-    suspend fun listing(host: String, sort: String, count: Int): List<PtVideo> {
-        val url = "https://$host/api/v1/videos?sort=$sort&count=$count&nsfw=false&isLive=false"
-        return parseVideos(http.getText(url), fallbackHost = host)
+    suspend fun listing(
+        host: String,
+        sort: String,
+        count: Int,
+        start: Int = 0,
+    ): PtListing {
+        // start 是上游的偏移量（从 0 起），与搜索端点一致；不传时默认第一页。
+        val url = "https://$host/api/v1/videos?sort=$sort&count=$count&start=$start&nsfw=false&isLive=false"
+        return parseListing(http.getText(url), fallbackHost = host)
     }
 
     suspend fun searchGlobal(keyword: String, count: Int, start: Int): List<PtVideo> {
@@ -85,6 +97,14 @@ internal class PeerTubeApi(private val http: WeftHttp) {
     }
 
     companion object {
+
+        /** 榜单端点：除了 data 列表还带 total，用于精确判断有没有下一页。 */
+        fun parseListing(body: String, fallbackHost: String?): PtListing {
+            val root = runCatching { Json.parseToJsonElement(body).jsonObjectOrNull() }.getOrNull()
+                ?: throw ProviderError.UpstreamChanged("PeerTube 返回非 JSON")
+            val total = root.scalar("total")?.toLongOrNull()
+            return PtListing(parseVideos(body, fallbackHost), total)
+        }
 
         fun parseVideos(body: String, fallbackHost: String?): List<PtVideo> {
             val root = runCatching { Json.parseToJsonElement(body).jsonObjectOrNull() }.getOrNull()
