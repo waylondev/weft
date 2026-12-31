@@ -183,16 +183,45 @@ class PlayerKeyRouterTest {
     }
 
     @Test
-    fun `center on the picture is play pause in one press`() {
-        // 电视上"确定"就是播放/暂停，肌肉记忆级的一下；旧版要先亮一排按钮、
-        // 让用户再按一次才切，用户的原话是"按了没反应"
-        val result = route(RemoteKey.Center, idle)
+    fun `center while playing pauses and lands focus on the play button`() {
+        // 电视上"确定"就是播放/暂停，肌肉记忆级的一下。
+        // 播放中按确定 = 暂停：控制条常显，焦点必须直接落到「播放/暂停」按钮，
+        // 否则用户暂停后按右键想选清晰度，却因为还在画面层而变成快进（同一键两种效果）。
+        val result = route(RemoteKey.Center, idle.copy(playing = true))
         assertEquals(PlayerCommand.TogglePlay, result.command)
         assertTrue(result.state.controlsVisible, "按了就得给反馈：画面亮起控制条")
-        assertFalse(result.state.onBar, "亮条不等于进选择态，左右键仍是快进")
+        assertTrue(result.state.onBar, "暂停后直接进入按钮选择态")
+        assertEquals(0, result.state.controlIndex, "焦点落在最左的播放/暂停按钮")
+        assertFalse(result.state.onHotRow)
         assertTrue(result.interacted)
 
-        assertEquals(PlayerCommand.TogglePlay, route(RemoteKey.Center, barOnly).command)
+        val lit = route(RemoteKey.Center, barOnly.copy(playing = true))
+        assertEquals(PlayerCommand.TogglePlay, lit.command)
+        assertTrue(lit.state.onBar)
+    }
+
+    @Test
+    fun `center while paused resumes playback and returns to the picture layer`() {
+        // 暂停态在画面层（用户曾按 DOWN 退出按钮行）按确定 = 恢复播放，
+        // 焦点回画面层：左右重新是快进/快退，控制条随后自动收起。
+        val pausedPicture = idle.copy(
+            controlsVisible = true,
+            playing = false,
+            onBar = false,
+        )
+        val result = route(RemoteKey.Center, pausedPicture)
+        assertEquals(PlayerCommand.TogglePlay, result.command)
+        assertTrue(result.state.controlsVisible)
+        assertFalse(result.state.onBar, "恢复播放后回到画面层，左右恢复快进")
+        assertFalse(result.state.onHotRow)
+    }
+
+    @Test
+    fun `center on the focused play button activates it instead of re-routing`() {
+        // 暂停后焦点已在按钮行（onBar=true）：确定走 ClickControl(0) 激活播放/暂停，
+        // 不再走画面层的 TogglePlay 分支，两条路径不重复、不打架。
+        val pausedBar = controls.copy(playing = false, controlIndex = 0)
+        assertEquals(PlayerCommand.ClickControl(0), route(RemoteKey.Center, pausedBar).command)
     }
 
     @Test

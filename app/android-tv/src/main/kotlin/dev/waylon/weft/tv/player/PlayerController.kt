@@ -129,7 +129,8 @@ internal class PlayerController(
     fun togglePlay() {
         if (playWhenReady) player?.pause() else player?.play()
         controlsVisible = true
-        onBar = false
+        // 不在此改 onBar：遥控器路径的焦点层由 PlayerKeyRouter 按播放/暂停态决定
+        // （暂停即进按钮行，见 route 的 Center 分支）；触摸手势在调用后显式退回画面层。
         touch()
     }
 
@@ -476,6 +477,7 @@ internal class PlayerController(
             key = remoteKeyOf(keyCode),
             state = PlayerKeyState(
                 controlsVisible = controlsVisible,
+                playing = playWhenReady,
                 panelOpen = panel != null,
                 panelIndex = panelIndex,
                 panelCount = entries.size,

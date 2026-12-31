@@ -81,6 +81,8 @@ fun PlayerScreen(
     )
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    // 暂停回调在非组合上下文执行：先在组合作用域取最新输入模式，updatedState 保证引擎记住旧 lambda 也读最新值。
+    val inputMode by rememberUpdatedState(LocalInputMode.current)
 
     // 页面状态与命令都住在 controller 里；这里只把「回哪去 / 切到哪」这类外层回调挂上，
     // 每次重组刷新，避免 controller 里留下上一次的返回栈闭包
@@ -119,7 +121,15 @@ fun PlayerScreen(
         onPlayer = { exo -> page.attachPlayer(exo) },
         onTick = page::onTick,
         onPlaybackState = page::onPlaybackState,
-        onPausedWhileReady = { page.controlsVisible = true },
+        onPausedWhileReady = {
+            page.controlsVisible = true
+            // 媒体键/耳机等非 OK 键暂停也统一收口到按钮行：遥控器模式下暂停即可用左右选控件；
+            // 触摸暂停不强制焦点描边（拇指操作直接点按钮，避免一块假高亮）。
+            if (inputMode == InputMode.Key) {
+                page.onBar = true
+                page.controlIndex = 0
+            }
+        },
         onFirstFrame = { page.hasFrame = true },
         onError = vm::onFailure,
         onEnded = page::onEnded,
@@ -190,7 +200,7 @@ fun PlayerScreen(
     // 换台重建（showKeyHint=false）时不弹，否则会盖掉 switchVideo 刚打出的「上一个/下一个」标题。
     LaunchedEffect(Unit) {
         if (request.showKeyHint) {
-            page.showHud("← → 快退 / 快进 · 确认 播放/暂停", "↓ 播放控制（弹幕/清晰度）· ↑ 高能时刻 · 返回退出")
+            page.showHud("← → 快退 / 快进 · 确认 暂停 / 选按钮", "暂停后左右选清晰度·弹幕 · 控制条收起时 ↑ ↓ 换视频")
         }
     }
 
@@ -224,7 +234,11 @@ fun PlayerScreen(
             onInteraction = { page.touch() },
             onSeekBy = { page.seekBy(it) },
             onSeekTo = { page.seekTo(it) },
-            onTogglePlay = { page.togglePlay() },
+            onTogglePlay = {
+                page.togglePlay()
+                // 触摸点画面暂停不进入遥控器按钮选择态：底栏不应出现强制焦点描边。
+                page.onBar = false
+            },
             onExit = { page.saveAndExit() },
             onHud = { headline, detail, delta -> page.showHud(headline, detail, delta) },
             onHudClear = { page.hudText = null },

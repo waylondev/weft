@@ -20,6 +20,14 @@ enum class RemoteKey { Menu, PlayPause, Back, Left, Right, Up, Down, Center, Oth
 /** 处理一次按键之前需要知道的界面状态。 */
 data class PlayerKeyState(
     val controlsVisible: Boolean,
+    /**
+     * 按键前是否正在播放。
+     *
+     * 画面层按确定 = 播放/暂停：正在播放时这一下是「暂停」，控制条常显，焦点直接进按钮行，
+     * 左右键立刻能选清晰度/弹幕；已暂停时这一下是「恢复播放」，焦点回画面层，左右恢复快进。
+     * 这样「暂停后按右键想选按钮却在快进」的二义性被消除，且不依赖具体视频源。
+     */
+    val playing: Boolean = true,
     val panelOpen: Boolean,
     val panelIndex: Int = 0,
     val panelCount: Int = 0,
@@ -259,17 +267,24 @@ object PlayerKeyRouter {
 
                 // 其余情况（画面 / 控制条只是亮着）：确定就是播放/暂停。
                 // 电视上这是肌肉记忆级的一下，不该先亮一排按钮让用户再按一次。
-                else -> PlayerKeyResult(
-                    consumed = true,
-                    state = state.copy(
-                        controlsVisible = true,
-                        onBar = false,
-                        onHotRow = false,
-                        controlIndex = 0,
-                    ),
-                    command = PlayerCommand.TogglePlay,
-                    interacted = true,
-                )
+                //
+                // 焦点层按「这一下是暂停还是恢复」确定，而不是一律留在画面层：
+                // 播放中按确定 = 暂停，控制条常显，直接进按钮行，左右立刻能选清晰度/弹幕；
+                // 暂停中按确定 = 恢复播放，回画面层，左右恢复快进/快退。
+                else -> {
+                    val pausing = state.playing
+                    PlayerKeyResult(
+                        consumed = true,
+                        state = state.copy(
+                            controlsVisible = true,
+                            onBar = pausing,
+                            onHotRow = false,
+                            controlIndex = 0,
+                        ),
+                        command = PlayerCommand.TogglePlay,
+                        interacted = true,
+                    )
+                }
             }
 
             RemoteKey.Other -> PlayerKeyResult(consumed = false, state = state)
