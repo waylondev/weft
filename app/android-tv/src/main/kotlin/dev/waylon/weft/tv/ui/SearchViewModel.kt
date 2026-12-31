@@ -33,11 +33,15 @@ import dev.waylon.weft.tv.diag.Diag
  * 所以这里把两个免费的入口摆在输入框下面——最近搜过的词、各源的热搜词——
  * 命中其一就直接出结果，用户一个字都不用打。
  */
-/** 搜索范围分段里的一个源。[filterable] 表示它认分区/排序/时长等服务端筛选。 */
+/**
+ * 搜索范围分段里的一个源。[filterable] 表示它认分区/排序/时长等服务端筛选；
+ * [sorts] 是该源实测支持、可渲染的排序维度（不支持排序的源为空集，UI 不渲染排序条）。
+ */
 data class SearchScopeOption(
     val id: String,
     val name: String,
     val filterable: Boolean,
+    val sorts: Set<SearchSort> = emptySet(),
 )
 
 class SearchViewModel(
@@ -98,6 +102,16 @@ class SearchViewModel(
         val filterSupported: Boolean
             get() = scopes.firstOrNull { it.id == sourceFilter }?.filterable == true
 
+        /**
+         * 当前源实测支持的排序，按 [SearchSort.entries] 固定顺序返回（避免 Set 迭代序抖动）。
+         * 排序条只渲染这些项；不支持排序的源为空，整条隐藏。
+         */
+        val availableSorts: List<SearchSort>
+            get() {
+                val supported = scopes.firstOrNull { it.id == sourceFilter }?.sorts ?: return emptyList()
+                return SearchSort.entries.filter { it in supported }
+            }
+
         /** 「20 分钟以内 · 动画」这类约束摘要，没有约束时为 null。 */
         val aiSummary: String? get() = IntentFilter.describe(aiIntent)
 
@@ -155,7 +169,14 @@ class SearchViewModel(
     private fun searchableScopes(): List<SearchScopeOption> = hub.active()
         .filter { Capability.SEARCH in it.capabilities }
         .sortedBy { provider -> sourceOrder.indexOf(provider.id).let { if (it < 0) Int.MAX_VALUE else it } }
-        .map { SearchScopeOption(it.id, it.displayName, it is FilterableSearch) }
+        .map { provider ->
+            SearchScopeOption(
+                id = provider.id,
+                name = provider.displayName,
+                filterable = provider is FilterableSearch,
+                sorts = (provider as? FilterableSearch)?.supportedSorts ?: emptySet(),
+            )
+        }
 
     init {
         val initialScopes = searchableScopes()
@@ -211,10 +232,13 @@ class SearchViewModel(
      */
     private fun switchScope(providerId: String, persist: Boolean) {
         if (providerId == _state.value.sourceFilter) return
-        if (searchableScopes().none { it.id == providerId }) return
+        val scopes = searchableScopes()
+        val scope = scopes.firstOrNull { it.id == providerId } ?: return
         Diag.log("search", "setScope -> $providerId persist=$persist")
-        // 切站同时切换该源自己的筛选条件：不可筛选源拿到 Default，可筛选源恢复其上次档位。
-        val targetFilter = filtersBySource[providerId] ?: SearchFilter.Default
+        // 切站同时切换该源自己的筛选条件：不可筛选源拿到 Default，可筛选源恢复其上次档位；
+        // 若记忆的排序不在该源实测能力集合内（能力收窄/旧版本残留），归一到综合，不把无效参数发出去。
+        val remembered = filtersBySource[providerId] ?: SearchFilter.Default
+        val targetFilter = if (remembered.sort in scope.sorts) remembered else SearchFilter.Default
         _state.update { it.copy(sourceFilter = providerId, filter = targetFilter) }
         if (persist) viewModelScope.launch { store.setSearchScope(providerId) }
         loadHotFor(providerId)
@@ -337,6 +361,8 @@ class SearchViewModel(
     }
 
     fun setSort(sort: SearchSort) {
+        // 能力门控：UI 只渲染 supportedSorts，这里再挡一层，避免不支持的排序被下发。
+        if (sort !in _state.value.availableSorts) return
         Diag.log("search", "setSort=$sort")
         val next = _state.value.filter.copy(sort = sort)
         if (next == _state.value.filter) return

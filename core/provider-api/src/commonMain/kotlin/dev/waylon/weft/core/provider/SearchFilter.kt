@@ -48,4 +48,14 @@ data class SearchFilter(
 interface FilterableSearch {
 
     suspend fun search(query: String, page: Int, filter: SearchFilter): FeedPage
+
+    /**
+     * 该源服务端**实测支持**的排序维度；UI 只渲染这里的项，不写死全部枚举。
+     *
+     * 默认全量（已验证的源，如 B站）。只支持部分排序的源必须显式收窄
+     * （如 PeerTube 联邦搜索实测无弹幕排序，就不能露出「最多弹幕」）；
+     * 未用真实请求验证过的维度不得放入，更不能用静默降级冒充对应排序。
+     */
+    val supportedSorts: Set<SearchSort>
+        get() = SearchSort.entries.toSet()
 }

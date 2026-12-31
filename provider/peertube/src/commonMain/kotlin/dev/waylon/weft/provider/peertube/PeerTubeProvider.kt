@@ -12,7 +12,10 @@ import dev.waylon.weft.core.model.QualityPolicy
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.network.WeftHttp
+import dev.waylon.weft.core.provider.FilterableSearch
 import dev.waylon.weft.core.provider.RelatedProvider
+import dev.waylon.weft.core.provider.SearchFilter
+import dev.waylon.weft.core.provider.SearchSort
 import dev.waylon.weft.core.provider.VideoProvider
 
 /**
@@ -28,7 +31,7 @@ import dev.waylon.weft.core.provider.VideoProvider
 class PeerTubeProvider(
     private val http: WeftHttp = WeftHttp(),
     private val host: String = DEFAULT_HOST,
-) : VideoProvider, RelatedProvider {
+) : VideoProvider, RelatedProvider, FilterableSearch {
 
     private val api = PeerTubeApi(http)
 
@@ -95,17 +98,28 @@ class PeerTubeProvider(
             .map(::toItem)
     }
 
-    override suspend fun search(query: String, page: Int): FeedPage {
+    override suspend fun search(query: String, page: Int): FeedPage =
+        search(query, page, SearchFilter.Default)
+
+    override suspend fun search(query: String, page: Int, filter: SearchFilter): FeedPage {
         val keyword = query.trim()
         if (keyword.isEmpty()) return FeedPage(emptyList())
         val start = (page - 1) * COUNT
-        val videos = api.searchGlobal(keyword, count = COUNT, start = start)
-            .filterNot { it.isLive }
+        val videos = api.searchGlobal(
+            keyword,
+            count = COUNT,
+            start = start,
+            sort = searchSortParam(filter.sort),
+        ).filterNot { it.isLive }
         return FeedPage(
             items = videos.map(::toItem),
             nextPage = if (videos.size >= COUNT) page + 1 else null,
         )
     }
+
+    /** 联邦搜索实测支持的排序：综合 / 最新 / 最多播放；没有弹幕排序，不暴露该选项。 */
+    override val supportedSorts: Set<SearchSort> =
+        setOf(SearchSort.Relevance, SearchSort.Latest, SearchSort.Views)
 
     override suspend fun detail(id: MediaId): MediaDetail {
         val (videoHost, uuid) = PtVideo.decode(id.value)
@@ -166,6 +180,19 @@ class PeerTubeProvider(
         private const val CATEGORY_PREFIX = "cat:"
 
         internal fun categoryKey(categoryId: Int): String = "$CATEGORY_PREFIX$categoryId"
+
+        /**
+         * 搜索排序 → sepiasearch `sort` 参数（2026-12-31 真实请求验证返回顺序生效）：
+         * 综合不传（联邦相关度），最新 `-createdAt`，最多播放 `-views`。
+         * 弹幕排序上游不支持，fail-closed 抛出而不是静默降级成综合（那等于假排序）。
+         */
+        internal fun searchSortParam(sort: SearchSort): String? = when (sort) {
+            SearchSort.Relevance -> null
+            SearchSort.Latest -> "-createdAt"
+            SearchSort.Views -> "-views"
+            SearchSort.Danmaku ->
+                throw ProviderError.Unsupported("PeerTube 搜索不支持按弹幕排序")
+        }
 
         /** 分区 key → 上游排序与分类过滤；不认识的 key（如已下线的旧排序榜）返回 null。 */
         internal fun sectionQuery(key: String): SectionQuery? = when {

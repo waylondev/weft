@@ -33,7 +33,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.waylon.weft.core.provider.SearchSort
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftMotion
 import dev.waylon.weft.ui.tokens.WeftType
@@ -64,7 +63,8 @@ internal fun SortSegmented(
     onDown: () -> Unit,
     onLeftBoundary: () -> Unit,
 ) {
-    val entries = SearchSort.entries
+    // 选项来自当前源实测支持的排序集合（如 PeerTube 没有弹幕排序），不写死全部枚举。
+    val entries = state.availableSorts
     val scope = rememberCoroutineScope()
     var cursor by remember {
         mutableIntStateOf(entries.indexOf(state.filter.sort).coerceAtLeast(0))
@@ -74,8 +74,9 @@ internal fun SortSegmented(
     // 此时当前选中项只保留「淡底 + 青字」弱标记，不再画强焦点框，避免和卡片焦点框双高亮。
     var barActive by remember { mutableStateOf(false) }
 
-    // 外部复位（空态「清除筛选」、切源后档位变化）时，游标跟到当前选中项。
-    LaunchedEffect(state.filter.sort) {
+    // 外部复位（空态「清除筛选」、切源后档位/能力集合变化）时，游标跟到当前选中项。
+    // sourceFilter 也要作为 key：从多选项源切到少选项源时，旧游标可能越界。
+    LaunchedEffect(state.filter.sort, state.sourceFilter) {
         cursor = entries.indexOf(state.filter.sort).coerceAtLeast(0)
     }
 

@@ -15,6 +15,7 @@ import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.provider.FilterableSearch
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.provider.SearchFilter
+import dev.waylon.weft.core.provider.SearchSort
 import dev.waylon.weft.core.provider.VideoProvider
 import dev.waylon.weft.core.store.WeftStore
 import kotlinx.coroutines.Dispatchers
@@ -57,10 +58,14 @@ class SearchViewModelTest {
         private val perPage: Int = 2,
         private val totalPages: Int = 1,
         private val repeatIgnoredPage: Boolean = false,
+        /** 该源实测支持的排序；默认全量（对应 B站），部分能力源（如 PeerTube）显式收窄。 */
+        private val supportedSortsOverride: Set<SearchSort>? = null,
     ) : VideoProvider, FilterableSearch {
 
         override val displayName: String = "假源"
         override val capabilities: Set<Capability> = setOf(Capability.FEED, Capability.SEARCH)
+        override val supportedSorts: Set<SearchSort> =
+            supportedSortsOverride ?: SearchSort.entries.toSet()
 
         /** 非空时，页码达到该值的请求直接失败（模拟首屏成功、翻页失败）。 */
         var failFromPage: Int? = null
@@ -301,6 +306,42 @@ class SearchViewModelTest {
         assertTrue(vm.state.value.filterSupported)
         assertEquals(dev.waylon.weft.core.provider.SearchSort.Views, vm.state.value.filter.sort)
         assertEquals(dev.waylon.weft.core.provider.SearchSort.Views, bili.calls.last().second.sort)
+    }
+
+    @Test
+    fun `partial sort capability only exposes supported sorts and rejects the rest`() = runTest(dispatcher) {
+        // 对应 PeerTube：真实请求只验证了综合/最新/最多播放，没有弹幕排序。
+        val pt = RecordingProvider(
+            id = "peertube",
+            supportedSortsOverride = setOf(
+                SearchSort.Relevance,
+                SearchSort.Latest,
+                SearchSort.Views,
+            ),
+        )
+        val (vm, _) = viewModel(pt)
+        advanceUntilIdle()
+
+        // 按枚举固定顺序返回三项（综合/最多播放/最新发布），不露出不支持的弹幕。
+        assertEquals(
+            listOf(SearchSort.Relevance, SearchSort.Views, SearchSort.Latest),
+            vm.state.value.availableSorts,
+        )
+
+        vm.useKeyword("linux")
+        advanceUntilIdle()
+        val callsBefore = pt.calls.size
+
+        // 不支持的弹幕排序被 VM 拒绝：不重发请求、不改选中态。
+        vm.setSort(SearchSort.Danmaku)
+        advanceUntilIdle()
+        assertEquals(callsBefore, pt.calls.size)
+        assertEquals(SearchSort.Relevance, vm.state.value.filter.sort)
+
+        // 支持的排序正常下发到三参搜索。
+        vm.setSort(SearchSort.Views)
+        advanceUntilIdle()
+        assertEquals(SearchSort.Views, pt.calls.last().second.sort)
     }
 
     @Test

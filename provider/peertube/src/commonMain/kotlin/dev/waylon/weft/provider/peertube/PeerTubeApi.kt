@@ -86,13 +86,25 @@ internal class PeerTubeApi(private val http: WeftHttp) {
         return parseListing(http.getText(url), fallbackHost = host)
     }
 
-    suspend fun searchGlobal(keyword: String, count: Int, start: Int): List<PtVideo> {
-        val url = buildString {
-            append("https://sepiasearch.org/api/v1/search/videos?search=")
-            append(percentEncode(keyword))
-            append("&count=$count&start=$start&nsfw=false&isLive=false")
-        }
-        return parseVideos(http.getText(url, timeoutMs = 8_000), fallbackHost = null)
+    suspend fun searchGlobal(
+        keyword: String,
+        count: Int,
+        start: Int,
+        sort: String? = null,
+    ): List<PtVideo> = parseVideos(
+        http.getText(searchUrl(keyword, count, start, sort), timeoutMs = 8_000),
+        fallbackHost = null,
+    )
+
+    /**
+     * 联邦搜索 URL 单独抽出：`sort` 取值必须是实测生效的参数（`-createdAt` / `-views`），
+     * 综合排序不传 sort（联邦相关度）。放在实例上便于纯单测，不发网络。
+     */
+    internal fun searchUrl(keyword: String, count: Int, start: Int, sort: String?): String = buildString {
+        append("https://sepiasearch.org/api/v1/search/videos?search=")
+        append(percentEncode(keyword))
+        append("&count=$count&start=$start&nsfw=false&isLive=false")
+        if (sort != null) append("&sort=").append(sort)
     }
 
     suspend fun detail(host: String, uuid: String): PtDetail {
