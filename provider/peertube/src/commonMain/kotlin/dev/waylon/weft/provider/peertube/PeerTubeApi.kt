@@ -54,14 +54,16 @@ internal data class PtDetail(
     val durationSec: Int?,
     val publishedYear: Int?,
     val isLive: Boolean,
+    /** 上游内容分类 id（PeerTube 官方枚举）；拿不到时为 null，相关推荐退化为空。 */
+    val categoryId: Int?,
     val candidates: List<PlaybackCandidate>,
 )
 
 /**
  * PeerTube 公开接口封装。
  *
- * 只用三个端点，全部免 key 免登录：
- * - `{host}/api/v1/videos?sort=`：实例首页（热门/最新/最多播放）；
+ * 只用三类端点，全部免 key 免登录：
+ * - `{host}/api/v1/videos`：热门 / 内容分类（categoryOneOf）列表与分页，同分类推荐也复用它；
  * - `sepiasearch.org/api/v1/search/videos`：整个联邦的全局搜索；
  * - `{host}/api/v1/videos/{uuid}`：详情 + 取流地址。
  *
@@ -76,9 +78,11 @@ internal class PeerTubeApi(private val http: WeftHttp) {
         sort: String,
         count: Int,
         start: Int = 0,
+        categoryId: Int? = null,
     ): PtListing {
         // start 是上游的偏移量（从 0 起），与搜索端点一致；不传时默认第一页。
-        val url = "https://$host/api/v1/videos?sort=$sort&count=$count&start=$start&nsfw=false&isLive=false"
+        // categoryOneOf 是 PeerTube 的分类过滤参数（旧的 category= 会被静默忽略，实测）。
+        val url = listingUrl(host, sort, count, start, categoryId)
         return parseListing(http.getText(url), fallbackHost = host)
     }
 
@@ -97,6 +101,18 @@ internal class PeerTubeApi(private val http: WeftHttp) {
     }
 
     companion object {
+
+        /** 列表 URL 单独抽出：分类参数拼错（category vs categoryOneOf）在真机上只会表现为"分区没过滤"。 */
+        internal fun listingUrl(
+            host: String,
+            sort: String,
+            count: Int,
+            start: Int,
+            categoryId: Int?,
+        ): String = buildString {
+            append("https://$host/api/v1/videos?sort=$sort&count=$count&start=$start&nsfw=false&isLive=false")
+            if (categoryId != null) append("&categoryOneOf=$categoryId")
+        }
 
         /** 榜单端点：除了 data 列表还带 total，用于精确判断有没有下一页。 */
         fun parseListing(body: String, fallbackHost: String?): PtListing {
@@ -178,6 +194,7 @@ internal class PeerTubeApi(private val http: WeftHttp) {
                 durationSec = obj.scalar("duration")?.toIntOrNull(),
                 publishedYear = obj.scalar("publishedAt")?.take(4)?.toIntOrNull(),
                 isLive = obj.scalar("isLive") == "true",
+                categoryId = (obj["category"] as? JsonObject)?.scalar("id")?.toIntOrNull(),
                 // 高码率在前，播放器按 height 降级即可
                 candidates = candidates.sortedByDescending { it.height ?: 0 },
             )

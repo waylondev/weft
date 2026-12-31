@@ -118,4 +118,40 @@ class PeerTubeApiTest {
         assertNull(PeerTubeApi.hostOf("/videos/watch/x"))
         assertNull(PeerTubeApi.hostOf("https:///videos"))
     }
+
+    @Test
+    fun listingUrl_appendsCategoryOneOfOnlyForCategory() {
+        val category = PeerTubeApi.listingUrl("tilvids.com", "-trending", 20, 0, 15)
+        assertTrue(category.contains("categoryOneOf=15"))
+        assertTrue(category.contains("sort=-trending"))
+
+        val all = PeerTubeApi.listingUrl("tilvids.com", "-trending", 20, 20, null)
+        assertTrue(!all.contains("categoryOneOf"))
+        assertTrue(all.contains("start=20"))
+    }
+
+    @Test
+    fun parseDetail_readsCategoryId() {
+        val body = """
+            {"uuid":"u1","name":"片名","category":{"id":15,"label":"Science & Technology"},
+             "files":[{"resolution":{"id":480},"fileUrl":"https://h/480.mp4"}]}
+        """.trimIndent()
+        assertEquals(15, PeerTubeApi.parseDetail(body, "tilvids.com").categoryId)
+    }
+
+    @Test
+    fun sectionQuery_mapsHotAndCategoryAndRejectsLegacyRanks() {
+        val hot = PeerTubeProvider.sectionQuery(PeerTubeProvider.KEY_HOT)
+        assertEquals("-trending", hot?.sort)
+        assertNull(hot?.categoryId)
+
+        val cat = PeerTubeProvider.sectionQuery(PeerTubeProvider.categoryKey(15))
+        assertEquals("-trending", cat?.sort)
+        assertEquals(15, cat?.categoryId)
+
+        // 旧的排序榜 key 已下线：不能再被当成有效分区，否则会请求一个不存在的分类
+        assertNull(PeerTubeProvider.sectionQuery("recent"))
+        assertNull(PeerTubeProvider.sectionQuery("popular"))
+        assertNull(PeerTubeProvider.sectionQuery("cat-notanumber"))
+    }
 }

@@ -12,6 +12,7 @@ import dev.waylon.weft.core.model.QualityPolicy
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.network.WeftHttp
+import dev.waylon.weft.core.provider.RelatedProvider
 import dev.waylon.weft.core.provider.VideoProvider
 
 /**
@@ -20,13 +21,14 @@ import dev.waylon.weft.core.provider.VideoProvider
  * 定位与 archive 互补：archive 是「老片档案」，PeerTube 是「正在更新的独立创作者」，
  * 内容以科技、教育、纪录片为主，正好补上 B 站之外的英文内容缺口。
  *
- * 默认开启：默认实例 tilvids.com 国内网络可达（2026-12 实测榜单与全局搜索均 200）；
- * 三个榜单走 catalog + 真分页，搜索走 sepiasearch 联邦索引。
+ * 默认开启：默认实例 tilvids.com 国内网络可达（2026-12 实测分类、分页与全局搜索均 200）。
+ * 首页分区是「热门 + 真实内容分类」（categoryOneOf 过滤、真分页），不再把热门/最新/
+ * 最多播放这类排序伪装成内容分区；搜索走 sepiasearch 联邦索引；相关推荐取同分类。
  */
 class PeerTubeProvider(
     private val http: WeftHttp = WeftHttp(),
     private val host: String = DEFAULT_HOST,
-) : VideoProvider {
+) : VideoProvider, RelatedProvider {
 
     private val api = PeerTubeApi(http)
 
@@ -37,17 +39,20 @@ class PeerTubeProvider(
     override val capabilities: Set<Capability> = setOf(Capability.FEED, Capability.SEARCH)
 
     /**
-     * 三个固定榜单就是它的“分区”：catalog 瞬时给出，首页与 B 站/A 站走同一套
-     * 分区骨架 + 按需第一页 + 滚动续页，不再用 home() 一次性灌完、滚到底就停。
+     * 「热门」是全量 trending 流，后面是默认实例上实测有内容的真实分类（按内容量降序）。
+     * catalog 契约要求瞬时返回、不发网络，所以分类表固定在此（与 B 站/A 站分区表同性质）；
+     * 分类是否真有内容由 [section] 现取，空分类走统一空态而不是造假。
      */
     override fun catalog(): List<FeedSectionRef> =
-        RANKINGS.map { FeedSectionRef(key = it.key, title = it.title) }
+        listOf(FeedSectionRef(KEY_HOT, "热门")) +
+            CATEGORIES.map { FeedSectionRef(categoryKey(it.id), it.title) }
 
     override suspend fun section(key: String, page: Int): FeedPage? {
-        val rank = RANKINGS.firstOrNull { it.key == key } ?: return null
+        val query = sectionQuery(key) ?: return null
         val start = (page - 1) * COUNT
-        val listing = runCatching { api.listing(host, rank.sort, COUNT, start) }.getOrNull()
-            ?: return null
+        val listing = runCatching {
+            api.listing(host, query.sort, COUNT, start, query.categoryId)
+        }.getOrNull() ?: return null
         // 直播流不在这里做：列表接口拿不到稳定播放地址，硬塞卡片等于给用户一个点不开的入口。
         val items = listing.items.filterNot { it.isLive }.map(::toItem)
         if (items.isEmpty()) return FeedPage(emptyList(), nextPage = null)
@@ -64,15 +69,31 @@ class PeerTubeProvider(
         section(sectionKey, page) ?: FeedPage(emptyList())
 
     /**
-     * 整页聚合路径（catalog 为空的旧入口/预热）仍可用：拼三个榜单第一页。
+     * 整页聚合路径（catalog 为空的旧入口/预热）仍可用：给热门第一页。
      * 首页正常流程走 [catalog] + [section]，不会调到这里。
      */
     override suspend fun home(): List<FeedSection> =
-        RANKINGS.mapNotNull { rank ->
-            section(rank.key, 1)?.items?.takeIf { it.isNotEmpty() }?.let { items ->
-                FeedSection(key = rank.key, title = rank.title, items = items, providerId = id)
-            }
-        }
+        section(KEY_HOT, 1)?.items?.takeIf { it.isNotEmpty() }?.let { items ->
+            listOf(FeedSection(KEY_HOT, "热门", items, id))
+        }.orEmpty()
+
+    /**
+     * 相关推荐：PeerTube 官方 recommendations 端点在默认实例被网关拦截（空 400），
+     * 退而取「同一内容分类」的热门流并排除自己——是真实的同分类内容，不是关键词搜索伪装。
+     * 拿不到分类或请求失败一律空列表，不影响详情页与连播主流程。
+     */
+    override suspend fun related(id: MediaId, limit: Int): List<MediaItem> {
+        val (videoHost, uuid) = PtVideo.decode(id.value) ?: return emptyList()
+        val categoryId = runCatching { api.detail(videoHost, uuid).categoryId }.getOrNull()
+            ?: return emptyList()
+        val listing = runCatching {
+            api.listing(videoHost, SORT_TRENDING, limit + 2, 0, categoryId)
+        }.getOrNull() ?: return emptyList()
+        return listing.items
+            .filterNot { it.isLive || it.uuid == uuid }
+            .take(limit)
+            .map(::toItem)
+    }
 
     override suspend fun search(query: String, page: Int): FeedPage {
         val keyword = query.trim()
@@ -138,14 +159,49 @@ class PeerTubeProvider(
         const val DEFAULT_HOST = "tilvids.com"
 
         private const val COUNT = 20
+        private const val SORT_TRENDING = "-trending"
 
-        /** 三个固定榜单：key 是分区标识，title 是 chip 文案，sort 是上游排序参数。 */
-        private data class Rank(val key: String, val title: String, val sort: String)
+        /** 全量热门分区 key（沿用旧值 trending，避免任何内存态选中失效）。 */
+        const val KEY_HOT = "trending"
+        private const val CATEGORY_PREFIX = "cat:"
 
-        private val RANKINGS: List<Rank> = listOf(
-            Rank("trending", "本周热门", "-trending"),
-            Rank("recent", "最新上传", "-publishedAt"),
-            Rank("popular", "播放最多", "-views"),
+        internal fun categoryKey(categoryId: Int): String = "$CATEGORY_PREFIX$categoryId"
+
+        /** 分区 key → 上游排序与分类过滤；不认识的 key（如已下线的旧排序榜）返回 null。 */
+        internal fun sectionQuery(key: String): SectionQuery? = when {
+            key == KEY_HOT -> SectionQuery(SORT_TRENDING, null)
+            key.startsWith(CATEGORY_PREFIX) ->
+                key.removePrefix(CATEGORY_PREFIX).toIntOrNull()
+                    ?.let { SectionQuery(SORT_TRENDING, it) }
+            else -> null
+        }
+
+        internal data class SectionQuery(val sort: String, val categoryId: Int?)
+
+        /**
+         * 默认实例上实测有内容的真实分类（2026-12，`categoryOneOf=<id>` 逐一验证，
+         * 顺序按当时视频量降序）。id 与英文 label 是 PeerTube 官方分类枚举，
+         * 这里只给中文展示名；上游若调整枚举需同步本表。
+         */
+        private data class Category(val id: Int, val title: String)
+
+        private val CATEGORIES: List<Category> = listOf(
+            Category(15, "科技"),
+            Category(13, "教育"),
+            Category(10, "娱乐"),
+            Category(7, "游戏"),
+            Category(12, "教程"),
+            Category(11, "新闻时政"),
+            Category(6, "旅行"),
+            Category(1, "音乐"),
+            Category(2, "电影"),
+            Category(9, "喜剧"),
+            Category(3, "交通工具"),
+            Category(18, "美食"),
+            Category(4, "艺术"),
+            Category(5, "体育"),
+            Category(8, "人物"),
+            Category(14, "公益"),
         )
     }
 }
