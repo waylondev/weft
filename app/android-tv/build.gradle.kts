@@ -38,8 +38,8 @@ android {
         applicationId = "dev.waylon.weft.tv"
         minSdk = 26
         targetSdk = 37
-        versionCode = 334
-        versionName = "0.64.17"
+        versionCode = 335
+        versionName = "0.64.18"
     }
 
     // 签名口令可用 -PweftStorePassword=... 覆盖；keystore 不入库（会泄漏更新签名），
@@ -106,6 +106,8 @@ dependencies {
     implementation(project(":core:store"))
     implementation(project(":core:playback-api"))
     implementation(project(":core:ai-api"))
+    // 独立的本机使用记录/画像模块：仅本地、无网络，业务代码不直接埋点。
+    implementation(project(":core:analytics"))
     implementation(project(":ai:openai"))
     implementation(project(":provider:demo"))
     implementation(project(":provider:archive"))

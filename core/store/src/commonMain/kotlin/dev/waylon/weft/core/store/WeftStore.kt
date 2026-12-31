@@ -5,6 +5,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -95,13 +96,26 @@ class WeftStore(
 
     /** 记录进度；同一内容的旧记录会被覆盖并顶到最前。 */
     suspend fun recordProgress(entry: HistoryEntry) = mutate {
-        val stamped = entry.copy(updatedAt = nowMs())
-        val next = (listOf(stamped) + _history.value.filterNot { it.key == stamped.key })
-            .filter { it.isDisplayable }
-            .take(MAX_HISTORY)
+        val next = foldHistory(_history.value, entry.copy(updatedAt = nowMs()))
         _history.value = next
         write(FILE_HISTORY, next)
     }
+
+    /**
+     * 仅同步更新内存历史（不写盘、不挂起）。
+     *
+     * 播放页换台的同一调用栈里就要用最新进度构造新请求（UP 切回上一个视频时从断点起播），
+     * 不能等 [recordProgress] 的 IO 协程调度；磁盘持久化仍由随后的 [recordProgress] 完成，
+     * 两者经 [foldHistory] 幂等合并。[MutableStateFlow.update] 为 CAS，与并发写盘不会互相覆盖。
+     */
+    fun stashProgress(entry: HistoryEntry) {
+        _history.update { foldHistory(it, entry.copy(updatedAt = nowMs())) }
+    }
+
+    private fun foldHistory(current: List<HistoryEntry>, stamped: HistoryEntry): List<HistoryEntry> =
+        (listOf(stamped) + current.filterNot { it.key == stamped.key })
+            .filter { it.isDisplayable }
+            .take(MAX_HISTORY)
 
     suspend fun progressOf(key: String): HistoryEntry? = _history.value.firstOrNull { it.key == key }
 

@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -31,17 +32,20 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import dev.waylon.weft.core.analytics.WeftAnalytics
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.composeTitle
 import dev.waylon.weft.core.model.isGenericEpisodeTitle
 import dev.waylon.weft.core.provider.ProviderHub
+import dev.waylon.weft.core.store.WeftStore
 import dev.waylon.weft.tv.di.PlayerEpisode
 import dev.waylon.weft.tv.di.PlayerRequest
 import dev.waylon.weft.tv.di.koinGet
@@ -64,6 +68,20 @@ fun WeftRoot(
 ) {
     val context = LocalContext.current
     val navController = rememberNavController()
+
+    // 统一屏幕浏览采集：整个 app 只挂这一个导航监听，各页面/各视频源都无需埋点。
+    DisposableEffect(navController) {
+        val listener = NavController.OnDestinationChangedListener { _, destination, arguments ->
+            val route = destination.route ?: return@OnDestinationChangedListener
+            // 路由参数可能是 String/Int 等，统一 toString；非 String 也不会触发强转异常。
+            val args = arguments?.keySet()?.mapNotNull { key ->
+                arguments.get(key)?.let { key to it.toString() }
+            }?.toMap().orEmpty()
+            WeftAnalytics.onScreen(route, args)
+        }
+        navController.addOnDestinationChangedListener(listener)
+        onDispose { navController.removeOnDestinationChangedListener(listener) }
+    }
 
     // 「我的」的滚动位置挂在根上：进详情/播放会把页面整棵移出组合，
     // 状态留在页面内部的话，返回后永远回到顶部，看到第 8 行再往回走等于重来一遍。
@@ -165,8 +183,19 @@ fun WeftRoot(
     ) {
         // 上下键换台发生在「控制条收起」的看片态：新播放页必须沿用收起态、不弹按键说明，
         // 否则控制条默认展开会让下一次上键从「切回上一个」变成「进入控制条」。
+        //
+        // 起播位置以本地历史为唯一事实源：队列里的 MediaItem 只带进入时的旧 progress，
+        // 直接用会让「DOWN 切走、再 UP 切回」从头播。切走前 PlayerController 已强制把当前
+        // 视频进度同步进内存历史；历史缺失（如首次进入的相关推荐）才回退卡片快照进度。
+        val base = requestOf(item)
+        val resumeMs = koinGet<WeftStore>()
+            .history.value
+            .firstOrNull { it.key == item.id.toString() }
+            ?.resumePosition()
+            ?: base.positionMs
         playerBus.set(
-            requestOf(item).copy(
+            base.copy(
+                positionMs = resumeMs,
                 queue = queue,
                 queueIndex = queueIndex,
                 startControlsVisible = false,
@@ -305,7 +334,12 @@ fun WeftRoot(
                     vm = vm,
                     onOpenAi = { navController.navigate(Routes.AI) },
                     onOpenSources = { navController.navigate(Routes.SOURCES) },
+                    onOpenAnalytics = { navController.navigate(Routes.ANALYTICS) },
                 )
+            }
+
+            composable(Routes.ANALYTICS) {
+                AnalyticsScreen()
             }
 
             composable(

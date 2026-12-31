@@ -391,29 +391,33 @@ class PlayerViewModel(
     private fun historyTitle(): String =
         request.mediaTitle.takeIf { it.isNotBlank() } ?: _state.value.title
 
-    /** 每 10 秒与退出时各落一次，避免频繁写盘。 */
-    fun saveProgress(positionMs: Long, durationMs: Long) {
+    /**
+     * 每 10 秒与退出时各落一次，避免频繁写盘。
+     *
+     * @param force 换台切走的同一调用栈里使用：绕开 3 秒节流，先把进度同步写进内存历史，
+     *   让外层立刻能读到断点（UP 切回上一个视频时从原位置起播）；磁盘写仍异步且幂等。
+     */
+    fun saveProgress(positionMs: Long, durationMs: Long, force: Boolean = false) {
         if (_state.value.isLive) return
         // 已经播完的这条不许被后来的 dispose 写回低进度，见 [finished]
         if (finished) return
         if (positionMs <= 0 || durationMs <= 0) return
-        if (kotlin.math.abs(positionMs - savedPositionMs) < 3_000) return
+        if (!force && kotlin.math.abs(positionMs - savedPositionMs) < 3_000) return
         savedPositionMs = positionMs
         val episodeTitle = request.episodeTitle
-        writeScope.launch {
-            store.recordProgress(
-                HistoryEntry(
-                    providerId = request.mediaId.providerId,
-                    mediaId = request.mediaId.value,
-                    title = historyTitle(),
-                    posterUrl = request.coverUrl,
-                    episodeId = request.episodeId,
-                    episodeTitle = episodeTitle,
-                    positionMs = positionMs,
-                    durationMs = durationMs,
-                ),
-            )
-        }
+        val entry = HistoryEntry(
+            providerId = request.mediaId.providerId,
+            mediaId = request.mediaId.value,
+            title = historyTitle(),
+            posterUrl = request.coverUrl,
+            episodeId = request.episodeId,
+            episodeTitle = episodeTitle,
+            positionMs = positionMs,
+            durationMs = durationMs,
+        )
+        // 先同步更新内存：换台后构造新播放请求的同一帧就要读到最新断点，不能等 IO 协程调度。
+        store.stashProgress(entry)
+        writeScope.launch { store.recordProgress(entry) }
         reportToCloud(positionMs, durationMs)
     }
 

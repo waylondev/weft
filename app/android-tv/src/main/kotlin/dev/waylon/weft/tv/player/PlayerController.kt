@@ -157,6 +157,9 @@ internal class PlayerController(
 
     /** 把当前会话队列与新下标交给外层：重建播放页后 UP/DOWN 仍在同一条序列上。 */
     private fun emitSwitch(target: MediaItem) {
+        // 切走前强制把当前视频进度同步进本地历史：外层构造新请求、以及之后 UP 切回时，
+        // 都能从断点恢复，而不是用队列里的旧 progress 从头播。
+        vm.saveProgress(positionForSave(), durationForSave(), force = true)
         val s = vm.state.value
         onSwitch(target, s.queue, s.queueIndex)
     }

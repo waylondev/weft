@@ -16,8 +16,10 @@ import kotlinx.coroutines.launch
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 import org.koin.dsl.module
+import dev.waylon.weft.core.analytics.WeftAnalytics
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.store.WeftStore
+import dev.waylon.weft.tv.analytics.AnalyticsBridge
 import dev.waylon.weft.tv.di.appModule
 import dev.waylon.weft.tv.diag.CrashCatcher
 import dev.waylon.weft.tv.diag.DeviceProbe
@@ -54,6 +56,13 @@ class WeftApplication : Application(), SingletonImageLoader.Factory {
                 store = GlobalContext.get().get<WeftStore>(),
             )
         }.onFailure { Diag.log("download", "离线缓存初始化失败: ${it.message}") }
+
+        // 本机使用记录 / 画像：独立模块，只读订阅本地统一层，默认仅存本机、无网络上报；
+        // 初始化失败只记诊断，绝不影响播放与主流程。
+        runCatching {
+            WeftAnalytics.init(this)
+            AnalyticsBridge.start(GlobalContext.get().get<WeftStore>())
+        }.onFailure { Diag.log("analytics", "使用记录初始化失败: ${it.message}") }
 
         // 登录态要在首屏详情页之前就生效，否则用户会先看到一次 720P 再"变好"
         CoroutineScope(Dispatchers.IO).launch {

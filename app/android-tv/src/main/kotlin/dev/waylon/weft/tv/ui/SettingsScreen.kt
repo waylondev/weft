@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.waylon.weft.core.analytics.WeftAnalytics
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
@@ -29,15 +30,17 @@ import dev.waylon.weft.ui.tv.FocusableSurface
 /**
  * 设置：只放系统 / 播放层面的偏好。
  *
- * 与用户相关的东西（账号、我的库、收藏、缓存、观看记录及其清空）一律在「我的」，
+ * 与内容相关的东西（账号、我的库、收藏、缓存、观看记录及其清空）一律在「我的」，
  * 这里不重复放入口；诊断 / 日志属于排障能力，不在常规设置里暴露。
- * 每行标题 + 当前值已自解释，不再堆说明文字。
+ * 例外是「本地使用记录」：它属于隐私 / 数据控制（独立采集模块，可关、可导出、可清空），
+ * 与播放偏好放在同一层更容易被找到。每行标题 + 当前值已自解释，不再堆说明文字。
  */
 @Composable
 fun SettingsScreen(
     vm: SettingsViewModel,
     onOpenAi: () -> Unit = {},
     onOpenSources: () -> Unit = {},
+    onOpenAnalytics: () -> Unit = {},
 ) {
     val settings by vm.settings.collectAsStateWithLifecycle()
 
@@ -81,6 +84,15 @@ fun SettingsScreen(
             title = "源管理",
             value = "${settings.enabledProviderIds.size} 个源",
             onClick = onOpenSources,
+        )
+
+        Spacer(Modifier.height(34.dp))
+        Text("隐私与本地数据", style = WeftType.Title, color = WeftColors.TextPrimary)
+        Spacer(Modifier.height(12.dp))
+        SettingRow(
+            title = "本地使用记录",
+            value = if (WeftAnalytics.isEnabled) "记录中" else "已关闭",
+            onClick = onOpenAnalytics,
         )
 
         // AI 是可选项：从没填过地址/密钥就整块不出现，避免普通用户被"未配置"干扰；

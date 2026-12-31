@@ -22,6 +22,7 @@ object Routes {
     const val LIBRARY = "library"
     const val SOURCES = "sources"
     const val SETTINGS = "settings"
+    const val ANALYTICS = "analytics"
     const val ACCOUNT = "account?providerId={providerId}"
     const val AI = "ai"
     const val DIAGNOSTICS = "diagnostics"

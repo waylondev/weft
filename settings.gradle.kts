@@ -28,6 +28,7 @@ include(
     ":core:store",
     ":core:playback-api",
     ":core:ai-api",
+    ":core:analytics",
     ":provider:demo",
     ":provider:archive",
     ":provider:acfun",
