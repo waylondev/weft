@@ -179,7 +179,9 @@ class WeftHttp(
         return try {
             json.decodeFromString<T>(text)
         } catch (e: Throwable) {
-            Logger.withTag("WeftHttp").e(e) { "解析失败 $url: ${text.take(400)}" }
+            Logger.withTag("WeftHttp").e(e) {
+                "解析失败 ${Sanitize.url(url)}: ${Sanitize.text(text.take(400))}"
+            }
             throw ProviderError.UpstreamChanged("响应结构变化 $url")
         }
     }
