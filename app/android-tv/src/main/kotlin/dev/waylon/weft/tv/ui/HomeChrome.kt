@@ -327,7 +327,10 @@ internal fun ChipRow(
     wallActionRequester: FocusRequester,
     /** 当前墙是否已有卡片：决定 DOWN 走卡片恢复还是状态主按钮。 */
     wallHasContent: Boolean,
-    /** 无卡片（加载中/错误/空态）时按 DOWN：发出统一「进入内容墙」信号，由就绪后的组件落焦。 */
+    /**
+     * 无卡片（加载中/错误/空态）时按 DOWN：发出统一「进入内容墙」信号，作为状态主按钮 / 首卡
+     * 晚挂载时的延迟落焦兜底。注意 DOWN 事件本身不被消费，已挂载的主按钮走声明式焦点桥即时聚焦。
+     */
     onRequestEnterWall: () -> Unit,
     /** 分区行按上：回顶栏当前源。 */
     sourceRequester: FocusRequester,
@@ -350,8 +353,9 @@ internal fun ChipRow(
         val verticalBridge = Modifier
             .focusProperties {
                 up = sourceRequester
-                // 有卡片：默认进第一张（或由恢复信号落到上次的卡）；
-                // 无卡片：声明式指向错误 / 空态主按钮，框架在目标挂载时直接聚焦。
+                // 有卡片：默认进第一张（深处恢复由 onKeyEvent 手动处理）；
+                // 无卡片：声明式指向错误 / 空态主按钮，按钮已挂载时框架即时聚焦；
+                // 加载中按钮尚未挂载时该目标为空，框架回退几何导航，落焦由 entrySignal 兜底。
                 down = if (wallHasContent) firstCardRequester else wallActionRequester
             }
             .onKeyEvent { event ->
@@ -360,6 +364,8 @@ internal fun ChipRow(
                 }
                 if (wallHasContent) {
                     // 有卡片：优先恢复本分区上次聚焦的卡；新分区（切区时已 clearSpot）落到第一张。
+                    // 恢复点可能是深处的卡，而声明式 down=firstCardRequester 只到第一卡，所以这里
+                    // 手动恢复并消费事件，避免默认焦点导航把焦点抢走。
                     if (FocusMemory.spot != null) {
                         // 只发恢复信号：目标卡的 LaunchedEffect 会在派发结束后自己 requestFocus，
                         // 不在按键回调里同步抢焦（同步 requestFocus 真机上可能"成功但焦点不动"）。
@@ -367,13 +373,16 @@ internal fun ChipRow(
                     } else {
                         firstCardRequester.focusAfterDispatch()
                     }
-                } else {
-                    // 内容还没就绪（慢源/慢分区首屏加载中、错误、空态）：发统一「进入墙」信号，
-                    // 由内容/状态组件在目标挂载后重试落焦。不能对尚未挂载的首卡一次性 requestFocus
-                    // 就吞键——全站整榜、PeerTube 等慢加载分区会表现为「按 DOWN 没反应」。
-                    onRequestEnterWall()
+                    return@onKeyEvent true
                 }
-                true
+                // 无卡（加载中 / 错误 / 空态）：只发统一「进入墙」信号，作为目标晚挂载时的延迟落焦
+                // 兜底——加载中按钮和首卡都还没组合，声明式焦点桥此刻没有可聚焦目标。
+                // 关键：这里【不消费】DOWN。错误 / 空态主按钮已挂载时，交给上面的声明式
+                // focusProperties.down=wallActionRequester 由框架即时、确定地聚焦；若手动消费再异步
+                // requestFocus，会旁路官方焦点桥，在慢源 / 真机「requestFocus 假成功」时序下表现为
+                // 「按 DOWN 没反应 / 焦点乱跳」。信号在按钮晚挂载（加载失败 / 成功）后再补一次落焦。
+                onRequestEnterWall()
+                false
             }
         shown.forEach { section ->
             Pill(
