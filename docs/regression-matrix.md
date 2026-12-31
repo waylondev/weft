@@ -266,4 +266,30 @@ powershell -ExecutionPolicy Bypass -File .\scripts\tv-focus-regression.ps1 `
 | 日期 | 版本 code/name | 提交 | 设备 / 环境 | 自动化结果 | 真机结论（含未验项） | 遗留 / 后置 |
 |---|---|---|---|---|---|---|
 | 2026-12-31 | 347 / 0.64.30 | 待提交 | vm 单测 + MI 8 SE（待装包）+ 电视（用户验收） | 见提交说明 / 构建日志 | 待真机与电视验收 | 源切换器「更多源」面板（348）；作者 / 合集能力（后置）；中文拼音 composition；清晰度按真实视频轨门控；首帧前硬超时自动恢复（当前仅文案分级） |
-| 2027-01-01 | 348 / 0.64.31（版本号在 release 提交统一升） | `8e1bc88`、`f722ed6`、`4bbc4fe`、`1c58156` | vm 定向单测 + MI 8 SE（安装被 MIUI `INSTALL_FAILED_USER_RESTRICTED` 拦截，待手机授权） | tv-components 焦点用例、app `ChipDownTarget/PlayerKeyRouter/FocusRecovery/FocusRestore/DiagRedact` 均 BUILD SUCCESSFUL；全量 `allTests`/`lint`/`assembleRelease` 见本轮构建日志 | 真机 FOCUS-01/02/13/14、PLAYER-04/05、SUB-08 **待装包复测**，未装包前不记通过；TV 真机未验；SUB-01~07 以 JVM 固定样例测试为准 | 订阅 JSON/TVBox 增强；设置页开关形态 UI 复核（SOURCE-04）；默认源口径待拍板；「一镜」UI 待真机截图方案 |
+| 2027-01-01 | 348 / 0.64.31（版本号在 release 提交统一升） | 焦点 `8e1bc88`/`f722ed6`/`4bbc4fe`/`1c58156`/`fec108b` + 订阅 `ddb40d2` | vm 全量 + MI 8 SE（debug 05:26 包 code=347/0.64.30-debug；release 待覆盖安装） | 全量 `allTests` + `:app:android-tv:testDebugUnitTest` BUILD SUCCESSFUL 5m35s；订阅 `SubscriptionParseTest` 7 例 + CMS 用例全绿；`lintDebug`/完整 R8 见 release 构建日志 | 焦点专项真机通过（详见 §7.1）：顶部桥 / 深滚 / 返回精确恢复 / 暂停按钮行 / 热门·全站 / A站 / PeerTube / 搜索主链；未复现旧 347 吞键。TV 真机、B站登录态、SUB-08、多 P 连播未验 | 播放 DOWN 暂停态换台语义待拍板；手机软键盘遮挡结果；设置开关形态 / 源「更多」面板 / 品牌 logo 归 UI 轮；默认源口径；「一镜」UI 待真机截图方案；订阅真实 URL |
+
+### 7.1 348 焦点专项真机取证（MI 8 SE / sirius，Android 10，横屏 2159×1036，2027-01-01 凌晨）
+
+> 方法：`adb -s 3453c485 shell input keyevent` 发键（间隔 0.6~1.3s）+ `uiautomator dump` 取 `focused="true"` 节点坐标 + `screencap` 青框双证；脚本 `scripts/tv-focus-regression.ps1`（只发键 / 截图 / 拉诊断，不做坐标点击）。证据截图在测试机 `C:\weft-test\shots\`（`f348-*` 推荐主链、`h348-*` 热门/全站、`a348-*` A站、`p348-*` PeerTube、`s348-*` 搜索）。
+>
+> 包说明：debug APK 构建于 05:26，已含焦点修复 `8e1bc88`(12-31 22:36) 与 `4bbc4fe`(01-01 05:19)；**不含**订阅 `ddb40d2`（provider 层，JVM 12 例 + 全量门禁覆盖，端到端待 URL）。用户此前实测的 release 347 来自 `9e696c9`(12-31 21:52)，**早于上述两个焦点修复**，故旧包「返回后焦点停分区、DOWN 下不来」在本候选未复现。
+
+| 用例 | 场景与操作 | 结果 | 证据 / 坐标 |
+|---|---|---|---|
+| FOCUS-01/02 | 推荐：源行 DOWN→分区「推荐」→DOWN 进首卡；再连续 DOWN 16 次深滚；进详情→播放→BACK×3 回首页→DOWN | ✅ 顶部桥逐跳正确；深滚焦点锚定第一列、标题逐行变化，无相邻卡振荡、无 NO-FOCUS；返回后分区仍「推荐」、滚动位置与焦点恢复到离开的卡，DOWN 继续下移，不吞键 | `f348-00..17`；r0 源 y58→r1 分区 y129→r2 首卡 y363→深滚 y636 锚定；返回 r2=`略猫行为` |
+| FOCUS-13 | 深滚贴底相邻卡振荡（`4bbc4fe` 修复点） | ✅ 连续 16+4 次 DOWN 坐标稳定锚定、内容正常分页，未见横跳 | `f348-04/05`、deep-a..d |
+| FOCUS-14 / PLAYER-04 | 播放起播（718p、弹幕、高能提示、进度条）；OK 暂停；RIGHT×2；按钮行 DOWN | ✅ 暂停即进按钮行且「播放」有选中框；RIGHT 依次到「清晰度」「倍速」；按钮行 DOWN 按分层回到画面层（`onBar=false`，焦点框消失、控制条保留），与 `PlayerKeyRouter` FOCUS-04/05 状态机一致 | `f348-07..11` |
+| HOME-05/09、FOCUS-01 | 「热门」分区：RIGHT 切换→DOWN 首卡→第二行→详情→BACK | ✅ 分区保持「热门」青色选中；返回精确恢复到第二行「羊村第六季(1)」(y636)，再 DOWN 正常 | `h348-01..05`；hot-right x265、down1 y363、return y636 |
+| HOME-03/05 | 「全站」分区切换与加载 | ✅ 普通 4 列综合网格，无筛选条异常 / 空态 / 错误；触摸切换后首次 DPAD 落源行为触摸模式默认焦点，非缺陷 | `h348-06/07` |
+| 多源公共内核 | A站：切源→默认分区「热榜」→进卡→详情→BACK→DOWN | ✅ 焦点链与 B站一致；详情为公共骨架，无评论 / 相关推荐属能力门控（不造假） | `a348-01..05`；a-d2 热榜、a-return y363 |
+| 多源公共内核 | PeerTube：分类（科技/教育/教程…）→进卡→详情→BACK | ✅ 分类与内容加载、相关推荐渲染、返回恢复正常；部分封面为 WEFT 占位（缩略图慢 / 跨域），优雅降级不崩 | `p348-01..04` |
+| FOCUS-07 / SEARCH-01 | 搜索（PeerTube，ASCII `linux`）：输入框↓排序行↓结果卡→CENTER 详情 | ✅ 输入框 y66 → 排序「综合」y156 → 结果卡 y402；UP 从排序回输入框、顶部 UP 不飞出；结果详情正常。**搜索结果→BACK 的焦点恢复自动化因脚本把 XML 误传 adb 参数中断，release 包补测** | `s348-01..06` |
+
+**本轮新登记的交互 / 体验项（不阻断 348，改公共状态机需同步单测与 AGENTS 口径，待拍板）**
+
+1. **播放 DOWN 语义二义性（用户重点反馈）**：当前分层为「控制条可见且在按钮行时 DOWN=回画面层；画面层 DOWN=进按钮行；仅控制条自动隐藏后 DOWN=换台」。问题：①暂停时控制条常显，DOWN 只能在按钮行↔画面层切换，**暂停态无法直接 DOWN 换台**；②按钮行 DOWN 回画面层后画面层无可见焦点框，用户易误判「丢焦 / 按下没反应」。候选方案（详见架构审核与 merge 清单 §待拍板）：A. 暂停常显态在画面层 DOWN 直接 `SwitchVideo`，进按钮行统一走 OK 暂停（需重排 Center/DOWN 职责并改 `PlayerKeyRouterTest`）；B. 保留分层但在画面层给轻量焦点 / 操作 hint，并在按钮行末尾加显式「下一个」；C. 仅补「暂停态 DOWN 换台」最小分支。倾向先出真机交互方案再改，不混入稳定版。
+2. **手机软键盘遮挡搜索结果**（`s348-02`）：手机 IME 弹出时结果区被遮挡；TV 端是 TV IME 焦点（方向键在键盘与结果间的归属），须在电视真机验证（FOCUS-12 未验）。
+3. **SOURCE-04 设置页开关为文字**：经 `git log -S Switch` 核实非图标回归（`SettingRow` 自 0.6.1 起即「标题+右侧文字值」），是与源管理页 `SwitchVisual` 不统一；归 UI 整体检查轮，复用 `SourcesScreen.SwitchVisual` 整行可点模式。
+4. **源切换器 / 品牌标识 UI**：源增多后的「更多」面板（HOME-07，方案 1 已拍板：固定顺序 B站→A站→PeerTube→Archive，行尾「更多」，不做拖拽排序）；PeerTube 当前为文字「P」占位 logo、「我的播单 / 订阅源」为纯文字 chip，随品牌 logo 与 UI 轮统一设计（logo 设计独立进行中，方案待用户拍板后接入）。
+
+**仍未验（禁止记通过）**：TV 85 寸 / 真实遥控器 / overscan / 低端盒（FOCUS-12，手机不可替代）；B站登录态收藏云端双写、点赞（DETAIL-04，release 覆盖安装保留登录后补）；订阅 JSON/TVBox 真实端到端 SUB-08（待用户提供可用订阅 URL，当前仅 JVM 固定样例）；多 P / 连播 `SwitchVideo` 真机（PLAYER-10/12，状态机单测已覆盖，待有真实队列视频）；我的 / 下载 / 历史 / 设置真机（LIB/SOURCE，UI 轮一并）；搜索返回恢复与中文输入（SEARCH-09）。
