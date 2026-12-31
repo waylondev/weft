@@ -67,11 +67,15 @@ fun ErrorPane(
      * 真机上只剩一个图标、文案被压成一条线。
      */
     compact: Boolean = false,
+    /** 次要出口（如播放出错时的「返回」）：错误态不能只给一条重试、把用户困在原地。 */
+    secondaryText: String? = null,
+    onSecondary: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = if (compact) 12.dp else 32.dp),
+        verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
@@ -95,6 +99,14 @@ fun ErrorPane(
             tone = ButtonTone.Ghost,
             focusRequester = actionFocusRequester,
         )
+        if (secondaryText != null && onSecondary != null) {
+            Spacer(Modifier.height(10.dp))
+            WeftButton(
+                text = secondaryText,
+                onClick = onSecondary,
+                tone = ButtonTone.Ghost,
+            )
+        }
     }
 }
 
@@ -119,6 +131,7 @@ fun EmptyPane(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = if (compact) 26.dp else 52.dp),
+        verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(

@@ -51,10 +51,9 @@ fun HomeScreen(
     /** 面板里的遥控器游标。放在这里而不是面板内部：状态跟着"面板是否打开"走才不会被重组重建。 */
     var categoryCursor by remember { mutableStateOf(0) }
 
-    if (state.loading && state.sections.isEmpty()) {
-        AmbientBackdrop(Modifier.fillMaxSize()) { HomeSkeleton() }
-        return
-    }
+    // 注意：首屏/慢源加载绝不能整屏 return 替换掉顶栏——源切换、搜索、设置和返回键必须
+    // 始终可用（真机复现：PeerTube/Archive 超时的十几秒里整屏骨架，用户无法切源也无法返回）。
+    // 加载态只占内容墙区域，见 HomeContent 的 WallFeedback.Loading。
 
     // chip 与分区永远按"骨架"画：还没取到内容的分区也得在，否则用户会以为它没了。
     val sections = remember(state.tabs, state.sections) {
@@ -215,9 +214,9 @@ fun HomeScreen(
                     onChipFocus = ::onChipFocus,
                     onZone = { homeZone = it },
                 )
-            } else if (state.loadingProvider == activeSource) {
-                // 整页型源分区还在 home() 路上：占住与 ChipRow 等高的位置（chip 34dp + 上下各 2dp），
-                // 避免分区行消失让内容墙上下跳动、焦点行丢失。
+            } else {
+                // 分区目录还没回来（整页型源 home() 路上、或首屏分类尚未发布）：占住与 ChipRow
+                // 等高的位置（chip 34dp + 上下各 2dp），避免分区行消失让内容墙上下跳动、焦点行丢失。
                 Spacer(Modifier.height(38.dp))
             }
             // 冷启动入口：分区行挂好后把真实系统焦点落到当前 chip（简单行节点，比懒加载首卡
@@ -243,6 +242,8 @@ fun HomeScreen(
                 // 固定榜单/必刷是一次性全量，滚到末尾给一句真实条数；真分页源到底只说一句。
                 endHint = if (chosenKey in state.endedKeys) "已经到底了" else null,
                 loadingSection = sectionLoading,
+                initialLoading = state.loading || homeSourceLoading,
+                emptyConfirmed = chosenKey in state.emptyKeys,
                 emptyHint = when {
                     chosenKey in state.emptyKeys -> "这个分区暂时没有内容"
                     else -> "没取到这个分区，检查网络后重试"

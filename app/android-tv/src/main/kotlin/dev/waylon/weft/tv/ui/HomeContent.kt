@@ -1,16 +1,13 @@
 package dev.waylon.weft.tv.ui
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,12 +45,43 @@ import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.ButtonTone
+import dev.waylon.weft.ui.tv.EmptyPane
 import dev.waylon.weft.ui.tv.ErrorPane
 import dev.waylon.weft.ui.tv.FocusMemory
 import dev.waylon.weft.ui.tv.FocusableSurface
+import dev.waylon.weft.ui.tv.LoadingPane
 import dev.waylon.weft.ui.tv.PosterCard
 import dev.waylon.weft.ui.tv.WeftButton
 import dev.waylon.weft.ui.tv.loadMoreNearEnd
+
+/** 内容墙在"一张卡片都没有"时的主状态；有卡片时一律是内容态，分页/弱提示只在墙尾叠加。 */
+internal enum class WallFeedback { Loading, Error, Empty, Content }
+
+/**
+ * 内容区状态的唯一决策入口（纯函数，可单测）。
+ *
+ * 优先级：有卡片 > 加载中 > 整页错误 > 空态兜底。
+ * 加载中即使残留旧 error 也先显示加载，避免"点了重试还挂着旧错误"；
+ * 无内容且既没在加载也没有错误标记时落到空态+重试，绝不留一块无法操作的空白。
+ */
+internal fun wallFeedback(
+    hasItems: Boolean,
+    loading: Boolean,
+    error: String?,
+): WallFeedback = when {
+    hasItems -> WallFeedback.Content
+    loading -> WallFeedback.Loading
+    error != null -> WallFeedback.Error
+    else -> WallFeedback.Empty
+}
+
+/**
+ * 源级弱提示条是否显示：只在"墙上确实有内容、且没有整页错误"时出现。
+ * 整页失败由 ErrorPane 唯一承接，避免同一轮失败出现两个重试入口
+ * （真机复现：PeerTube 超时同时出现中央错误卡和左下角"这次没响应"横幅）。
+ */
+internal fun shouldShowSourceHealthBar(error: String?, hasItems: Boolean, failedCount: Int): Boolean =
+    failedCount > 0 && error == null && hasItems
 
 /**
  * 首页分区内容墙。
@@ -81,11 +109,15 @@ internal fun HomeContent(
     /** 卡片获得焦点时上报当前焦点区域，供首页 BACK 做「墙→分区→源」逐级返回。 */
     onZone: (HomeZone) -> Unit,
     loadingMore: Boolean,
-    /** 续页失败/超时：墙尾给触摸可点的重试；TV 滚到底会自动重试，不进遥控器焦点链。 */
+    /** 续页失败/超时：墙尾给可聚焦的重试按钮；TV 滚到底也会自动重试。 */
     loadMoreError: Boolean = false,
     onRetryLoadMore: () -> Unit = {},
-    /** 这一屏的第一页还在路上。 */
+    /** 这一屏的第一页还在路上（切分区；有旧墙时保留旧内容 + 顶部细进度条）。 */
     loadingSection: Boolean = false,
+    /** 整轮刷新 / 整页型源首屏加载，且墙上还没有卡片：内容区显示统一加载态。 */
+    initialLoading: Boolean = false,
+    /** 上游明确返回空分区（区别于超时/失败的"没取到"）：空态用"暂时没有内容"文案。 */
+    emptyConfirmed: Boolean = false,
     /** 这一区已经翻到上游给不出下一页：墙尾如实说一句，别让用户以为翻页坏了。 */
     endHint: String? = null,
     emptyHint: String = "这个分区暂时没有内容",
@@ -124,118 +156,101 @@ internal fun HomeContent(
             verticalGap = gapV,
         )
 
-        // 错误条是整行 item，卡片在网格里的序号要加上它（仅用于「末卡可见」判定）。
-        val headerCount = if (error != null) 1 else 0
-
+        val feedback = wallFeedback(
+            hasItems = items.isNotEmpty(),
+            loading = initialLoading || loadingSection,
+            error = error,
+        )
         WallFocusScope {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(columns),
-            state = gridState,
-            modifier = Modifier.fillMaxSize(),
-            cacheWindow = WallGrid.FocusCacheWindow,
-            contentPadding = PaddingValues(start = pad, end = pad, top = 6.dp, bottom = 48.dp),
-            horizontalArrangement = Arrangement.spacedBy(gap),
-            verticalArrangement = Arrangement.spacedBy(gapV),
-        ) {
-            error?.let { message ->
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    ErrorPane(message = message, onRetry = onRetry)
-                }
-            }
+            if (feedback != WallFeedback.Content) {
+                // 无卡片时状态层占满内容区（顶栏源切换/搜索/设置与分区行始终在外面、可操作）。
+                // 加载 / 错误 / 空三态互斥，且都带明确出口，绝不留一块无法操作的空白。
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    when (feedback) {
+                        WallFeedback.Error ->
+                            ErrorPane(message = error.orEmpty(), onRetry = onRetry)
 
-            // error 非空时顶部 ErrorPane 已带「重试」，这里不再叠加通用空态块，避免两个重试入口。
-            if (items.isEmpty() && error == null) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
-                        // 正在取第一页时不能说"没有内容"——那句话会让人直接退出去。
-                        if (loadingSection) {
-                            Text(
-                                text = "正在加载…",
-                                style = WeftType.Body,
-                                color = WeftColors.TextSecondary,
+                        WallFeedback.Loading ->
+                            LoadingPane(
+                                label = if (loadingSection) "正在加载这个分区…" else "正在连接内容源…",
                             )
-                        } else {
-                            // 不是"还在加载"就必须给出口：一页没取到（超时/失败/确实空）时，
-                            // 只写一句话会让遥控器无处可去——这里永远配一个能按的重试。
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = emptyHint,
-                                    style = WeftType.Body,
-                                    color = WeftColors.TextSecondary,
-                                )
-                                Spacer(Modifier.height(14.dp))
-                                WeftButton(text = "重试", onClick = onRetry, tone = ButtonTone.Ghost)
-                            }
+
+                        WallFeedback.Empty ->
+                            EmptyPane(
+                                title = if (emptyConfirmed) "这个分区暂时没有内容" else "内容没取到",
+                                hint = if (emptyConfirmed) "换个分区看看，或稍后再来。" else emptyHint,
+                                action = {
+                                    WeftButton(text = "重试", onClick = onRetry, tone = ButtonTone.Ghost)
+                                },
+                            )
+
+                        WallFeedback.Content -> Unit
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    state = gridState,
+                    modifier = Modifier.fillMaxSize(),
+                    cacheWindow = WallGrid.FocusCacheWindow,
+                    contentPadding = PaddingValues(start = pad, end = pad, top = 6.dp, bottom = 48.dp),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                    verticalArrangement = Arrangement.spacedBy(gapV),
+                ) {
+                    itemsIndexed(items, key = { _, item -> item.id.toString() }) { index, item ->
+                        PosterCard(
+                            item = item,
+                            onClick = {
+                                // 触摸打开时焦点未必在这张卡上，显式记一次 key+位置，供详情返回恢复。
+                                FocusMemory.note(item.id.toString(), index)
+                                onOpen(item)
+                            },
+                            width = cellWidth,
+                            coverHeight = coverHeight,
+                            // 仅「进入索引」那张卡挂分区行 DOWN 的落点 requester；索引随分区记忆，
+                            // 因此 BACK 回分区再 DOWN 能回到离开时的卡，而不是永远第一张。冷启动入口由
+                            // HomeScreen 统一落到分区 chip（简单行节点，比懒加载首卡更易拿到真实焦点），
+                            // 这里不用 entryFocus 自绘假高亮，避免"看着有框、方向键却乱跳"。
+                            focusRequester = if (index == 0) firstCardRequester else null,
+                            focusIndex = index,
+                            showBadge = false,
+                            onFocused = { focused ->
+                                // 区域上报已上移到内容墙容器；这里记最后聚焦的卡，供详情返回与
+                                // 「分区行 DOWN 回原位」共用同一条 FocusMemory 恢复链路。
+                                if (focused) FocusMemory.note(item.id.toString(), index)
+                            },
+                            modifier = if (index < columns) {
+                                // 第一行按上确定回分区行；其余行不设，走框架默认几何导航（同列上一张）。
+                                Modifier.focusProperties { up = firstRowUpRequester }
+                            } else {
+                                Modifier
+                            },
+                        )
+                    }
+
+                    // 分页加载/失败只在墙尾；有卡片时才会进入这个网格。
+                    if (loadingMore || loadMoreError) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            LoadMoreFooter(
+                                loading = loadingMore,
+                                failed = loadMoreError && !loadingMore,
+                                onRetry = onRetryLoadMore,
+                            )
+                        }
+                    }
+
+                    // 部分源失败的弱提示：仅在墙上有内容、且没有整页错误时出现（见 shouldShowSourceHealthBar）。
+                    if (shouldShowSourceHealthBar(error, items.isNotEmpty(), failedSources.size)) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            SourceHealthBar(names = failedSources, onRetry = onRetry)
                         }
                     }
                 }
             }
-
-            itemsIndexed(items, key = { _, item -> item.id.toString() }) { index, item ->
-                PosterCard(
-                    item = item,
-                    onClick = {
-                        // 触摸打开时焦点未必在这张卡上，显式记一次 key+位置，供详情返回恢复。
-                        FocusMemory.note(item.id.toString(), index)
-                        onOpen(item)
-                    },
-                    width = cellWidth,
-                    coverHeight = coverHeight,
-                    // 仅「进入索引」那张卡挂分区行 DOWN 的落点 requester；索引随分区记忆，
-                    // 因此 BACK 回分区再 DOWN 能回到离开时的卡，而不是永远第一张。冷启动入口由
-                    // HomeScreen 统一落到分区 chip（简单行节点，比懒加载首卡更易拿到真实焦点），
-                    // 这里不用 entryFocus 自绘假高亮，避免"看着有框、方向键却乱跳"。
-                    focusRequester = if (index == 0) firstCardRequester else null,
-                    focusIndex = index,
-                    showBadge = false,
-                    onFocused = { focused ->
-                        // 区域上报已上移到内容墙容器；这里记最后聚焦的卡，供详情返回与
-                        // 「分区行 DOWN 回原位」共用同一条 FocusMemory 恢复链路。
-                        if (focused) FocusMemory.note(item.id.toString(), index)
-                    },
-                    modifier = if (index < columns) {
-                        // 第一行按上确定回分区行；其余行不设，走框架默认几何导航（同列上一张）。
-                        Modifier.focusProperties { up = firstRowUpRequester }
-                    } else {
-                        Modifier
-                    },
-                )
-            }
-
-            if (loadingMore) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                        Text("正在加载更多…", style = WeftType.Body, color = WeftColors.TextSecondary)
-                    }
-                }
-            }
-
-            if (loadMoreError && !loadingMore) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(
-                        text = "加载失败，点此重试",
-                        style = WeftType.Body,
-                        color = WeftColors.Accent,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 14.dp)
-                            .clickable(onClick = onRetryLoadMore),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    )
-                }
-            }
-
-            // 单个源挂了不盖整页，只在末尾交代一句「谁没来」，点一下重试。
-            if (failedSources.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    SourceHealthBar(names = failedSources, onRetry = onRetry)
-                }
-            }
-        }
         }
 
         // 「到底了」贴在墙的下沿：末卡滚进视口（或已滚到底）才浮出来，避免首屏挡内容。
-        val lastCardIndex = headerCount + items.size - 1
+        val lastCardIndex = items.size - 1
         val lastCardVisible = gridState.layoutInfo.visibleItemsInfo
             .any { it.index == lastCardIndex }
         if (endHint != null && items.isNotEmpty() && !loadingMore && !loadMoreError && lastCardVisible) {
@@ -375,26 +390,4 @@ internal fun Pill(
     }
 }
 
-@Composable
-internal fun HomeSkeleton() {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(WeftDimen.ScreenPadding),
-    ) {
-        Spacer(Modifier.height(70.dp))
-        Text(
-            text = "WEFT · 首页",
-            style = WeftType.Mono.copy(fontSize = 11.sp, letterSpacing = 2.4.sp),
-            color = WeftColors.Accent,
-        )
-        Spacer(Modifier.height(12.dp))
-        Text("正在连接内容源", style = WeftType.Display, color = WeftColors.TextPrimary)
-        Spacer(Modifier.height(8.dp))
-        Text("正在织入你的片单…", style = WeftType.Body, color = WeftColors.TextSecondary)
-        Spacer(Modifier.height(52.dp))
-        dev.waylon.weft.ui.tv.SkeletonRow()
-        Spacer(Modifier.height(44.dp))
-        dev.waylon.weft.ui.tv.SkeletonRow(wide = true)
-    }
-}
+

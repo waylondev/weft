@@ -308,7 +308,13 @@ fun PlayerScreen(
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.88f)),
             ) {
-                ErrorPane(message = message, onRetry = vm::load)
+                ErrorPane(
+                    message = message,
+                    onRetry = vm::load,
+                    modifier = Modifier.fillMaxSize(),
+                    secondaryText = "返回",
+                    onSecondary = onExit,
+                )
             }
         }
 

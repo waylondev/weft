@@ -569,6 +569,9 @@ class HomeViewModel(
                     hub.active().isEmpty() -> "还没有启用任何内容源（或播单为空）。去「源管理」打开一个，或在「演示源」里先看片。"
                     else -> "内容源暂时没有响应，检查网络后重试。"
                 },
+                // 整页错误时清空源级横幅：ErrorPane 已唯一承接，否则同一轮失败会同时出现
+                // 中央错误卡和左下角「X 没响应」横幅、各带一个重试（真机复现）。
+                failedSources = if (shown.isNotEmpty()) it.failedSources else emptyList(),
             )
         }
     }
