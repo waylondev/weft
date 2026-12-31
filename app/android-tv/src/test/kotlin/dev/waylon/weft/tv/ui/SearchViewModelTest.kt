@@ -607,4 +607,37 @@ class SearchViewModelTest {
         advanceUntilIdle()
         assertEquals("acfun", vm2.state.value.sourceFilter)
     }
+
+    @Test
+    fun `enabling a search source later updates scopes and allows switching without recreating vm`() = runTest(dispatcher) {
+        val store = store()
+        store.load()
+        // 先关掉 peertube，模拟「源管理里默认没开 / 用户刚打开」的前后变化。
+        store.setProviderEnabled("peertube", false)
+
+        val bili = RecordingProvider(id = "bili")
+        val pt = RecordingProvider(id = "peertube")
+        // 与真实 AppModule 一致：hub 的启用集合实时读 store，而不是构造时固定一份。
+        val hub = ProviderHub(listOf(bili, pt), enabledIds = { store.settings.value.enabledProviderIds })
+        val vm = SearchViewModel(hub, store, null)
+        advanceUntilIdle()
+
+        assertEquals(listOf("bili"), vm.state.value.scopes.map { it.id }, "peertube 关闭时不应出现在搜索作用域")
+
+        store.setProviderEnabled("peertube", true)
+        advanceUntilIdle()
+        assertEquals(
+            listOf("bili", "peertube"),
+            vm.state.value.scopes.map { it.id },
+            "源管理新开源后，常驻搜索 VM 无需重建即可搜到它",
+        )
+
+        vm.setScope("peertube")
+        advanceUntilIdle()
+        assertEquals("peertube", vm.state.value.sourceFilter)
+        vm.useKeyword("linux")
+        advanceUntilIdle()
+        assertEquals(1, pt.calls.size, "切到新开源后搜索应只打给它")
+        assertEquals(0, bili.calls.size)
+    }
 }

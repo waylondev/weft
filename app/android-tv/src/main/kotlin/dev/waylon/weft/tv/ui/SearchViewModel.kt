@@ -146,15 +146,21 @@ class SearchViewModel(
      */
     private val appliedFiltersBySource = HashMap<String, SearchFilter>()
 
-    /** 可搜索源：已启用、声明 SEARCH，按源注册顺序。单源搜索、筛选能力与热搜都以它为准。 */
-    private val searchableScopes: List<SearchScopeOption> = hub.active()
+    /**
+     * 可搜索源：已启用、声明 SEARCH，按源注册顺序。单源搜索、筛选能力与热搜都以它为准。
+     *
+     * 刻意每次实时计算而不是 init 快照：源管理里新开/关闭源后，常驻的搜索 VM 必须立刻认到
+     * 新作用域，否则要重启 App 才能搜到刚打开的源，首页全局切站也会被旧列表挡掉。
+     */
+    private fun searchableScopes(): List<SearchScopeOption> = hub.active()
         .filter { Capability.SEARCH in it.capabilities }
         .sortedBy { provider -> sourceOrder.indexOf(provider.id).let { if (it < 0) Int.MAX_VALUE else it } }
         .map { SearchScopeOption(it.id, it.displayName, it is FilterableSearch) }
 
     init {
-        val initialScope = searchableScopes.firstOrNull()?.id.orEmpty()
-        _state.update { it.copy(scopes = searchableScopes, sourceFilter = initialScope) }
+        val initialScopes = searchableScopes()
+        val initialScope = initialScopes.firstOrNull()?.id.orEmpty()
+        _state.update { it.copy(scopes = initialScopes, sourceFilter = initialScope) }
         loadHotFor(initialScope)
         // 当前站点与首页共享、跨会话记忆：首页左上角切站写同一个设置，
         // 两个常驻 VM 通过 store 流互相同步；从未选过（null）时不覆盖默认第一个源。
@@ -163,12 +169,29 @@ class SearchViewModel(
                 .map { it.searchScopeProvider }
                 .distinctUntilChanged()
                 .collect { saved ->
-                    val id = saved?.takeIf { candidate -> searchableScopes.any { it.id == candidate } }
+                    val id = saved?.takeIf { candidate -> searchableScopes().any { it.id == candidate } }
                         ?: return@collect
                     switchScope(id, persist = false)
                 }
         }
+        // 源开关变化（源管理）后实时增减搜索作用域；当前源被关掉时回退第一个可用源，
+        // 避免搜索页一直停在已禁用/不可搜索的源上。
+        viewModelScope.launch {
+            store.settings
+                .map { it.enabledProviderIds }
+                .distinctUntilChanged()
+                .collect { refreshScopes() }
+        }
         refreshSuggestions()
+    }
+
+    /** 重新计算可搜索源列表；当前站点失效时回退第一个可用源并换热搜，不清空已有结果墙。 */
+    private fun refreshScopes() {
+        val latest = searchableScopes()
+        val current = _state.value.sourceFilter
+        val nextFilter = if (latest.any { it.id == current }) current else latest.firstOrNull()?.id.orEmpty()
+        _state.update { it.copy(scopes = latest, sourceFilter = nextFilter) }
+        if (nextFilter != current) loadHotFor(nextFilter)
     }
 
     /**
@@ -188,7 +211,7 @@ class SearchViewModel(
      */
     private fun switchScope(providerId: String, persist: Boolean) {
         if (providerId == _state.value.sourceFilter) return
-        if (searchableScopes.none { it.id == providerId }) return
+        if (searchableScopes().none { it.id == providerId }) return
         Diag.log("search", "setScope -> $providerId persist=$persist")
         // 切站同时切换该源自己的筛选条件：不可筛选源拿到 Default，可筛选源恢复其上次档位。
         val targetFilter = filtersBySource[providerId] ?: SearchFilter.Default
