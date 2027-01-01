@@ -532,6 +532,9 @@ fun HistoryCard(
     modifier: Modifier = Modifier,
     onFocused: (Boolean) -> Unit = {},
     focusIndex: Int? = null,
+    focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    /** 管理模式：右上角换成危险「删除」角标并隐藏「剩余时间」；点击由外部决定为删除。 */
+    manageMode: Boolean = false,
 ) {
     Box(modifier = modifier.width(WeftDimen.WideCardWidth).height(WeftDimen.WideCardHeight)) {
         WideCard(
@@ -540,22 +543,31 @@ fun HistoryCard(
             onFocused = onFocused,
             durationBadge = false,
             focusIndex = focusIndex,
+            focusRequester = focusRequester,
         )
-        val remainingMs = item.durationMs
-            ?.takeIf { it > 0 }
-            ?.let { (it * (1f - (item.progress ?: 0f))).toLong() }
-            ?.takeIf { it > 1_000 }
-        if (remainingMs != null) {
-            val totalSec = remainingMs / 1000
-            val label = if (totalSec >= 3600) {
-                "%d:%02d:%02d".format(totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60)
-            } else {
-                "%d:%02d".format(totalSec / 60, totalSec % 60)
-            }
+        if (manageMode) {
             Badge(
-                text = "剩余 $label",
+                text = "删除",
+                danger = true,
                 modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
             )
+        } else {
+            val remainingMs = item.durationMs
+                ?.takeIf { it > 0 }
+                ?.let { (it * (1f - (item.progress ?: 0f))).toLong() }
+                ?.takeIf { it > 1_000 }
+            if (remainingMs != null) {
+                val totalSec = remainingMs / 1000
+                val label = if (totalSec >= 3600) {
+                    "%d:%02d:%02d".format(totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60)
+                } else {
+                    "%d:%02d".format(totalSec / 60, totalSec % 60)
+                }
+                Badge(
+                    text = "剩余 $label",
+                    modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                )
+            }
         }
     }
 }

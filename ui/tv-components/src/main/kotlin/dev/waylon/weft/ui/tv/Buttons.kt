@@ -5,13 +5,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftMotion
 import dev.waylon.weft.ui.tokens.WeftType
+import kotlinx.coroutines.delay
 
 enum class ButtonTone { Primary, Ghost }
 
@@ -208,18 +216,28 @@ fun KeywordChip(
     maxLines: Int = 1,
     /** 密集网格（分区面板）：横向内边距收一档，窄列里也尽量一行放下五个字。 */
     dense: Boolean = false,
+    /** 管理模式下的删除候选：红色描边 / 图标，与卡片的危险「删除」角标同一语言。 */
+    danger: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(24.dp)
     val chipHeight = if (maxLines > 1) 56.dp else 48.dp
     val active = focused || forceFocused
     val fill by animateColorAsState(
-        targetValue = if (active) WeftColors.AccentDeep else WeftColors.SurfaceHigh,
+        targetValue = when {
+            danger && active -> WeftColors.Danger.copy(alpha = 0.22f)
+            active -> WeftColors.AccentDeep
+            else -> WeftColors.SurfaceHigh
+        },
         animationSpec = WeftMotion.enter(),
         label = "chipFill",
     )
     val outline by animateColorAsState(
-        targetValue = if (active) WeftColors.Accent else WeftColors.OutlineSoft.copy(alpha = 0.22f),
+        targetValue = when {
+            danger -> WeftColors.Danger.copy(alpha = if (active) 1f else 0.45f)
+            active -> WeftColors.Accent
+            else -> WeftColors.OutlineSoft.copy(alpha = 0.22f)
+        },
         animationSpec = WeftMotion.enter(),
         label = "chipOutline",
     )
@@ -230,7 +248,7 @@ fun KeywordChip(
         focusScale = 1.06f,
         glow = false,
         focusRequester = focusRequester,
-        focusBorderColor = WeftColors.Accent,
+        focusBorderColor = if (danger) WeftColors.Danger else WeftColors.Accent,
         forceFocused = forceFocused,
         entryFocus = entryFocus,
         onFocused = { focused = it },
@@ -251,11 +269,16 @@ fun KeywordChip(
             if (leading != null) {
                 leading()
             } else {
-                icon?.let {
+                val chipIcon = if (danger) Icons.Rounded.Delete else icon
+                chipIcon?.let {
                     Icon(
                         imageVector = it,
                         contentDescription = null,
-                        tint = if (active) WeftColors.Accent else WeftColors.TextSecondary,
+                        tint = when {
+                            danger -> WeftColors.Danger
+                            active -> WeftColors.Accent
+                            else -> WeftColors.TextSecondary
+                        },
                         modifier = Modifier.size(17.dp),
                     )
                 }
@@ -270,5 +293,71 @@ fun KeywordChip(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+private const val ARM_AUTO_RESET_MS = 3_000L
+
+/**
+ * 破坏性操作的两步确认：第一次按只进入「再按一次确认」状态，3 秒内再按才执行。
+ *
+ * 电视上没有鼠标右键 / 弹窗焦点陷阱，原生 AlertDialog 还要额外处理遥控器焦点链；
+ * 同一个按钮原地变文案，焦点不移动，确认成本最低，也不会误清。
+ */
+@Composable
+fun ArmableButton(
+    text: String,
+    armedText: String,
+    onConfirm: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var armed by remember { mutableStateOf(false) }
+    LaunchedEffect(armed) {
+        if (armed) {
+            delay(ARM_AUTO_RESET_MS)
+            armed = false
+        }
+    }
+    WeftButton(
+        text = if (armed) armedText else text,
+        icon = Icons.Rounded.Delete,
+        tone = if (armed) ButtonTone.Primary else ButtonTone.Ghost,
+        modifier = modifier,
+        onClick = {
+            if (armed) {
+                armed = false
+                onConfirm()
+            } else {
+                armed = true
+            }
+        },
+    )
+}
+
+/**
+ * 区块标题行右侧统一的「清空（两步确认）+ 管理 / 完成」操作组。
+ * 收藏 / 缓存 / 观看记录 / 最近搜索等所有可管理列表共用，保证交互与间距一致。
+ */
+@Composable
+fun SectionManageActions(
+    clearText: String,
+    armedText: String,
+    onClear: () -> Unit,
+    managing: Boolean,
+    onToggleManage: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        ArmableButton(text = clearText, armedText = armedText, onConfirm = onClear)
+        WeftButton(
+            text = if (managing) "完成" else "管理",
+            icon = if (managing) Icons.Rounded.Check else Icons.Rounded.Edit,
+            tone = if (managing) ButtonTone.Primary else ButtonTone.Ghost,
+            onClick = onToggleManage,
+        )
     }
 }

@@ -1,5 +1,6 @@
 package dev.waylon.weft.tv.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,11 @@ import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -36,11 +42,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftType
-import dev.waylon.weft.ui.tv.ButtonTone
 import dev.waylon.weft.ui.tv.EmptyPane
 import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.KeywordChip
-import dev.waylon.weft.ui.tv.WeftButton
+import dev.waylon.weft.ui.tv.SectionManageActions
+import dev.waylon.weft.ui.tv.rememberDeleteFocus
 
 /**
  * 搜索空态发现区：只放两类「不用打字」的词入口——最近搜索 + 当前站热搜榜。
@@ -59,6 +65,7 @@ internal fun DiscoveryPane(
     hotLoading: Boolean,
     onPick: (String) -> Unit,
     onClearRecent: () -> Unit,
+    onRemoveRecent: (String) -> Unit,
     recentFocus: FocusRequester,
     hotFocus: FocusRequester,
     onUpToInput: () -> Unit,
@@ -71,6 +78,17 @@ internal fun DiscoveryPane(
         return
     }
 
+    // 最近搜索管理：与收藏 / 缓存 / 历史同一套「管理 → 点词删除」，清空仍走两步确认。
+    var managing by remember { mutableStateOf(false) }
+    val deleteFocus = rememberDeleteFocus(recent, { it }) { index, _ ->
+        // 第一个词同时是进页面的焦点锚点，复用外部 recentFocus，避免两个 requester 抢同一节点。
+        if (index == 0) recentFocus else null
+    }
+    BackHandler(enabled = managing) { managing = false }
+    LaunchedEffect(recent.isEmpty()) {
+        if (recent.isEmpty()) managing = false
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -78,10 +96,20 @@ internal fun DiscoveryPane(
     ) {
         if (recent.isNotEmpty()) {
             DiscoveryHeader(title = "最近搜索") {
-                WeftButton(
-                    text = "清空",
-                    onClick = onClearRecent,
-                    tone = ButtonTone.Ghost,
+                SectionManageActions(
+                    clearText = "清空",
+                    armedText = "再按一次确认清空",
+                    onClear = onClearRecent,
+                    managing = managing,
+                    onToggleManage = { managing = !managing },
+                )
+            }
+            if (managing) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "按确认键删除",
+                    style = WeftType.Body,
+                    color = WeftColors.TextSecondary,
                 )
             }
             Spacer(Modifier.height(14.dp))
@@ -93,8 +121,16 @@ internal fun DiscoveryPane(
                     KeywordChip(
                         text = keyword,
                         icon = Icons.Rounded.History,
-                        onClick = { onPick(keyword) },
-                        focusRequester = if (index == 0) recentFocus else null,
+                        danger = managing,
+                        onClick = {
+                            if (managing) {
+                                deleteFocus.requestRestore(index)
+                                onRemoveRecent(keyword)
+                            } else {
+                                onPick(keyword)
+                            }
+                        },
+                        focusRequester = deleteFocus.requesters[keyword],
                         modifier = if (index == 0) Modifier.upToInput(onUpToInput) else Modifier,
                     )
                 }

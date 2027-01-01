@@ -90,6 +90,14 @@ class MineViewModel(
         }
     }
 
+    /** 只清失败 / 不支持 / 已取消条目（含残留分片目录），保留已完成与下载中。 */
+    fun clearFailedDownloads() {
+        OfflineDownloads.clearFailed()
+        viewModelScope.launch {
+            _downloadBytes.value = withContext(Dispatchers.IO) { OfflineDownloads.usedBytes() }
+        }
+    }
+
     init {
         viewModelScope.launch { store.load() }
         viewModelScope.launch {

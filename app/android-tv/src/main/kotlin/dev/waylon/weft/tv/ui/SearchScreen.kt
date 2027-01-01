@@ -653,6 +653,7 @@ fun SearchScreen(
                     hotLoading = state.hotLoading,
                     onPick = vm::useKeyword,
                     onClearRecent = vm::clearRecent,
+                    onRemoveRecent = vm::removeRecent,
                     recentFocus = recentRequester,
                     hotFocus = hotRequester,
                     onUpToInput = focusInput,

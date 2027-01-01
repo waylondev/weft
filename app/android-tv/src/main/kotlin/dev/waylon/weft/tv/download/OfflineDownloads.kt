@@ -204,6 +204,25 @@ object OfflineDownloads {
         Diag.log(TAG, "清空全部缓存 ${keys.size} 条")
     }
 
+    /**
+     * 只清理失败条目（含「不支持离线」的 HLS/DASH 与用户取消）：它们没有可播放的本地文件、
+     * 重试也多半不会成功，用户不必为删掉这些异常项而清空全部已完成缓存。
+     * 不碰排队 / 下载中 / 已完成；返回删除条数。
+     */
+    fun clearFailed(): Int {
+        val failed = _items.value.filter { it.state == DownloadEntry.FAILED }
+        if (failed.isEmpty()) return 0
+        val keys = failed.map { it.key }.toSet()
+        synchronized(cancelled) { keys.forEach { cancelled += it } }
+        failed.forEach { entry -> runCatching { dirOf(entry).deleteRecursively() } }
+        synchronized(itemLock) {
+            _items.value = _items.value.filterNot { it.key in keys }
+            persist()
+        }
+        Diag.log(TAG, "清理失败/不支持缓存 ${failed.size} 条")
+        return failed.size
+    }
+
     private fun enqueueExisting(key: String) {
         synchronized(queue) {
             if (!queue.contains(key)) queue.addLast(key)

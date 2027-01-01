@@ -1,5 +1,6 @@
 package dev.waylon.weft.tv.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -28,10 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
@@ -61,13 +59,14 @@ import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
-import dev.waylon.weft.ui.tv.ButtonTone
+import dev.waylon.weft.ui.tv.ArmableButton
 import dev.waylon.weft.ui.tv.FocusableSurface
 import dev.waylon.weft.ui.tv.InlineHint
 import dev.waylon.weft.ui.tv.PosterCard
-import dev.waylon.weft.ui.tv.WeftButton
+import dev.waylon.weft.ui.tv.SectionManageActions
 import dev.waylon.weft.ui.tv.HistoryCard
 import dev.waylon.weft.ui.tv.KeywordChip
+import dev.waylon.weft.ui.tv.rememberDeleteFocus
 import dev.waylon.weft.tv.download.DownloadEntry
 import dev.waylon.weft.tv.download.formatBytes
 
@@ -87,19 +86,29 @@ fun MineScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
     val downloadBytes by vm.downloadBytes.collectAsStateWithLifecycle()
+    val failedDownloads = downloads.filter { it.state == DownloadEntry.FAILED }
 
-    // 收藏管理：管理模式下按确认键即删除；来源筛选只作用于本机收藏这一屏。
+    // 三个板块各自的管理模式：进入后卡片标「删除」，按确认键单删；批量清空仍走两步确认。
     var managing by remember { mutableStateOf(false) }
+    var cacheManaging by remember { mutableStateOf(false) }
+    var historyManaging by remember { mutableStateOf(false) }
     var sourceFilter by remember { mutableStateOf<String?>(null) }
     val visibleFavorites = remember(state.favorites, sourceFilter) {
         if (sourceFilter == null) state.favorites
         else state.favorites.filter { it.id.providerId == sourceFilter }
     }
     // 删除后焦点落到同位置的下一张：原卡从树里移除时，Compose 不会自动做空间导航。
-    val cardRequesters = remember(visibleFavorites) {
-        visibleFavorites.associate { it.id.toString() to FocusRequester() }
+    val favoriteFocus = rememberDeleteFocus(visibleFavorites, keyOf = { it.id.toString() })
+    val cacheFocus = rememberDeleteFocus(downloads, keyOf = { it.key })
+    val historyFocus = rememberDeleteFocus(state.history, keyOf = { it.id.toString() })
+
+    // 管理模式下返回键先退出管理，而不是直接离开「我的」页。
+    BackHandler(enabled = managing || cacheManaging || historyManaging) {
+        managing = false
+        cacheManaging = false
+        historyManaging = false
     }
-    var pendingRestoreIndex by remember { mutableStateOf<Int?>(null) }
+
     // 缓存卡点击的就地反馈：下载中点击不跳转（避免误以为在看缓存），失败点击重试。
     // 纯瞬时提示，3 秒自动消失，不进 ViewModel。
     var cacheHint by remember { mutableStateOf<String?>(null) }
@@ -109,20 +118,18 @@ fun MineScreen(
             cacheHint = null
         }
     }
-    LaunchedEffect(visibleFavorites.size) {
-        val index = pendingRestoreIndex ?: return@LaunchedEffect
-        pendingRestoreIndex = null
-        if (visibleFavorites.isEmpty()) return@LaunchedEffect
-        val target = visibleFavorites[index.coerceAtMost(visibleFavorites.lastIndex)]
-        delay(120)
-        runCatching { cardRequesters[target.id.toString()]?.requestFocus() }
-    }
     // 收藏删空时退出管理模式并复位筛选，避免下次进来还停在删除态。
     LaunchedEffect(state.favorites.isEmpty()) {
         if (state.favorites.isEmpty()) {
             managing = false
             sourceFilter = null
         }
+    }
+    LaunchedEffect(downloads.isEmpty()) {
+        if (downloads.isEmpty()) cacheManaging = false
+    }
+    LaunchedEffect(state.history.isEmpty()) {
+        if (state.history.isEmpty()) historyManaging = false
     }
 
     LaunchedEffect(reselectTick) {
@@ -176,17 +183,12 @@ fun MineScreen(
             Text("收藏 · ${state.favorites.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
             Spacer(Modifier.width(20.dp))
             if (state.favorites.isNotEmpty()) {
-                ArmableButton(
-                    text = "清空收藏",
+                SectionManageActions(
+                    clearText = "清空收藏",
                     armedText = "再按一次确认清空",
-                    onConfirm = vm::clearFavorites,
-                )
-                Spacer(Modifier.width(10.dp))
-                WeftButton(
-                    text = if (managing) "完成" else "管理",
-                    icon = if (managing) Icons.Rounded.Check else Icons.Rounded.Edit,
-                    tone = if (managing) ButtonTone.Primary else ButtonTone.Ghost,
-                    onClick = { managing = !managing },
+                    onClear = vm::clearFavorites,
+                    managing = managing,
+                    onToggleManage = { managing = !managing },
                 )
             }
         }
@@ -248,13 +250,14 @@ fun MineScreen(
                                     PosterCard(
                                         item = if (managing) item.copy(badge = "删除") else item,
                                         badgeDanger = managing,
-                                        focusRequester = cardRequesters[item.id.toString()],
+                                        focusRequester = favoriteFocus.requesters[item.id.toString()],
                                         width = cellWidth,
                                         coverHeight = coverHeight,
                                         onClick = {
                                             if (managing) {
-                                                pendingRestoreIndex =
-                                                    visibleFavorites.indexOfFirst { it.id == item.id }
+                                                favoriteFocus.requestRestore(
+                                                    visibleFavorites.indexOfFirst { it.id == item.id },
+                                                )
                                                 vm.removeFavorite(item)
                                             } else {
                                                 onOpen(item)
@@ -278,24 +281,61 @@ fun MineScreen(
             }
             if (downloads.isNotEmpty()) {
                 Spacer(Modifier.width(20.dp))
-                ArmableButton(
-                    text = "清空缓存",
+                SectionManageActions(
+                    clearText = "清空缓存",
                     armedText = "再按一次确认清空",
-                    onConfirm = vm::clearAllDownloads,
+                    onClear = vm::clearAllDownloads,
+                    managing = cacheManaging,
+                    onToggleManage = { cacheManaging = !cacheManaging },
                 )
             }
         }
-        cacheHint?.let { hint ->
+        if (cacheManaging || cacheHint != null || failedDownloads.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.Info,
-                    contentDescription = null,
-                    tint = WeftColors.Accent,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(hint, style = WeftType.Body, color = WeftColors.TextSecondary)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (cacheManaging) {
+                        Text(
+                            "按确认键删除；下载中删除会停止并清理",
+                            style = WeftType.Body,
+                            color = WeftColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        cacheHint?.let { hint ->
+                            Icon(
+                                imageVector = Icons.Rounded.Info,
+                                contentDescription = null,
+                                tint = WeftColors.Accent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                hint,
+                                style = WeftType.Body,
+                                color = WeftColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (failedDownloads.isNotEmpty()) {
+                    Spacer(Modifier.width(12.dp))
+                    ArmableButton(
+                        text = "清理失败/不支持 ${failedDownloads.size} 项",
+                        armedText = "再按一次确认清理",
+                        onConfirm = vm::clearFailedDownloads,
+                    )
+                }
             }
         }
         Spacer(Modifier.height(14.dp))
@@ -315,15 +355,22 @@ fun MineScreen(
                     downloads.chunked(columns).forEach { rowItems ->
                         Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                             rowItems.forEach { entry ->
+                                val cardItem = entry.toCardItem()
                                 PosterCard(
-                                    item = entry.toCardItem(),
+                                    item = if (cacheManaging) cardItem.copy(badge = "删除") else cardItem,
                                     width = cellWidth,
                                     coverHeight = coverHeight,
-                                    badgeDanger = entry.state == DownloadEntry.FAILED,
+                                    badgeDanger = cacheManaging || entry.state == DownloadEntry.FAILED,
+                                    focusRequester = cacheFocus.requesters[entry.key],
                                     onClick = {
-                                        when (entry.state) {
+                                        if (cacheManaging) {
+                                            cacheFocus.requestRestore(
+                                                downloads.indexOfFirst { it.key == entry.key },
+                                            )
+                                            vm.removeDownload(entry)
+                                        } else when (entry.state) {
                                             // 只有完整下完的卡片才进播放页走本地文件。
-                                            DownloadEntry.DONE -> onResume(entry.toCardItem())
+                                            DownloadEntry.DONE -> onResume(cardItem)
                                             DownloadEntry.FAILED -> {
                                                 if (entry.unsupported) {
                                                     cacheHint = entry.error
@@ -355,12 +402,18 @@ fun MineScreen(
             Text("观看记录 · ${state.history.size}", style = WeftType.Title, color = WeftColors.TextPrimary)
             Spacer(Modifier.width(20.dp))
             if (state.history.isNotEmpty()) {
-                ArmableButton(
-                    text = "清空记录",
+                SectionManageActions(
+                    clearText = "清空记录",
                     armedText = "再按一次确认清空",
-                    onConfirm = vm::clearHistory,
+                    onClear = vm::clearHistory,
+                    managing = historyManaging,
+                    onToggleManage = { historyManaging = !historyManaging },
                 )
             }
+        }
+        if (historyManaging && state.history.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Text("按确认键删除", style = WeftType.Body, color = WeftColors.TextSecondary)
         }
         Spacer(Modifier.height(14.dp))
         if (state.history.isEmpty()) {
@@ -379,7 +432,21 @@ fun MineScreen(
                     state.history.chunked(perRow).forEach { rowItems ->
                         Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                             rowItems.forEach { item ->
-                                HistoryCard(item = item, onClick = { onResume(item) })
+                                HistoryCard(
+                                    item = item,
+                                    manageMode = historyManaging,
+                                    focusRequester = historyFocus.requesters[item.id.toString()],
+                                    onClick = {
+                                        if (historyManaging) {
+                                            historyFocus.requestRestore(
+                                                state.history.indexOfFirst { it.id == item.id },
+                                            )
+                                            vm.removeHistory(item)
+                                        } else {
+                                            onResume(item)
+                                        }
+                                    },
+                                )
                             }
                         }
                     }
@@ -415,42 +482,6 @@ private fun DownloadEntry.toCardItem(): MediaItem = MediaItem(
         else -> "缓存中"
     },
 )
-
-/**
- * 破坏性操作的两步确认：第一次按只进入「再按一次确认」状态，3 秒内再按才执行。
- *
- * 电视上没有鼠标右键/弹窗焦点陷阱，原生 AlertDialog 还要额外处理遥控器焦点链；
- * 同一个按钮原地变文案，焦点不移动，确认成本最低，也不会误清。
- */
-@Composable
-private fun ArmableButton(
-    text: String,
-    armedText: String,
-    onConfirm: () -> Unit,
-) {
-    var armed by remember { mutableStateOf(false) }
-    LaunchedEffect(armed) {
-        if (armed) {
-            delay(ARM_AUTO_RESET_MS)
-            armed = false
-        }
-    }
-    WeftButton(
-        text = if (armed) armedText else text,
-        icon = Icons.Rounded.Delete,
-        tone = if (armed) ButtonTone.Primary else ButtonTone.Ghost,
-        onClick = {
-            if (armed) {
-                armed = false
-                onConfirm()
-            } else {
-                armed = true
-            }
-        },
-    )
-}
-
-private const val ARM_AUTO_RESET_MS = 3_000L
 
 /**
  * 顶部账号行：头像即登录入口。
