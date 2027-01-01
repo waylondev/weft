@@ -5,6 +5,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -349,6 +351,7 @@ internal fun SwitchStatusTrailing(
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun ProviderRow(
     id: String,
     name: String,
@@ -393,8 +396,13 @@ private fun ProviderRow(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    capabilities.take(5).forEach { capability ->
+                // 能力可能超过一行（如 B站有 6 个）：自动换行完整展示，不能 take(5) 截掉「评论」。
+                // MetaChip 是纯展示、不参与遥控器焦点，FlowRow 换行不会出现方向键找不到邻居的问题。
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    capabilities.forEach { capability ->
                         MetaChip(CAPABILITY_LABEL[capability.name] ?: capability.name)
                     }
                 }

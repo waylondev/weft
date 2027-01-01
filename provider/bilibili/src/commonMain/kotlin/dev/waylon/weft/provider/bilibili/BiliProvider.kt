@@ -359,10 +359,11 @@ class BiliProvider(
         if (keyword.isEmpty()) return FeedPage(emptyList())
         // 失败必须冒出去：以前这里 runCatching 吞成空列表，被风控/断网时界面说
         // 「没有找到这部片子」，用户以为片库里真的没有（真机实测：响应里只有 v_voucher）。
-        val videos = api.search(keyword, page)
+        val result = api.searchPage(keyword, page)
         return FeedPage(
-            items = videos.map(::toItem),
-            nextPage = if (videos.isNotEmpty()) page + 1 else null,
+            items = result.videos.map(::toItem),
+            // 优先用服务端 numPages 判底：少页排序（如 order=click 只有 1 页）不再多探一次空页。
+            nextPage = BiliSearchPaging.nextPage(page, result.numPages, result.videos.size),
         )
     }
 
@@ -373,10 +374,10 @@ class BiliProvider(
     override suspend fun search(query: String, page: Int, filter: SearchFilter): FeedPage {
         val keyword = query.trim()
         if (keyword.isEmpty()) return FeedPage(emptyList())
-        val videos = api.search(keyword, page, filter)
+        val result = api.searchPage(keyword, page, filter)
         return FeedPage(
-            items = videos.map(::toItem),
-            nextPage = if (videos.isNotEmpty()) page + 1 else null,
+            items = result.videos.map(::toItem),
+            nextPage = BiliSearchPaging.nextPage(page, result.numPages, result.videos.size),
         )
     }
 

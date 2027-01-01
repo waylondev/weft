@@ -124,33 +124,53 @@ internal fun BottomBar(
             Spacer(Modifier.height(8.dp))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = formatTime(positionMs),
-                style = WeftType.Mono.copy(fontSize = 14.sp),
-                color = Color.White.copy(alpha = 0.92f),
-                maxLines = 1,
-                softWrap = false,
-            )
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 18.dp),
-            ) {
-                ProgressBar(
-                    positionMs = positionMs,
-                    durationMs = durationMs,
-                    bufferedMs = bufferedMs,
-                    live = live,
-                    onSeek = onSeek,
+            if (live) {
+                // 直播没有可拖动的时间轴：不显示走动的已播时间、进度填充与拖动圆点，
+                // 只保留右侧 LIVE 标识，避免用户误以为能快进或拖动进度。
+                Spacer(Modifier.weight(1f))
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(WeftColors.Danger),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "直播",
+                    style = WeftType.Mono.copy(fontSize = 14.sp),
+                    color = WeftColors.Danger,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            } else {
+                Text(
+                    text = formatTime(positionMs),
+                    style = WeftType.Mono.copy(fontSize = 14.sp),
+                    color = Color.White.copy(alpha = 0.92f),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 18.dp),
+                ) {
+                    ProgressBar(
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        bufferedMs = bufferedMs,
+                        live = live,
+                        onSeek = onSeek,
+                    )
+                }
+                Text(
+                    text = formatTime(durationMs),
+                    style = WeftType.Mono.copy(fontSize = 14.sp),
+                    color = Color.White.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
-            Text(
-                text = if (live) "直播" else formatTime(durationMs),
-                style = WeftType.Mono.copy(fontSize = 14.sp),
-                color = if (live) WeftColors.Danger else Color.White.copy(alpha = 0.72f),
-                maxLines = 1,
-                softWrap = false,
-            )
         }
         Spacer(Modifier.height(8.dp))
         Row(

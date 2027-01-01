@@ -124,6 +124,41 @@ internal data class BiliStream(
  * 取流走 `fnval=1` 的 progressive MP4（durl），因为电视端不引入 DASH 合并的复杂度；
  * 无登录态下最高 720P，这是平台侧限制，不造假。
  */
+/**
+ * 搜索一页结果与服务端总页数。[numPages] 为 null 表示响应未带总页数，
+ * 上层回退到「满页才续页」的启发式。
+ */
+internal data class BiliSearchPage(
+    val videos: List<BiliVideo>,
+    val numPages: Int?,
+)
+
+/**
+ * B站搜索分页的纯决策（便于单测）：优先信任服务端 [numPages]；
+ * 缺失时只有本页取满 [DEFAULT_PAGE_SIZE] 才试探下一页，短页 / 空页立即到底。
+ *
+ * 不能用「本页非空就给下一页」：少页排序（如 `order=click` 只召回 9 条、`numPages=1`）
+ * 会在末页多发一次请求，而末页返回的 `code=0` 空体又被当成软风控重试，最终在列表尾部
+ * 误报「加载失败，点此重试」。
+ */
+internal object BiliSearchPaging {
+    const val DEFAULT_PAGE_SIZE = 20
+
+    fun nextPage(
+        current: Int,
+        numPages: Int?,
+        returned: Int,
+        pageSize: Int = DEFAULT_PAGE_SIZE,
+    ): Int? {
+        if (returned <= 0) return null
+        if (numPages != null && numPages > 0) {
+            return if (current < numPages) current + 1 else null
+        }
+        val size = pageSize.takeIf { it > 0 } ?: DEFAULT_PAGE_SIZE
+        return if (returned >= size) current + 1 else null
+    }
+}
+
 internal class BiliApi(private val http: WeftHttp) {
 
     private val log = co.touchlab.kermit.Logger.withTag("WeftAuth")
@@ -295,7 +330,18 @@ internal class BiliApi(private val http: WeftHttp) {
         return list.mapNotNull { (it as? JsonObject)?.let(::videoFrom) }.take(ps)
     }
 
-    suspend fun search(keyword: String, page: Int, filter: SearchFilter = SearchFilter.Default): List<BiliVideo> {
+    suspend fun search(keyword: String, page: Int, filter: SearchFilter = SearchFilter.Default): List<BiliVideo> =
+        searchPage(keyword, page, filter).videos
+
+    /**
+     * 搜索一页，额外透出服务端总页数 [BiliSearchPage.numPages]，供上层决定是否还有下一页。
+     * 重试 / 风控语义与 [search] 完全一致，只是把分页元信息一并带回。
+     */
+    suspend fun searchPage(
+        keyword: String,
+        page: Int,
+        filter: SearchFilter = SearchFilter.Default,
+    ): BiliSearchPage {
         val extra = BiliSearchParams.extraParams(filter)
         // B 站搜索对连续切排序/翻页很敏感，登录态也会间歇回 -412（HTTP 200 里的业务码）。
         // 这类"频率风控"等一小会儿、换新 wts 再试一次往往就过；只重试限流，不放大其它错误。
@@ -310,7 +356,7 @@ internal class BiliApi(private val http: WeftHttp) {
                     "search k=$keyword p=$page attempt=${attempt + 1} len=${body.length} " +
                         "soft=${softBlockedBody(body)} hasResult=${body.contains("\"result\"")} body=${body.take(180)}"
                 }
-                return parseVideoList(body, "data.result", strictMissing = true)
+                return parseSearchResponse(body, page)
             } catch (e: ProviderError.RateLimited) {
                 lastRisk = e
                 if (attempt < SEARCH_MAX_ATTEMPTS - 1) {
@@ -1356,6 +1402,40 @@ internal class BiliApi(private val http: WeftHttp) {
             return emptyList()
         }
         return list.mapNotNull { element -> (element as? JsonObject)?.let { videoFrom(it, keep) } }
+    }
+
+    /**
+     * 搜索响应解析：除视频列表外读出 `data.numPages`（服务端总页数）。
+     *
+     * 「末页空体」和「软风控」必须分开：
+     * - 首页（[page] = 1）`code=0` 却缺 `data` / `result`、且无 `v_voucher`：多为软风控或接口降级，
+     *   抛 [ProviderError.RateLimited] 走退避重试，不能说成「这组词没结果」；
+     * - 续页（[page] > 1）同样缺字段：墙上已有数据，更可能是翻到末页后服务端回的空降级体，
+     *   按空末页收尾（不重试、不在列表尾部显示「加载失败」）。真正的风控 `-412`（code!=0）与
+     *   `v_voucher` 凭证在任何页都照常抛出，由上层保留已加载内容并给尾部重试。
+     */
+    private fun parseSearchResponse(body: String, page: Int): BiliSearchPage {
+        val root = root(body)
+        val code = root.int("code") ?: -1
+        if (code != 0) throw codeError(code, root.string("message").orEmpty())
+        val data = root["data"] as? JsonObject
+        val numPages = data?.int("numPages")?.takeIf { it > 0 }
+        val result = data?.get("result") as? JsonArray
+        if (result == null) {
+            if (data?.string("v_voucher") != null) {
+                throw ProviderError.RateLimited(message = "B 站只回了校验凭证、没给搜索结果")
+            }
+            if (page <= 1) {
+                val missing = if (data == null) "data" else "result 数组"
+                throw ProviderError.RateLimited(message = "搜索响应缺少 $missing（疑似软风控或接口降级）")
+            }
+            log.w { "search p$page 续页缺少 result，按末页处理: ${body.take(160)}" }
+            return BiliSearchPage(emptyList(), numPages)
+        }
+        val videos = result.mapNotNull { element ->
+            (element as? JsonObject)?.let { videoFrom(it) }
+        }
+        return BiliSearchPage(videos, numPages)
     }
 
     /**
