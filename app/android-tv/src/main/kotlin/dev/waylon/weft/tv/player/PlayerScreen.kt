@@ -58,6 +58,24 @@ import kotlinx.coroutines.delay
  * - [rememberPlayerGestures]：手机上的点、双击、横划、竖划、长按
  * - [PlayerOverlays] / [PlayerSurface]：HUD、结束落点、弹幕层、视频表面
  */
+/**
+ * 播放器重建键，必须包含「当前正在播哪一条流」。
+ *
+ * 只放 (index, attempt, loading) 时，直播换台的新 VM 若命中本地 M3U 缓存、resolve 极快，
+ * loading 的 true→false 可能在首帧组合前就被合并，换台前后三元组完全相同，
+ * [PlayerEngine] 的 `DisposableEffect(restartKey)` 不会重建 ExoPlayer——表现为标题/HUD
+ * 已切到新频道，画面仍是上一台。把频道/分集 id 与实际流地址放进 key，任何换台、
+ * 换候选、重试都必定释放旧播放器并按新地址起播。
+ */
+internal fun playerRestartKey(
+    mediaId: String,
+    episodeId: String?,
+    index: Int,
+    attempt: Int,
+    loading: Boolean,
+    candidateUrl: String?,
+): List<Any?> = listOf(mediaId, episodeId, candidateUrl, index, attempt, loading)
+
 @Composable
 fun PlayerScreen(
     request: PlayerRequest,
@@ -116,7 +134,14 @@ fun PlayerScreen(
         startPositionMs = state.startPositionMs,
         isLive = state.isLive,
         title = request.title,
-        restartKey = Triple(state.index, state.attempt, state.loading),
+        restartKey = playerRestartKey(
+            mediaId = request.mediaId.value,
+            episodeId = request.episodeId,
+            index = state.index,
+            attempt = state.attempt,
+            loading = state.loading,
+            candidateUrl = state.candidate?.url,
+        ),
         endedState = { page.ended },
         onPlayer = { exo -> page.attachPlayer(exo) },
         onTick = page::onTick,

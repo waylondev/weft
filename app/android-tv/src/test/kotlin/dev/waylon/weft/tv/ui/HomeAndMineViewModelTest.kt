@@ -32,6 +32,7 @@ import org.junit.Before
 import org.junit.Test
 import kotlin.random.Random
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -65,6 +66,9 @@ class HomeAndMineViewModelTest {
         /** home() 实际请求次数：用于断言“关闭源后不得被重新拉起”。 */
         var homeCalls = 0
 
+        /** 续页请求次数：整页型源 hasMore=false，滚到底也不该调 sectionPage。 */
+        var sectionPageCalls = 0
+
         /** 非 null 时 home() 挂在该闸门上，用于构造“加载途中被关闭”的竞态。 */
         var gate: CompletableDeferred<List<FeedSection>>? = null
 
@@ -76,6 +80,11 @@ class HomeAndMineViewModelTest {
             // 而不是被当成未知异常；普通 IllegalStateException 不代表用户能看懂的网络故障。
             if (fail) throw ProviderError.Network("network down")
             return sections
+        }
+
+        override suspend fun sectionPage(sectionKey: String, page: Int): FeedPage {
+            sectionPageCalls++
+            return FeedPage(emptyList())
         }
 
         override suspend fun search(query: String, page: Int): FeedPage = FeedPage(emptyList())
@@ -92,6 +101,10 @@ class HomeAndMineViewModelTest {
     private class CatalogProvider(
         private val keys: List<Pair<String, String>>,
         private val perSection: Int = 3,
+        /** 这些本地分区 key 的首屏直接抛网络错误，用于构造分区失败。 */
+        private val failKeys: Set<String> = emptySet(),
+        /** 非 null 时 section() 挂在该闸门上，由测试决定何时返回（构造切源后的晚到结果）。 */
+        private val sectionGate: CompletableDeferred<Result<FeedPage?>>? = null,
     ) : VideoProvider {
         override val id: String = "cat"
         override val displayName: String = "分类源"
@@ -106,6 +119,8 @@ class HomeAndMineViewModelTest {
 
         override suspend fun section(key: String, page: Int): FeedPage? {
             fetched += "$key#$page"
+            sectionGate?.let { return it.await().getOrThrow() }
+            if (key in failKeys) throw ProviderError.Network("network down")
             val items = (1..perSection).map {
                 MediaItem(MediaId("cat", "$key-$it"), "$key 第 $it 条")
             }
@@ -194,8 +209,13 @@ class HomeAndMineViewModelTest {
         // 全局 sections 还保留目录型源缓存；当前源分组只应是 home() 返回的两区，key 带源前缀。
         val homeKeys = switched.sections.filter { it.providerId == "peertube" }.map { it.key }
         assertEquals(listOf("peertube/trending", "peertube/recent"), homeKeys)
-        assertTrue(switched.endedKeys.contains("peertube/trending"))
-        assertTrue(switched.endedKeys.contains("peertube/recent"), "home 一次性内容没有续页，应标记到底")
+        // 一次性入口网格不是可翻页内容流：不弹「已经到底了」。hasMore=false 仍在内部阻止续页请求。
+        assertTrue(
+            switched.endedKeys.none { it.startsWith("peertube/") },
+            "整页型 home 源不应出现在到底提示集合：${switched.endedKeys}",
+        )
+        viewModel.loadMore("peertube/trending")
+        assertEquals(0, home.sectionPageCalls, "home 源没有续页接口，滚到底不得请求 sectionPage")
 
         // 切回目录型源：走 section() 分页；CatalogProvider.home() 被调用会直接抛错，等于守护。
         viewModel.selectProvider("cat")
@@ -385,6 +405,81 @@ class HomeAndMineViewModelTest {
         advanceUntilIdle()
         assertEquals(2, provider.fetched.size)
     }
+
+    @Test
+    fun `late failure of previous catalog source does not leak health bar into home source`() =
+        runTest(dispatcher) {
+            val store = store()
+            store.load()
+            // 目录型源 cat 的首屏请求挂起（模拟 PeerTube 慢响应）；整页型播单本地立即出卡。
+            val gate = CompletableDeferred<Result<FeedPage?>>()
+            val catalog = CatalogProvider(listOf("recommend" to "推荐"), sectionGate = gate)
+            val playlist = FakeProvider(id = "playlist", sections = listOf(section("playlists", 1)))
+            val hub = ProviderHub(listOf(catalog, playlist), enabledIds = { setOf("cat", "playlist") })
+            val viewModel = HomeViewModel(hub, store)
+
+            // 初始停在第一个源 cat，其首屏请求挂在闸门上。
+            viewModel.refresh()
+            advanceUntilIdle()
+            assertEquals("cat", viewModel.state.value.activeProvider)
+
+            // 用户切到「我的播单」：本地 home() 立即成功，墙上是播单入口卡。
+            viewModel.selectProvider("playlist")
+            advanceUntilIdle()
+            val onPlaylist = viewModel.state.value
+            assertEquals("playlist", onPlaylist.activeProvider)
+            assertTrue(onPlaylist.sections.any { it.providerId == "playlist" })
+            assertNull(onPlaylist.wallFailure)
+            assertTrue(onPlaylist.failedSources.isEmpty())
+
+            // 旧源 cat 的失败此刻才晚到：不得把源健康行 / 墙错误写到播单页（真机截图 bug）。
+            gate.complete(Result.failure(ProviderError.Network("network down")))
+            advanceUntilIdle()
+
+            val after = viewModel.state.value
+            assertEquals("playlist", after.activeProvider)
+            assertTrue(
+                after.failedSources.isEmpty(),
+                "旧源失败不得串到新源健康行：${after.failedSources}",
+            )
+            assertNull(after.wallFailure, "新源已有内容时，旧源失败不得覆盖当前墙错误态")
+            assertTrue(
+                after.sections.any { it.providerId == "playlist" },
+                "播单入口卡应保持显示",
+            )
+        }
+
+    @Test
+    fun `switching to a cached section clears stale source health bar and failure`() =
+        runTest(dispatcher) {
+            // recommend 成功、popular 失败：先在 popular 留下源健康行与墙错误，再切回已缓存的 recommend。
+            val provider = CatalogProvider(
+                listOf("recommend" to "推荐", "popular" to "热门"),
+                failKeys = setOf("popular"),
+            )
+            val hub = ProviderHub(listOf(provider), enabledIds = { setOf("cat") })
+            val viewModel = HomeViewModel(hub, store())
+
+            viewModel.refresh()
+            advanceUntilIdle()
+            assertTrue(viewModel.state.value.sections.any { it.key == "cat/recommend" })
+
+            viewModel.selectHotKey("cat/popular")
+            advanceUntilIdle()
+            assertTrue(viewModel.state.value.failedSources.isNotEmpty(), "前置：popular 失败应记录源健康行")
+            assertNotNull(viewModel.state.value.wallFailure)
+
+            viewModel.selectHotKey("cat/recommend")
+            advanceUntilIdle()
+
+            val state = viewModel.state.value
+            assertTrue(state.failedSources.isEmpty(), "切回成功分区后旧健康行必须清除")
+            assertNull(state.wallFailure, "切回成功分区后旧墙错误必须清除")
+            assertTrue(
+                state.sections.any { it.key == "cat/recommend" && it.items.isNotEmpty() },
+                "已缓存的 recommend 内容应仍在",
+            )
+        }
 
     @Test
     fun `history does not rescue a failed home page - continue watching lives in Mine`() = runTest(dispatcher) {

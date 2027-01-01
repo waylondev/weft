@@ -80,6 +80,9 @@ class MineViewModel(
 
     fun removeDownload(entry: DownloadEntry) = OfflineDownloads.remove(entry.key)
 
+    /** 失败 / 取消的缓存卡片点击重试；不支持离线的分片流由仓库侧直接忽略。 */
+    fun retryDownload(entry: DownloadEntry) = OfflineDownloads.retry(entry.key)
+
     fun clearAllDownloads() {
         OfflineDownloads.clearAll()
         viewModelScope.launch {

@@ -1,6 +1,7 @@
 package dev.waylon.weft.tv.download
 
 import android.content.Context
+import dev.waylon.weft.core.model.Container
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.store.WeftStore
@@ -38,6 +39,11 @@ data class DownloadEntry(
     val files: List<String> = emptyList(),
     val error: String? = null,
     val createdAt: Long = 0,
+    /**
+     * 失败原因是"这个源的流形态不支持离线"（HLS/DASH 分片清单），而不是网络抖动。
+     * 这类条目重试也不会成功，UI 直接说明原因、不提供"重试缓存"，避免用户反复点。
+     */
+    val unsupported: Boolean = false,
 ) {
     val progress: Float
         get() = if (totalBytes <= 0) 0f else (doneBytes.toFloat() / totalBytes).coerceIn(0f, 1f)
@@ -105,10 +111,31 @@ object OfflineDownloads {
 
     fun enqueue(mediaId: MediaId, title: String, coverUrl: String?, durationMs: Long) {
         val key = keyOf(mediaId)
-        if (_items.value.any { it.key == key }) return
         // 上一轮被取消/删除时可能残留取消标记（isCancelled 只在下载循环里消费），
         // 重新缓存必须清掉，否则新任务会在第一个分片前被立刻中止。
         synchronized(cancelled) { cancelled.remove(key) }
+        val existing = _items.value.firstOrNull { it.key == key }
+        if (existing != null) {
+            // 已完成 / 排队中 / 下载中：幂等忽略，不能重复入队、不能打断正在写的任务。
+            // 只有失败（含用户取消）允许"再点一次重试"——旧实现这里直接 return，
+            // 详情页的「重试缓存」点了完全没反应。
+            if (existing.state != DownloadEntry.FAILED) return
+            val reset = existing.copy(
+                state = DownloadEntry.PENDING,
+                error = null,
+                unsupported = false,
+                totalBytes = 0,
+                doneBytes = 0,
+                files = emptyList(),
+            )
+            synchronized(itemLock) {
+                _items.value = _items.value.map { if (it.key == key) reset else it }
+                persist()
+            }
+            Diag.log(TAG, "重新加入缓存队列 $key $title")
+            enqueueExisting(key)
+            return
+        }
         val entry = DownloadEntry(
             key = key,
             providerId = mediaId.providerId,
@@ -125,6 +152,13 @@ object OfflineDownloads {
         }
         Diag.log(TAG, "加入缓存队列 $key $title")
         enqueueExisting(key)
+    }
+
+    /** 「我的」页失败卡片点击重试：条目已带齐身份信息，直接按 key 重新排队。 */
+    fun retry(key: String) {
+        val entry = _items.value.firstOrNull { it.key == key } ?: return
+        if (entry.state != DownloadEntry.FAILED || entry.unsupported) return
+        enqueue(MediaId.parse(entry.mediaId), entry.title, entry.coverUrl, entry.durationMs)
     }
 
     fun cancel(key: String) {
@@ -204,7 +238,26 @@ object OfflineDownloads {
 
         val target = MediaId.parse(entry.mediaId)
         val spec = hub.resolve(target, store.settings.value.maxQuality)
-        val candidate = spec.candidates.first()
+        // 现有下载器只会把「一个直链 + 若干分片直链」按顺序写成 mp4（B站 durl 这类渐进式流）。
+        // HLS(m3u8)/DASH(mpd) 是播放清单 + ts/fmp4 分片，把清单文本存成 .mp4 会得到一个
+        // 假的「已缓存」，本地按 progressive 解析必然失败。这类流本期不做离线：明确标记不支持，
+        // 绝不产出打不开的假文件。
+        val candidate = spec.candidates.firstOrNull { it.container == Container.PROGRESSIVE }
+        if (candidate == null) {
+            val kind = spec.candidates.firstOrNull()?.container?.name ?: "分片"
+            val message = "该视频是 $kind 分片流，暂不支持离线缓存"
+            update(entry.key) {
+                it.copy(
+                    state = DownloadEntry.FAILED,
+                    unsupported = true,
+                    error = message,
+                    doneBytes = 0,
+                    totalBytes = 0,
+                )
+            }
+            Diag.log(TAG, "跳过不支持离线的容器 $kind ${entry.key}")
+            return@withContext
+        }
         val urls = buildList {
             add(candidate.url)
             addAll(candidate.segments)
@@ -322,6 +375,7 @@ object OfflineDownloads {
                     put("doneBytes", entry.doneBytes)
                     put("error", entry.error ?: "")
                     put("createdAt", entry.createdAt)
+                    put("unsupported", entry.unsupported)
                     put("files", JSONArray(entry.files))
                 },
             )
@@ -356,6 +410,7 @@ object OfflineDownloads {
                     files = files,
                     error = obj.optString("error").takeIf { it.isNotBlank() },
                     createdAt = obj.optLong("createdAt"),
+                    unsupported = obj.optBoolean("unsupported", false),
                 )
             }
         }.getOrElse {

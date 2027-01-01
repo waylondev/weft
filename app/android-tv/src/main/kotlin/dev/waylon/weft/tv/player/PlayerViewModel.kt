@@ -246,10 +246,14 @@ class PlayerViewModel(
             // 弹幕关着也要拉一次：这一趟的产出不只是飘屏，还有「高能 · 弹幕最密的几处」
             // 那三个时间点。用户把弹幕关掉（嫌挡画面）是非常常见的，但"这一集哪儿最热闹"
             // 是另一件事——关掉弹幕不该等于放弃跳转入口。一次 ~100KB，只拉一次。
-            val comments = hub.danmaku(target)
+            // 网络失败（含离线缓存播放时断网）静默降级为空弹幕，绝不能拖垮正在播放的画面。
+            val comments = runCatching { hub.danmaku(target) }
+                .onFailure { Diag.log("danmaku", "弹幕加载失败，按无弹幕处理: ${it.message}") }
+                .getOrDefault(emptyList())
             Diag.log("danmaku", "loaded ${target.value} -> ${comments.size} 条")
             // 高能时刻在弹幕到手的这一刻顺手算掉：没有额外请求，列表也只遍历一次
-            val hot = DanmakuHeat.peaks(comments, durationMs = _state.value.specDurationMs)
+            val hot = if (comments.isEmpty()) emptyList()
+            else DanmakuHeat.peaks(comments, durationMs = _state.value.specDurationMs)
             _state.update { it.copy(danmaku = comments, hotMoments = hot) }
         }
     }
@@ -260,7 +264,10 @@ class PlayerViewModel(
      */
     private fun loadSubtitles(target: MediaId) {
         viewModelScope.launch {
-            val documents = hub.subtitles(target)
+            // 字幕是增强信息：未登录返回空、断网抛异常都按"没有字幕"处理，不影响起播。
+            val documents = runCatching { hub.subtitles(target) }
+                .onFailure { Diag.log("player", "字幕加载失败，按无字幕处理: ${it.message}") }
+                .getOrDefault(emptyList())
             _state.update { it.copy(subtitleDocuments = documents) }
         }
     }
@@ -317,7 +324,11 @@ class PlayerViewModel(
             }
             // 相关推荐是网络请求：先放当前视频占位，避免返回前快速按 DOWN 撞到空队列。
             _state.update { it.copy(queue = listOf(currentQueueItem()), queueIndex = 0) }
-            val related = hub.relatedPage(target, page = 1, limit = 30).items
+            // 断网 / 弱网 / 上游异常都不能崩播放页：队列退化成「只有当前这一条」，
+            // 上下键停在边界即可。真机上断网点缓存曾因这里抛 UnknownHostException 直接闪退。
+            val related = runCatching { hub.relatedPage(target, page = 1, limit = 30).items }
+                .onFailure { Diag.log("player", "连播队列加载失败，仅保留当前项: ${it.message}") }
+                .getOrDefault(emptyList())
             val cleaned = related.filter { it.id.value != request.mediaId.value }
             val seed = listOf(currentQueueItem()) + cleaned
             _state.update { it.copy(queue = seed, queueIndex = 0) }

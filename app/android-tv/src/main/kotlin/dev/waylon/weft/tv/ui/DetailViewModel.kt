@@ -272,6 +272,13 @@ class DetailViewModel(
     fun toggleDownload(playableId: String?, title: String, coverUrl: String?, durationMs: Long) {
         val target = downloadTarget(playableId)
         val entry = OfflineDownloads.entry(target)
+        // 分片流（HLS/DASH）当前不支持离线：重试只会再次失败，直接把原因就地说清楚，不重新入队。
+        if (entry?.unsupported == true) {
+            _state.update {
+                it.copy(notice = entry.error ?: "该视频为分片流，暂不支持离线缓存")
+            }
+            return
+        }
         if (entry == null || entry.state == DownloadEntry.FAILED) {
             OfflineDownloads.enqueue(target, title, coverUrl, durationMs)
         } else {

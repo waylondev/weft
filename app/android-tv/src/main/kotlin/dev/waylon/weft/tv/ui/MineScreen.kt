@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -99,6 +100,15 @@ fun MineScreen(
         visibleFavorites.associate { it.id.toString() to FocusRequester() }
     }
     var pendingRestoreIndex by remember { mutableStateOf<Int?>(null) }
+    // 缓存卡点击的就地反馈：下载中点击不跳转（避免误以为在看缓存），失败点击重试。
+    // 纯瞬时提示，3 秒自动消失，不进 ViewModel。
+    var cacheHint by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(cacheHint) {
+        if (cacheHint != null) {
+            delay(3000)
+            cacheHint = null
+        }
+    }
     LaunchedEffect(visibleFavorites.size) {
         val index = pendingRestoreIndex ?: return@LaunchedEffect
         pendingRestoreIndex = null
@@ -275,6 +285,19 @@ fun MineScreen(
                 )
             }
         }
+        cacheHint?.let { hint ->
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = WeftColors.Accent,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(hint, style = WeftType.Body, color = WeftColors.TextSecondary)
+            }
+        }
         Spacer(Modifier.height(14.dp))
         if (downloads.isEmpty()) {
             InlineHint(
@@ -296,7 +319,29 @@ fun MineScreen(
                                     item = entry.toCardItem(),
                                     width = cellWidth,
                                     coverHeight = coverHeight,
-                                    onClick = { onResume(entry.toCardItem()) },
+                                    badgeDanger = entry.state == DownloadEntry.FAILED,
+                                    onClick = {
+                                        when (entry.state) {
+                                            // 只有完整下完的卡片才进播放页走本地文件。
+                                            DownloadEntry.DONE -> onResume(entry.toCardItem())
+                                            DownloadEntry.FAILED -> {
+                                                if (entry.unsupported) {
+                                                    cacheHint = entry.error
+                                                        ?: "该视频为分片流，暂不支持离线缓存"
+                                                } else {
+                                                    vm.retryDownload(entry)
+                                                    cacheHint = "已重新开始缓存"
+                                                }
+                                            }
+                                            // 排队 / 下载中：点进去会变成在线播放，和"我在看缓存"的预期不符，
+                                            // 就地说明进度，不跳转。
+                                            else -> cacheHint = if (entry.progress > 0f) {
+                                                "正在缓存 ${(entry.progress * 100).toInt()}%，完成后可离线播放"
+                                            } else {
+                                                "正在排队缓存，完成后可离线播放"
+                                            }
+                                        }
+                                    },
                                 )
                             }
                         }
@@ -357,8 +402,12 @@ private fun DownloadEntry.toCardItem(): MediaItem = MediaItem(
     title = title,
     posterUrl = coverUrl,
     durationMs = durationMs,
+    // 复用 PosterCard 封面底部的进度条：只在真正下载中给进度。完成态若给 1f 会显示一条
+    // 满条，被误读成"已经看完"；排队（总量未知、progress=0）也不显示空条，只留角标。
+    progress = if (state == DownloadEntry.DOWNLOADING && progress > 0f) progress else null,
     badge = when {
         state == DownloadEntry.DONE -> "已缓存"
+        unsupported -> "不支持离线"
         state == DownloadEntry.FAILED -> "缓存失败"
         // 总量还没量出来时进度是 0：写 "0%" 会让人以为卡住了，跟这一屏其余地方
         // 用词也不一致（按钮叫「缓存」，不是「下载」）。

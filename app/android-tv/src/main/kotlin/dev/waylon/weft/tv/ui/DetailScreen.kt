@@ -355,7 +355,13 @@ fun DetailScreen(
                             }
                         }
 
-                        detail.summary?.trim()?.takeIf { it.length > 1 }?.let { summary ->
+                        // 部分源（如 A 站）在简介为空时返回字符串 "null"/"undefined"，
+                        // 长度校验拦不住，这里按 JS 空值占位再兜底一次，避免界面显示字面 null。
+                        detail.summary?.trim()?.takeIf {
+                            it.length > 1 &&
+                                !it.equals("null", ignoreCase = true) &&
+                                !it.equals("undefined", ignoreCase = true)
+                        }?.let { summary ->
                             Spacer(Modifier.height(12.dp))
                             Text(
                                 text = "简介",
@@ -444,16 +450,18 @@ fun DetailScreen(
                                 ).toString()
                             }
                             WeftButton(
-                                text = when (entry?.state) {
-                                    null -> "缓存"
-                                    DownloadEntry.DONE -> "已缓存"
-                                    DownloadEntry.FAILED -> "重试缓存"
+                                text = when {
+                                    entry?.unsupported == true -> "不支持离线"
+                                    entry == null -> "缓存"
+                                    entry.state == DownloadEntry.DONE -> "已缓存"
+                                    entry.state == DownloadEntry.FAILED -> "重试缓存"
                                     else -> "缓存 ${(entry.progress * 100).toInt()}%"
                                 },
-                                icon = when (entry?.state) {
-                                    DownloadEntry.DONE -> Icons.Rounded.DownloadDone
-                                    null -> Icons.Rounded.Download
-                                    DownloadEntry.FAILED -> Icons.Rounded.Refresh
+                                icon = when {
+                                    entry?.unsupported == true -> Icons.Rounded.Info
+                                    entry == null -> Icons.Rounded.Download
+                                    entry.state == DownloadEntry.DONE -> Icons.Rounded.DownloadDone
+                                    entry.state == DownloadEntry.FAILED -> Icons.Rounded.Refresh
                                     else -> Icons.Rounded.Close
                                 },
                                 tone = ButtonTone.Ghost,
@@ -577,59 +585,51 @@ fun DetailScreen(
                                 style = WeftType.Title.copy(fontSize = 17.sp),
                                 color = WeftColors.TextPrimary,
                             )
-                            // 首屏还没卡片时，标题右侧给一句低调的进行中提示；
-                            // 骨架卡本身已是占位，这里不再放转圈动画，避免大屏上的运动噪音。
-                            if (state.relatedLoading && state.related.isEmpty()) {
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    text = "加载中…",
-                                    style = WeftType.Label.copy(fontSize = 12.sp),
-                                    color = WeftColors.TextSecondary,
-                                )
-                            }
                         }
                         Spacer(Modifier.height(10.dp))
-                        LazyRow(
-                            state = relatedListState,
-                            horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
-                        ) {
-                            itemsIndexed(state.related, key = { _, it -> it.id.toString() }) { index, item ->
-                                PosterCard(
-                                    item = item,
-                                    onClick = { onOpenRelated(item) },
-                                    width = railCellWidth,
-                                    coverHeight = railCover,
-                                    focusRequester = if (index == 0) railRequester else null,
-                                    modifier = railUpModifier.then(railDownModifier),
-                                    // 相关推荐与当前详情同源，不重复挂源名角标。
-                                    showBadge = false,
-                                )
+                        if (state.relatedLoading && state.related.isEmpty()) {
+                            // 与首页分区、详情主体共用同一个 LoadingPane，避免「骨架 vs 转圈」
+                            // 两套加载表现；固定成卡片封面高度，加载完成切到横条时不发生布局跳动。
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(railCover),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                LoadingPane(label = "正在加载相关推荐…")
                             }
-                            // 首屏加载中且还没有卡片：渲染与真实卡片同尺寸的骨架，避免内容突然冒出。
-                            if (state.relatedLoading && state.related.isEmpty()) {
-                                repeat(5) {
+                        } else {
+                            LazyRow(
+                                state = relatedListState,
+                                horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap),
+                            ) {
+                                itemsIndexed(state.related, key = { _, it -> it.id.toString() }) { index, item ->
+                                    PosterCard(
+                                        item = item,
+                                        onClick = { onOpenRelated(item) },
+                                        width = railCellWidth,
+                                        coverHeight = railCover,
+                                        focusRequester = if (index == 0) railRequester else null,
+                                        modifier = railUpModifier.then(railDownModifier),
+                                        // 相关推荐与当前详情同源，不重复挂源名角标。
+                                        showBadge = false,
+                                    )
+                                }
+                                // 触底加载 / 失败重试尾部；Idle/End 不占位。失败保留已加载卡片，不卸横条。
+                                if (state.relatedPaged is PagedState.Loading ||
+                                    state.relatedPaged is PagedState.Error
+                                ) {
                                     item {
-                                        RelatedSkeletonCard(
-                                            width = railCellWidth,
-                                            coverHeight = railCover,
+                                        RailPagedFooter(
+                                            state = state.relatedPaged,
+                                            onRetry = vm::loadMoreRelated,
+                                            modifier = Modifier
+                                                .width(railCellWidth)
+                                                .height(railCover)
+                                                .then(railUpModifier)
+                                                .then(railDownModifier),
                                         )
                                     }
-                                }
-                            }
-                            // 触底加载 / 失败重试尾部；Idle/End 不占位。失败保留已加载卡片，不卸横条。
-                            if (state.relatedPaged is PagedState.Loading ||
-                                state.relatedPaged is PagedState.Error
-                            ) {
-                                item {
-                                    RailPagedFooter(
-                                        state = state.relatedPaged,
-                                        onRetry = vm::loadMoreRelated,
-                                        modifier = Modifier
-                                            .width(railCellWidth)
-                                            .height(railCover)
-                                            .then(railUpModifier)
-                                            .then(railDownModifier),
-                                    )
                                 }
                             }
                         }
@@ -674,39 +674,6 @@ private fun EpisodeNumberButton(
                 maxLines = 1,
             )
         }
-    }
-}
-
-/** 相关推荐首屏加载骨架：封面 + 两行标题占位，尺寸与真实宽卡一致，加载完成不发生布局跳动。 */
-@Composable
-private fun RelatedSkeletonCard(
-    width: androidx.compose.ui.unit.Dp,
-    coverHeight: androidx.compose.ui.unit.Dp,
-) {
-    Column(Modifier.width(width)) {
-        Box(
-            Modifier
-                .width(width)
-                .height(coverHeight)
-                .clip(RoundedCornerShape(10.dp))
-                .background(WeftColors.SurfaceHigh),
-        )
-        Spacer(Modifier.height(8.dp))
-        Box(
-            Modifier
-                .width(width * 0.82f)
-                .height(11.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(WeftColors.SurfaceHigh),
-        )
-        Spacer(Modifier.height(6.dp))
-        Box(
-            Modifier
-                .width(width * 0.5f)
-                .height(9.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(WeftColors.SurfaceHigh),
-        )
     }
 }
 

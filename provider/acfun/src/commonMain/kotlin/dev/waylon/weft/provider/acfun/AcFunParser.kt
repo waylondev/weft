@@ -240,7 +240,11 @@ internal object AcFunParser {
         return AcFunVideo(
             id = id,
             title = root.str("title") ?: current?.str("title") ?: "未命名",
-            description = stripTags(root.str("description") ?: root.str("des")).takeIf { it.isNotBlank() },
+            description = stripTags(root.str("description") ?: root.str("des")).takeIf {
+                it.isNotBlank() &&
+                    !it.equals("null", ignoreCase = true) &&
+                    !it.equals("undefined", ignoreCase = true)
+            },
             cover = root.str("coverUrl") ?: root.str("cover"),
             author = root["user"]?.let { u -> runCatching { u.jsonObject.str("name") }.getOrNull() },
             // 分 P 时 root.durationMillis 是整个稿件的总时长，当前 P 的时长只在

@@ -3,12 +3,25 @@ package dev.waylon.weft.tv.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -18,11 +31,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -32,6 +48,8 @@ import dev.waylon.weft.core.model.ContentFailures
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.PagedState
 import dev.waylon.weft.core.model.StateAction
+import dev.waylon.weft.ui.tokens.WeftColors
+import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.AmbientBackdrop
 import dev.waylon.weft.ui.tv.FocusMemory
 import dev.waylon.weft.ui.tv.FocusOnReady
@@ -124,8 +142,14 @@ fun HomeScreen(
     var entrySignal by remember { mutableIntStateOf(0) }
     LaunchedEffect(chosenKey) { entrySignal = 0 }
 
-    // 真实焦点所在区域：驱动首页 BACK「墙 → 分区行 → 源行 → 双击退出」的逐级返回。
-    var homeZone by remember { mutableStateOf(HomeZone.Chip) }
+    // 退出确认浮层：首页是根目的地，墙在顶部时第一次 BACK 即给出明确提示，2 秒内再按退出。
+    var exitHintVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(exitHintVisible) {
+        if (exitHintVisible) {
+            delay(2000)
+            exitHintVisible = false
+        }
+    }
 
     // 分区左右移动即切（防抖）：焦点在 chip 间移动会连续回调，快速横扫只在停下 180ms 后发最后一次。
     val switchScope = rememberCoroutineScope()
@@ -148,45 +172,32 @@ fun HomeScreen(
         }
     }
 
-    // 首页是根目的地：返回按焦点层级原路返回「内容墙 → 分区行 → 源/动作行 → 双击退出」。
-    // 深滚动后第一跳必须先把墙复位到顶部、把焦点交还当前分区 chip：分区行虽固定在顶部，
-    // 但焦点还停在深处卡片时，用户感知是"按返回没回到分区"，连按几次就误走到退出。
+    // 首页是根目的地。墙还滚在深处时，第一下 BACK 先平滑复位到顶部、把焦点交还当前分区
+    // chip，避免在深层浏览位置误退出；墙已在顶部时，第一次 BACK 直接弹出居中退出确认浮层，
+    // 2 秒内再按才 finish。电视上系统 Toast 常被弱化或落到屏外，真机表现为"没提示就退了"，
+    // 所以这里用应用内浮层，且不抢焦点、不改变焦点链。
     val context = LocalContext.current
     val backScope = rememberCoroutineScope()
     var lastBackAt by remember { mutableLongStateOf(0L) }
     BackHandler(enabled = !categoriesOpen) {
-        // 网格是否停在第一页顶部：这是客观滚动状态，不依赖可能失同步的 homeZone
-        // （触摸滑动不移动 Compose 焦点、卡片回收也会让区域上报短暂缺失）。
+        // 网格是否停在第一页顶部：客观滚动状态，触摸滑动不移动 Compose 焦点也能准确判断。
         val awayFromTop = gridState.firstVisibleItemIndex > 0 ||
             gridState.firstVisibleItemScrollOffset > 0
-        when {
-            // 内容墙层：只把焦点交还当前分区 chip，**不滚动、不重置**。gridState 按分区保留，
-            // FocusMemory 仍记着离开时那张卡，用户再按 DOWN 由 ChipRow 发恢复信号回到原卡
-            // （修复"分区往返后焦点和滚动都被打回第一行第一列"）。chip 行固定在顶部，墙停在
-            // 深处也能明确感知。
-            homeZone == HomeZone.Wall -> {
-                chipRequester.requestFocus()
-            }
-            // 分区行层：上移到顶栏源/动作行；即便墙停在深处也不抢这一跳（用户正在操作分区）。
-            homeZone == HomeZone.Chip -> sourceRequester.requestFocus()
-            // 顶栏层但墙还滚在深处（常见于触摸滑动后焦点仍在顶栏、没有卡片持焦可恢复）：
-            // 先复位到顶部并清掉深处的恢复点，再救回分区，保证随后 DOWN 落在第一行；
-            // 不允许在深层浏览位置直接走到退出；墙已在顶部才执行双击退出防误触。
-            awayFromTop -> {
-                backScope.launch { gridState.scrollToItem(0) }
-                FocusMemory.clearSpot()
-                chipRequester.requestFocus()
-            }
-            else -> {
-                val now = System.currentTimeMillis()
-                val act = context.findActivity()
-                if (now - lastBackAt < 2000L) {
-                    act?.finish()
-                } else {
-                    lastBackAt = now
-                    Toast.makeText(context, "再按一次返回键退出", Toast.LENGTH_SHORT).show()
-                }
-            }
+        if (awayFromTop) {
+            exitHintVisible = false
+            backScope.launch { gridState.scrollToItem(0) }
+            FocusMemory.clearSpot()
+            chipRequester.requestFocus()
+            return@BackHandler
+        }
+        val now = System.currentTimeMillis()
+        val act = context.findActivity()
+        if (exitHintVisible && now - lastBackAt < 2000L) {
+            exitHintVisible = false
+            act?.finish()
+        } else {
+            lastBackAt = now
+            exitHintVisible = true
         }
     }
 
@@ -206,7 +217,7 @@ fun HomeScreen(
                 sourceRequester = sourceRequester,
                 searchRequester = searchRequester,
                 chipRequester = chipRequester,
-                onZone = { homeZone = it },
+                onZone = { exitHintVisible = false },
             )
             if (sourceSections.isNotEmpty()) {
                 ChipRow(
@@ -227,7 +238,7 @@ fun HomeScreen(
                     onRequestEnterWall = { entrySignal += 1 },
                     sourceRequester = sourceRequester,
                     onChipFocus = ::onChipFocus,
-                    onZone = { homeZone = it },
+                    onZone = { exitHintVisible = false },
                 )
             } else {
                 // 分区目录还没回来（整页型源 home() 路上、或首屏分类尚未发布）：占住与 ChipRow
@@ -249,7 +260,7 @@ fun HomeScreen(
                 firstCardRequester = firstCardRequester,
                 firstRowUpRequester = chipRequester,
                 actionFocusRequester = wallActionRequester,
-                onZone = { homeZone = it },
+                onZone = { exitHintVisible = false },
                 pagedState = pagedState,
                 onRetryLoadMore = { if (chosenKey.isNotBlank()) vm.loadMore(chosenKey) },
                 onLoadMore = { if (chosenKey.isNotBlank()) vm.loadMore(chosenKey) },
@@ -288,10 +299,62 @@ fun HomeScreen(
                 onClose = { categoriesOpen = false },
             )
         }
+
+        // 退出确认浮层：叠在最上层，不抢焦点；2 秒自动消失，焦点移动也会收起。
+        ExitConfirmHint(visible = exitHintVisible)
     }
 }
 
-/** 首页焦点所在的横向层级：驱动返回键逐级上移，而不是直接退出。 */
+/**
+ * 首页退出确认浮层：比系统 Toast 更显眼（电视上 Toast 常被弱化或落到屏外，真机表现为
+ * 「没提示就退出了」），但不是模态对话框——不抢焦点、不锁按键，2 秒自动收起，
+ * 焦点移动（用户按方向键继续浏览）时由 onZone 回调提前取消。
+ */
+@Composable
+private fun ExitConfirmHint(visible: Boolean) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(160)) + scaleIn(initialScale = 0.94f),
+        exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.97f),
+    ) {
+        Box(
+            Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(WeftColors.SurfaceHigh)
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    Modifier
+                        .width(4.dp)
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(WeftColors.Accent),
+                )
+                Column {
+                    Text(
+                        text = "再按一次返回键退出应用",
+                        style = WeftType.Title.copy(fontSize = 17.sp),
+                        color = WeftColors.TextPrimary,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "2 秒内再按返回确认，按方向键继续浏览",
+                        style = WeftType.Label.copy(fontSize = 12.sp),
+                        color = WeftColors.TextSecondary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 首页焦点所在的横向层级：由顶栏 / 分区行 / 内容墙在获焦时通过 onZone 上报。 */
 internal enum class HomeZone { Wall, Chip, Chrome }
 
 /** 从 Compose LocalContext 向上找到真正的 Activity（可能被 ContextThemeWrapper 包裹）。 */

@@ -104,6 +104,8 @@ class HomeViewModel(
                 // 切走就不该再挂着上一分区/上一源的失败：新区间加载中由统一 Loading 承接，
                 // 避免 A 站内容已经出来，墙上还留着 Internet Archive 的重试。
                 wallFailure = null,
+                // 源健康行同理：它描述的是刚离开的那一区，切到新区后不能继续挂在墙上。
+                failedSources = emptyList(),
                 // 选了某源的分区，当前站点也跟到该源（分区行本就按源过滤，这里是兜底保持一致）。
                 activeProvider = providerId?.takeIf { pid -> pid.isNotBlank() } ?: it.activeProvider,
             )
@@ -144,11 +146,29 @@ class HomeViewModel(
                 tabs = rawSections,
                 activeSources = hub.active().size,
                 loadingSections = loadingKeys.toSet(),
-                endedKeys = hasMore.filterValues { !it }.keys,
+                endedKeys = endHintKeys(),
                 sourceNames = hub.descriptors().associate { it.id to it.displayName },
                 sourceList = hub.active().map { it.id to it.displayName },
             )
         }
+    }
+
+    /**
+     * 墙尾「已经到底了」只给真正可翻页的内容流。[hasMore] 为 false 同时承担两件事：
+     * 「别再请求续页」（[loadMore] 的守卫）和「给一句到底提示」（UI 胶囊）。
+     * 但整页型源（我的播单 / 演示源等 [VideoProvider.catalog] 为空）的 home() 是一次性
+     * 入口网格，没有翻页语义——只有一张播单入口卡时弹「已经到底了」是噪音。
+     * 这里只把这类源的 key 从提示集合剔除；[hasMore] 里的 false 原样保留，续页仍会提前返回。
+     */
+    private fun endHintKeys(): Set<String> {
+        val homeOnlyProviderIds = rawSections
+            .map { it.providerId }
+            .distinct()
+            .filter { pid -> hub.provider(pid)?.catalog().isNullOrEmpty() }
+            .toSet()
+        return hasMore.filterValues { !it }.keys.filter { key ->
+            rawSections.firstOrNull { it.key == key }?.providerId !in homeOnlyProviderIds
+        }.toSet()
     }
 
     private val _state = MutableStateFlow(UiState())
@@ -595,6 +615,10 @@ class HomeViewModel(
         hasMore[key] = page.nextPage != null
     }
 
+    /** 内容墙当前实际展示的分区 key，口径与 [wallState] 派生保持一致。 */
+    private fun currentWallKey(): String =
+        _state.value.hotKey.ifBlank { rawSections.firstOrNull()?.key.orEmpty() }
+
     /** 取一个分区的第一页；空/失败则把这个源记进"没来"的那一行。 */
     private suspend fun loadFirstPage(key: String) {
         if (key.isBlank()) return
@@ -604,16 +628,31 @@ class HomeViewModel(
         _state.update { it.copy(loadingSections = loadingKeys.toSet()) }
         val outcome = hub.section(section.providerId, key, 1)
         loadingKeys -= key
+        // 网络往返期间用户可能已切到别的分区/源（真机复现：PeerTube 超时晚到，却把
+        // 「暂时没有响应 + 重试」挂到刚切过去的「我的播单」页）。按 key 隔离：条目/空标记
+        // 这类按分区存放的缓存照常落，全局展示态（墙错误 wallFailure、源健康行 failedSources）
+        // 只在用户仍停在这个分区时才写，避免旧请求覆盖新墙。
+        val stillOnThisKey = currentWallKey() == key
         when (outcome) {
             is ProviderHub.SectionResult.Page -> {
                 val page = outcome.page
                 if (page.items.isEmpty()) {
                     // 成功但上游确实没有：真空分区走 Empty，而不是「网络失败」。
-                    _state.update { it.copy(emptyKeys = it.emptyKeys + key, wallFailure = null) }
+                    _state.update {
+                        it.copy(
+                            emptyKeys = it.emptyKeys + key,
+                            wallFailure = if (stillOnThisKey) null else it.wallFailure,
+                        )
+                    }
                     Diag.log("home", "section $key empty")
                 } else {
                     // 内容真的到了，残留失败态让位（覆盖“切源命中缓存提前 return”之外的异步路径）。
-                    _state.update { it.copy(emptyKeys = it.emptyKeys - key, wallFailure = null) }
+                    _state.update {
+                        it.copy(
+                            emptyKeys = it.emptyKeys - key,
+                            wallFailure = if (stillOnThisKey) null else it.wallFailure,
+                        )
+                    }
                     applyPage(key, page, at = 1)
                 }
             }
@@ -621,19 +660,25 @@ class HomeViewModel(
             is ProviderHub.SectionResult.Failure -> {
                 // 没取到 ≠ 没有内容：写统一失败态（分类 / 文案 / 重试动作），并保留源级健康行；
                 // UI 不再把失败误判成空盒（真机复现：断网切 B站却显示「内容没取到」）。
-                markFailed(section.providerId)
-                _state.update {
-                    it.copy(
-                        emptyKeys = it.emptyKeys - key,
-                        wallFailure = ContentFailures.from(outcome.error),
-                    )
+                // 已离开该分区时只清它自己的空标记，绝不把旧源失败写到当前墙上。
+                _state.update { it.copy(emptyKeys = it.emptyKeys - key) }
+                if (stillOnThisKey) {
+                    markFailed(section.providerId)
+                    _state.update {
+                        it.copy(wallFailure = ContentFailures.from(outcome.error))
+                    }
                 }
-                Diag.log("home", "section $key failed: ${outcome.error.message}")
+                Diag.log("home", "section $key failed (stillOnWall=$stillOnThisKey): ${outcome.error.message}")
             }
 
             ProviderHub.SectionResult.Unsupported -> {
                 // 源不认识这个 key（分区下线 / 切源残留）：按空分区处理，不误导成断网重试。
-                _state.update { it.copy(emptyKeys = it.emptyKeys + key, wallFailure = null) }
+                _state.update {
+                    it.copy(
+                        emptyKeys = it.emptyKeys + key,
+                        wallFailure = if (stillOnThisKey) null else it.wallFailure,
+                    )
+                }
                 Diag.log("home", "section $key unsupported")
             }
         }

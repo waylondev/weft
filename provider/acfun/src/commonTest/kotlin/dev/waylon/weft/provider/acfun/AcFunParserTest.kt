@@ -135,6 +135,23 @@ class AcFunParserTest {
     }
 
     @Test
+    fun parseVideoInfo_string_null_or_undefined_description_becomes_null() {
+        // 部分投稿空简介被上游序列化成字符串 "null"/"undefined"，不能原样显示成简介正文。
+        listOf("null", "NULL", "undefined").forEach { placeholder ->
+            val html = """
+                <html><script>
+                window.videoInfo = {"currentVideoId":1,"title":"空简介","description":"$placeholder",
+                  "coverUrl":"https://cdn/c.gif","durationMillis":1000,
+                  "currentVideoInfo":{"id":1,"durationMillis":1000,"ksPlayJson":"{}"}};
+                </script></html>
+            """.trimIndent()
+            val video = AcFunParser.parseVideoInfo(html)
+            assertNotNull(video, placeholder)
+            assertNull(video.description, placeholder)
+        }
+    }
+
+    @Test
     fun parseVideoInfo_reads_parts_and_danmaku_resource_id() {
         val html = """
             <script>

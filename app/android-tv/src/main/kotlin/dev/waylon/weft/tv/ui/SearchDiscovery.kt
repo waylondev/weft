@@ -120,7 +120,13 @@ internal fun DiscoveryPane(
     }
 }
 
-/** 热搜名次榜：宽屏两列、窄屏一列；名次在列间连续（左 1..N，右 N+1..）。 */
+/**
+ * 热搜名次榜：宽屏两列、窄屏一列。
+ *
+ * 名次按「行」连续（左 1 右 2、下一行左 3 右 4…），而不是先填满左列再填右列：
+ * 后者在首屏被最近搜索挤占高度、左列底部名次折到屏外时，右列却从更后的名次开始，
+ * 看起来像「缺了一个号」，遥控器左右也会跨列大跳。按行配对后编号连续、焦点逐行移动。
+ */
 @Composable
 private fun HotRanking(
     hot: List<String>,
@@ -130,29 +136,41 @@ private fun HotRanking(
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val columns = if (maxWidth >= 620.dp) 2 else 1
-        val perColumn = (hot.size + columns - 1) / columns
-        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            for (column in 0 until columns) {
-                val items = hot.drop(column * perColumn).take(perColumn)
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    items.forEachIndexed { index, keyword ->
-                        val rank = column * perColumn + index + 1
+        val rows = hotRankRows(hot, columns)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            rows.forEachIndexed { rowIndex, row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    row.forEachIndexed { colIndex, (rank, keyword) ->
                         HotKeywordRow(
                             rank = rank,
                             keyword = keyword,
                             onClick = { onPick(keyword) },
-                            focusRequester = if (column == 0 && index == 0) hotFocus else null,
-                            onUp = if (column == 0 && index == 0) onUpToInput else null,
+                            focusRequester = if (rowIndex == 0 && colIndex == 0) hotFocus else null,
+                            onUp = if (rowIndex == 0 && colIndex == 0) onUpToInput else null,
+                            modifier = Modifier.weight(1f),
                         )
+                    }
+                    // 宽屏奇数条：末行只剩一个词，补等宽空位，避免它只占左半、与上一行错位。
+                    if (columns == 2 && row.size == 1) {
+                        Spacer(Modifier.weight(1f))
                     }
                 }
             }
         }
     }
 }
+
+/**
+ * 把热搜词按 [columns] 切成行，并给每个词分配从 1 开始、逐行连续的名次。
+ * 返回每行的 `(名次, 关键词)`；抽成纯函数，单测锁住「编号连续、按行配对」，
+ * 防止以后被改回先填满一列的排法。
+ */
+internal fun hotRankRows(hot: List<String>, columns: Int): List<List<Pair<Int, String>>> =
+    hot.chunked(columns).mapIndexed { rowIndex, row ->
+        row.mapIndexed { colIndex, keyword ->
+            (rowIndex * columns + colIndex + 1) to keyword
+        }
+    }
 
 /** 第一个词按上回搜索框：给词区顶部一个确定的出口，避免焦点停在榜单第一行出不来。 */
 private fun Modifier.upToInput(onUp: () -> Unit): Modifier = this.onPreviewKeyEvent { event ->
@@ -200,11 +218,14 @@ internal fun HotKeywordRow(
     onClick: () -> Unit,
     focusRequester: FocusRequester? = null,
     onUp: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
     val accent = rank <= 3
     FocusableSurface(
         onClick = onClick,
-        modifier = (if (onUp != null) Modifier.upToInput(onUp) else Modifier).fillMaxWidth(),
+        modifier = modifier
+            .then(if (onUp != null) Modifier.upToInput(onUp) else Modifier)
+            .fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         glow = false,
         focusRequester = focusRequester,

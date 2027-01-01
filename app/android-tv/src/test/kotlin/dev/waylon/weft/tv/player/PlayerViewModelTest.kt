@@ -9,12 +9,15 @@ import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.PlaybackCandidate
 import dev.waylon.weft.core.model.PlaybackSpec
 import dev.waylon.weft.core.model.Quality
+import dev.waylon.weft.core.model.RelatedPage
 import dev.waylon.weft.core.model.SubtitleCue
 import dev.waylon.weft.core.model.SubtitleDocument
 import dev.waylon.weft.core.playback.PlaybackFailure
 import dev.waylon.weft.core.provider.DanmakuProvider
 import dev.waylon.weft.core.provider.ProviderHub
+import dev.waylon.weft.core.provider.RelatedProvider
 import dev.waylon.weft.core.provider.SubtitleProvider
+import java.net.UnknownHostException
 import dev.waylon.weft.core.provider.VideoProvider
 import dev.waylon.weft.core.store.WeftStore
 import dev.waylon.weft.tv.di.PlayerEpisode
@@ -60,7 +63,9 @@ class PlayerViewModelTest {
         private val live: Boolean = false,
         private val danmaku: List<DanmakuComment> = emptyList(),
         private val subtitles: List<SubtitleDocument> = emptyList(),
-    ) : VideoProvider, DanmakuProvider, SubtitleProvider {
+        /** 模拟断网 / DNS 失败：弹幕、字幕、相关推荐等附加请求一律抛 UnknownHostException。 */
+        private val networkFails: Boolean = false,
+    ) : VideoProvider, DanmakuProvider, SubtitleProvider, RelatedProvider {
 
         override val id: String = "fake"
         override val displayName: String = "假源"
@@ -89,10 +94,19 @@ class PlayerViewModelTest {
 
         override suspend fun danmaku(id: MediaId): List<DanmakuComment> {
             danmakuCalls++
+            if (networkFails) throw UnknownHostException("Unable to resolve host")
             return danmaku
         }
 
-        override suspend fun subtitles(id: MediaId): List<SubtitleDocument> = subtitles
+        override suspend fun subtitles(id: MediaId): List<SubtitleDocument> {
+            if (networkFails) throw UnknownHostException("Unable to resolve host")
+            return subtitles
+        }
+
+        override suspend fun relatedPage(id: MediaId, page: Int, limit: Int): RelatedPage {
+            if (networkFails) throw UnknownHostException("Unable to resolve host")
+            return RelatedPage(emptyList(), null)
+        }
     }
 
     private fun store() = WeftStore(
@@ -162,6 +176,23 @@ class PlayerViewModelTest {
         assertFalse(state.loading)
         assertNotNull(state.error, "取流失败必须说出来，不能留一块黑屏")
         assertTrue(state.candidates.isEmpty())
+    }
+
+    @Test
+    fun `dns failure in queue danmaku or subtitles never crashes playback`() = runTest(dispatcher) {
+        // 真机回归（357）：断网后从「我的-缓存」打开，相关推荐 archive/related 抛
+        // UnknownHostException 且未捕获，异常打到主线程，系统记 data_app_crash 后 SIGKILL 闪退。
+        // 弹幕、字幕是同一类"失败应静默"的增强请求，一并钉住。
+        val (viewModel, _, _) = vm(FakeProvider(networkFails = true))
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertFalse(state.loading, "取流本身成功，loading 必须结束")
+        assertNull(state.error, "附加信息网络失败不能变成播放错误")
+        assertTrue(state.candidates.isNotEmpty(), "播放候选必须就绪，画面照常起播")
+        assertEquals(1, state.queue.size, "相关推荐失败时连播队列退化为仅当前项，不能崩也不能空")
+        assertTrue(state.danmaku.isEmpty(), "弹幕失败按无弹幕处理")
+        assertTrue(state.subtitleDocuments.isEmpty(), "字幕失败按无字幕处理")
     }
 
     // --- 降级 ---------------------------------------------------------------
