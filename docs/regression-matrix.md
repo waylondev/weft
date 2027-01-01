@@ -423,8 +423,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\tv-focus-regression.ps1 `
 
 ### 7.8 release 358/359 缓存离线 P0、直播换台、退出浮层、搜索与全功能冒烟（2027-01-01，MI 8 SE / Android 10，0.64.41(358) 与 0.64.42(359) 均已真机复验）
 
-- 代码基线：main `b3fe054` 之上的 358（缓存离线 / 直播换台 / 播单串页 / 相关推荐 loading / 首页退出浮层）与 359（A站简介字面 `null`、热搜按行配对）工作区改动；358 正式 R8 包 SHA-256 `e329aba062e4ab4d0bd5d2ee37006d5bd389ba57a9a26bfc28900537a20903cf`（3,087,171B），签名与 347–358 一致，覆盖安装保留 B站登录与本地数据。359 功能复验用跳过 R8 的 fast 包（21,236,555B，SHA-256 `86c5f5cc739c96cb3b8dfd0541e98c74b133e925f28ee6475034ba9d8583999c`），`dumpsys package` 确认 `versionCode=359`，同签名覆盖安装、数据保留；359 正式 R8 包待发布前构建（功能与 fast 包一致，仅混淆压缩差异）。
-- 证据：Windows `C:\weft-test\shots\reg358-20270101\`（s01–s49、n01–n25，未入库）；`offline-play-358.txt`、`offline-play-358b.txt`、`live-switch.txt`、`ac-download.txt`。n16=359 热搜按行编号、n18=A站 null 简介消失、n20/n21=B站点赞态、n22=播放（弹幕/字幕）、n23/n24=快进/快退 HUD、n25=退出回首页；n05–n15 为播放控制/seek/倍速/续播/历史/清空确认补验批次。
+- 代码基线：main `b3fe054` 之上的 358（缓存离线 / 直播换台 / 播单串页 / 相关推荐 loading / 首页退出浮层）与 359（A站简介字面 `null`、热搜按行配对）工作区改动；358 正式 R8 包 SHA-256 `e329aba062e4ab4d0bd5d2ee37006d5bd389ba57a9a26bfc28900537a20903cf`（3,087,171B），签名与 347–358 一致，覆盖安装保留 B站登录与本地数据。359 先以跳过 R8 的 fast 包（21,236,555B，SHA-256 `86c5f5cc739c96cb3b8dfd0541e98c74b133e925f28ee6475034ba9d8583999c`）完成功能复验；随后正式 R8 包（3,087,171B、单 `classes.dex`，SHA-256 `2faab83127e4066f80752a26c94bc2f06525bc4e70db847ad99f8c5302b67938`，`assembleRelease` BUILD SUCCESSFUL 5m16s）覆盖装机，n28/n29 冒烟确认热搜编号与 A站 `null` 修复在混淆包下同样生效。
+- 证据：Windows `C:\weft-test\shots\reg358-20270101\`（s01–s49、n01–n29，未入库）；`offline-play-358.txt`、`offline-play-358b.txt`、`live-switch.txt`、`ac-download.txt`。n16=359 热搜按行编号、n18=A站 null 简介消失、n20/n21=B站点赞态、n22=播放（弹幕/字幕）、n23/n24=快进/快退 HUD、n25=退出回首页、n27=重进详情点赞为未赞且计数刷新 4791、n28/n29=正式 R8 包热搜/A站冒烟；n05–n15 为播放控制/seek/倍速/续播/历史/清空确认补验批次。
 - 单测：`:app:android-tv:testDebugUnitTest` 33 个套件、0 失败（`HotRankRowsTest` 4、`PlayerRestartKeyTest` 5、`PlayerViewModelTest` 17、`HomeAndMineViewModelTest` 15、`SearchViewModelTest` 26）；`:provider:acfun:jvmTest` 18 例（新增 `null/NULL/undefined` 简介参数化 3 例）；`./gradlew allTests` BUILD SUCCESSFUL。
 
 | 验证点 | 结果 | 证据 |
@@ -440,8 +440,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\tv-focus-regression.ps1 `
 | 收藏本地即时反馈（358 回归） | ✅ B站详情点收藏：心形变实心薄荷青、文案「已收藏」；再点取消恢复「收藏」（本地态立即生效；B站云端双写 / 取消同步需 B站 App 肉眼，见未覆盖） | s40、s41、s44 |
 | 评论只读 + 热门/最新排序（358 回归） | ✅ 评论全屏：标题+视频名、热门/最新 chip、头像/昵称/点赞数/正文；**无发评输入框、无评论点赞写入**（仅展示点赞数）；切「最新」列表变为最新评论（跨年 / 新年快乐等，点赞 0） | s42、s43 |
 | 设置独立入口 + 源管理开关即时生效（358 回归） | ✅ 设置页清晰度/自动连播/弹幕 + 内容源「源管理 已启用 5 个」；源管理每行品牌图标 + 能力标签（B站 首页/搜索/直播/弹幕/字幕；A站 首页/搜索/弹幕；PeerTube 首页/搜索；Archive 已关闭）；关闭 PeerTube 后开关变灰、整行置灰，BACK 回首页源行立即移除 PeerTube；重新打开恢复，配置已还原 | s45、s46、s47、s48、s49 |
-| A站详情简介字面 `null`（359） | ✅ 359 装机复验：热榜首位原复现视频《魅力不够往边靠》详情，标题/UP/指标正常，**简介整块不渲染、不再出现字面 `null`**（`AcFunParser` 与 `DetailScreen` 双层归一化 `null/undefined`；AcFunParserTest 18 例） | n18（旧包对照 s19/s20） |
-| 热搜两列编号跳号（359） | ✅ 359 装机复验：「大家都在搜」按行配对 01/02、03/04、05/06、07/08、09/10，编号逐行连续、不再因首屏折行跳号；`hotRankRows` 纯函数 + HotRankRowsTest 4 例 | n16（旧包对照 s32） |
+| A站详情简介字面 `null`（359） | ✅ 359 装机复验（fast 包 n18 + 正式 R8 包 n29）：热榜首位原复现视频《魅力不够往边靠》详情，标题/UP/指标正常，**简介整块不渲染、不再出现字面 `null`**（`AcFunParser` 与 `DetailScreen` 双层归一化 `null/undefined`；AcFunParserTest 18 例） | n18、n29（旧包对照 s19/s20） |
+| 热搜两列编号跳号（359） | ✅ 359 装机复验（fast 包 n16 + 正式 R8 包 n28）：「大家都在搜」按行配对 01/02、03/04、05/06、07/08、09/10，编号逐行连续、不再因首屏折行跳号；`hotRankRows` 纯函数 + HotRankRowsTest 4 例 | n16、n28（旧包对照 s32） |
 | 播放控制条 / 暂停 / 进度拖拽 seek（358 回归补验） | ✅ 点播《洗衣机卤大肠》6:14：CENTER 暂停调出完整控制条（进度 00:22/06:13、高能点 00:57(263)/04:57(136)、播放/下一个/清晰度 720p/倍速 1x/弹幕开/更多/退出）；点进度条约 50% 位置 seek 到 03:05，画面与进度同步 | n05–n08 |
 | 观看态快进 / 快退（358 回归补验） | ✅ 控制条自动隐藏进入观看态后，按 RIGHT×3 中央 HUD 显示「+10 秒 00:55 / 03:36」且画面同步跳转；再按 LEFT 显示「-10 秒 01:13 / 03:36」（与期间持续播放的时间连续吻合）；控件显示时 RIGHT 是移动焦点而非快进，双模式正确（键位另有 PlayerKeyRouterTest 23 例） | n23、n24 |
 | 倍速面板 / 续播记忆（358 回归补验） | ✅ 控件态 RIGHT 移到「倍速」CENTER 打开面板（0.75x/1x✓/1.25x/1.5x/2x）；退出播放后详情主按钮变「继续播放」，我的·观看记录该视频显示「剩余 3:07」+封面进度条 | n09、n11、n12 |
