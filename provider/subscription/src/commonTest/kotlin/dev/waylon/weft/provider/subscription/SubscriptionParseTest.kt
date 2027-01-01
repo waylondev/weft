@@ -120,6 +120,32 @@ class SubscriptionParseTest {
     }
 
     @Test
+    fun `searchable 能力位仅显式关闭才不参与搜索且透传到合并源`() {
+        val body = """
+        {"sites":[
+          {"key":"a","name":"缺省","type":0,"api":"https://a.example.com/api.php/provide/vod"},
+          {"key":"b","name":"数字关","type":0,"api":"https://b.example.com/api.php/provide/vod","searchable":0},
+          {"key":"c","name":"布尔关","type":0,"api":"https://c.example.com/api.php/provide/vod","searchable":false},
+          {"key":"d","name":"字符串关","type":0,"api":"https://d.example.com/api.php/provide/vod","searchable":"0"},
+          {"key":"e","name":"数字开","type":0,"api":"https://e.example.com/api.php/provide/vod","searchable":1},
+          {"key":"f","name":"布尔开","type":0,"api":"https://f.example.com/api.php/provide/vod","searchable":true}
+        ]}
+        """.trimIndent()
+
+        val parsed = SubscriptionParse.parse(body)
+        assertEquals(
+            listOf(true, false, false, false, true, true),
+            parsed.sites.map { it.searchable },
+        )
+
+        val merged = SubscriptionParse.mergeSources(listOf(RepoSites("root", parsed)))
+        assertEquals(
+            listOf(true, false, false, false, true, true),
+            merged.sources.map { it.searchable },
+        )
+    }
+
+    @Test
     fun `looksLikeCmsList 区分 CMS 响应与订阅配置`() {
         assertTrue(SubscriptionParse.looksLikeCmsList("""{"code":1,"list":[{"vod_id":1}]}"""))
         assertFalse(SubscriptionParse.looksLikeCmsList("""{"sites":[],"urls":[]}"""))

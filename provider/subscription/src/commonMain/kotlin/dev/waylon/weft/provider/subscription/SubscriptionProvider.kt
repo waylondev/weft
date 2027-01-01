@@ -82,17 +82,21 @@ class SubscriptionProvider(
         val seen = mutableSetOf<String>()
         configs.forEach { config ->
             val merged = runCatching { sourcesOf(config) }.getOrNull() ?: return@forEach
-            merged.sources.forEach { source ->
-                // 每个站点单独限时：一个连不上的采集接口不能把整次搜索拖成"没有找到"。
-                val result = withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
-                    runCatching { api.search(source, keyword, 1) }.getOrNull()
-                }
-                result?.items?.forEach { item ->
-                    if (seen.add("${source.key}|${item.id}")) {
-                        hits += item.toCard(config.id, source)
+            merged.sources
+                // searchable=0 的站只提供分类 / 首页浏览，不参与聚合搜索；
+                // 跳过而不是发一个它必然不支持的搜索请求（与 type=1 XML 的诚实跳过同理）。
+                .filter { it.searchable }
+                .forEach { source ->
+                    // 每个站点单独限时：一个连不上的采集接口不能把整次搜索拖成"没有找到"。
+                    val result = withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
+                        runCatching { api.search(source, keyword, 1) }.getOrNull()
+                    }
+                    result?.items?.forEach { item ->
+                        if (seen.add("${source.key}|${item.id}")) {
+                            hits += item.toCard(config.id, source)
+                        }
                     }
                 }
-            }
         }
         return FeedPage(items = hits.take(MAX_SEARCH_ITEMS))
     }

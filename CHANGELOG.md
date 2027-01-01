@@ -1,5 +1,10 @@
 # Changelog
 
+## 未发布
+
+- 订阅 JSON / TVBox：解析 `sites[].searchable` 能力位，`searchable=0` 的站点不参与聚合搜索（分类 / 首页浏览不受影响），避免对关闭搜索的站发无效请求拖慢整次搜索；封面与播放地址支持 `//host` 协议相对、`/path` 根相对地址按站点 origin 补全，修复相对封面被 `startsWith("http")` 丢弃；移除对非标准 `vod_url` 字段的无据兜底，`vod_play_url` 缺失时明确报「没有可播放的线路」，不猜地址。
+- 测试：新增 `searchable` 门控与相对地址补全 JVM 用例；`:provider:subscription:jvmTest`、全量 `allTests` 与 `:app:android-tv:testDebugUnitTest` 通过。真实订阅端到端（SUB-08）仍待可用订阅 URL，未宣称真机验证。
+
 ## 0.64.33 — 设置开关统一为滑块、隐私说明
 
 - 设置：自动连播 / 弹幕由右侧纯文字「开 / 关」改为与「源管理」一致的状态文字 + 胶囊滑块（抽取公共 `SwitchStatusTrailing`，全站开关外观与间距统一）；滑块纯展示、不单独抢焦，整行点击或遥控确认切换，一行一个焦点；清晰度 / 源管理等循环或跳转行仍保留右侧文字值。

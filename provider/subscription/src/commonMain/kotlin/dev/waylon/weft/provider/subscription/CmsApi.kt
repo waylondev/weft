@@ -56,10 +56,10 @@ internal data class VodDetail(
 /**
  * CMS v10（苹果CMS / 海洋CMS）采集接口的读写。
  *
- * 这类接口的字段极不稳定：同一个 `ac=detail` 在不同站点上有的给 `vod_play_url`，
- * 有的给 `vod_play_url` + `vod_play_from`，有的干脆只给 `vod_url`。所以解析全部走
- * 容错读取（缺字段就是 null），拿不到内容时抛 [ProviderError.UpstreamChanged]，
- * 而不是让序列化异常穿到 UI 上。
+ * 这类接口的字段极不稳定：同一个 `ac=detail` 在不同站点上，`vod_play_from` 与
+ * `vod_play_url` 的线路数可能对不上，封面 / 播放地址也可能是 `//host`、`/path` 形式的
+ * 相对地址。所以解析全部走容错读取（缺字段就是 null、可无歧义的相对地址按站点 origin 补全），
+ * 拿不到内容时抛 [ProviderError.UpstreamChanged]，而不是让序列化异常穿到 UI 上。
  */
 internal class CmsApi(private val http: WeftHttp) {
 
@@ -78,7 +78,7 @@ internal class CmsApi(private val http: WeftHttp) {
                 if (!typeId.isNullOrBlank()) add("t" to typeId)
             },
         )
-        return parseList(fetch(url))
+        return parseList(fetch(url), source.api)
     }
 
     suspend fun search(source: CmsSource, keyword: String, page: Int): VodPage {
@@ -86,12 +86,12 @@ internal class CmsApi(private val http: WeftHttp) {
             source.api,
             listOf("ac" to "videolist", "wd" to keyword, "pg" to page.toString()),
         )
-        return parseList(fetch(url))
+        return parseList(fetch(url), source.api)
     }
 
     suspend fun detail(source: CmsSource, vodId: String): VodDetail {
         val url = buildUrl(source.api, listOf("ac" to "detail", "ids" to vodId))
-        return parseDetail(fetch(url), vodId)
+        return parseDetail(fetch(url), vodId, source.api)
     }
 
     private suspend fun fetch(url: String): String = try {
@@ -143,7 +143,7 @@ internal class CmsApi(private val http: WeftHttp) {
         private const val HEX = "0123456789ABCDEF"
         internal const val DEFAULT_PAGE_SIZE = 24
 
-        internal fun parseList(body: String): VodPage {
+        internal fun parseList(body: String, baseApi: String = ""): VodPage {
             val root = rootOrNull(body) ?: throw ProviderError.UpstreamChanged("采集接口返回的不是 JSON")
             val list = (root["list"] as? JsonArray)?.mapNotNull { item ->
                 val obj = item as? JsonObject ?: return@mapNotNull null
@@ -152,7 +152,7 @@ internal class CmsApi(private val http: WeftHttp) {
                 VodItem(
                     id = id,
                     title = name,
-                    poster = obj.str("vod_pic")?.takeIf { it.startsWith("http") },
+                    poster = resolveAbsolute(baseApi, obj.str("vod_pic")),
                     remarks = obj.str("vod_remarks"),
                     year = obj.str("vod_year")?.take(4)?.toIntOrNull(),
                     typeName = obj.str("vod_class") ?: obj.str("type_name"),
@@ -164,7 +164,7 @@ internal class CmsApi(private val http: WeftHttp) {
             return VodPage(items = list, page = page, pageCount = pageCount, limit = limit)
         }
 
-        internal fun parseDetail(body: String, fallbackId: String): VodDetail {
+        internal fun parseDetail(body: String, fallbackId: String, baseApi: String = ""): VodDetail {
             val root = rootOrNull(body) ?: throw ProviderError.UpstreamChanged("详情接口返回的不是 JSON")
             val obj = (root["list"] as? JsonArray)?.firstOrNull() as? JsonObject
                 ?: throw ProviderError.NotFound("该内容在采集接口里已不存在")
@@ -174,13 +174,13 @@ internal class CmsApi(private val http: WeftHttp) {
             val lines = urls.mapIndexed { index, raw ->
                 VodLine(
                     from = froms.getOrNull(index)?.trim().orEmpty().ifBlank { "线路${index + 1}" },
-                    episodes = parsePlayUrl(raw),
+                    episodes = parsePlayUrl(raw, baseApi),
                 )
             }.filter { it.episodes.isNotEmpty() }
             return VodDetail(
                 id = id,
                 title = obj.str("vod_name") ?: "未命名",
-                poster = obj.str("vod_pic")?.takeIf { it.startsWith("http") },
+                poster = resolveAbsolute(baseApi, obj.str("vod_pic")),
                 summary = (obj.str("vod_blurb") ?: obj.str("vod_content"))?.stripTags()?.take(400),
                 year = obj.str("vod_year")?.take(4)?.toIntOrNull(),
                 area = obj.str("vod_area"),
@@ -190,23 +190,53 @@ internal class CmsApi(private val http: WeftHttp) {
             )
         }
 
-        /** `第01集$http://a.m3u8#第02集$http://b.m3u8`；也兼容只有 URL、没有名字的写法。 */
-        internal fun parsePlayUrl(raw: String): List<VodEpisode> = raw
+        /**
+         * `第01集$http://a.m3u8#第02集$http://b.m3u8`；也兼容只有 URL、没有名字的写法。
+         * 相对 / 协议相对地址按 [baseApi] 的站点 origin 补全；无法无歧义补全的（如裸相对路径）丢弃。
+         */
+        internal fun parsePlayUrl(raw: String, baseApi: String = ""): List<VodEpisode> = raw
             .split('#')
             .mapNotNull { segment ->
                 val text = segment.trim()
                 if (text.isEmpty() || text == "$$$") return@mapNotNull null
                 val cut = text.lastIndexOf('$')
                 if (cut < 0) {
-                    if (!text.startsWith("http")) return@mapNotNull null
-                    VodEpisode(title = "", url = text)
+                    val resolved = resolveAbsolute(baseApi, text) ?: return@mapNotNull null
+                    VodEpisode(title = "", url = resolved)
                 } else {
                     val name = text.substring(0, cut).trim()
                     val url = text.substring(cut + 1).trim()
-                    if (!url.startsWith("http")) return@mapNotNull null
-                    VodEpisode(title = name, url = url)
+                    val resolved = resolveAbsolute(baseApi, url) ?: return@mapNotNull null
+                    VodEpisode(title = name, url = resolved)
                 }
             }
+
+        /**
+         * 把采集接口里的封面 / 播放地址补成绝对 URL（苹果 CMS 常见 `//cdn/x.jpg`、`/upload/x.jpg`）：
+         * - `http(s)://` 原样返回；
+         * - `//host/path` 协议相对：沿用 [baseApi] 的 scheme；
+         * - `/path` 根相对：补 [baseApi] 的 `scheme://host[:port]`（不含 api 路径）；
+         * - 其余（`mac:` 附件协议、不带前导 `/` 的裸相对路径、空值）返回 null——
+         *   前者需要站点独立图片域名、后者可能相对播放页而非接口，缺少依据时不臆造错误地址。
+         */
+        internal fun resolveAbsolute(baseApi: String?, raw: String?): String? {
+            val url = raw?.trim().orEmpty()
+            if (url.isEmpty()) return null
+            if (url.startsWith("http://", ignoreCase = true) ||
+                url.startsWith("https://", ignoreCase = true)
+            ) {
+                return url
+            }
+            val base = baseApi?.trim().orEmpty()
+            val scheme = if (base.startsWith("https://", ignoreCase = true)) "https" else "http"
+            val authority = base.substringAfter("://", "").substringBefore('/')
+            val origin = authority.takeIf { it.isNotEmpty() }?.let { "$scheme://$it" }
+            return when {
+                url.startsWith("//") -> "$scheme:$url"
+                url.startsWith("/") && origin != null -> origin + url
+                else -> null
+            }
+        }
 
         /**
          * CMS 单站分页是否还有下一页（纯决策，便于单测）。

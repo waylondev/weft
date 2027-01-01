@@ -50,3 +50,14 @@
 5. **站点消失不静默换源**：详情 / 播放按 MediaId 找不到站点时抛明确 `NotFound`（「该站点已不在当前订阅中」），不再 `firstOrNull()` 回退到第一个站，避免播错内容。
 
 验证：`provider/subscription` 的 `jvmTest` 全绿（`SubscriptionParseTest` 覆盖 type 分流、urls 展开、多仓 key / 合并 / 失败计数、CMS 分页决策，`CmsApiTest` 保留采集解析）。**真实订阅端到端（添加 → 类别 → 列表 → 搜索 → 播放，含用户自填 `http://` 明文地址）仍需用户提供可用订阅 URL**，对应回归用例 `SUB-08`，未提供前不宣称真机已验。
+
+## 2027-01-01 补充二：`searchable` 能力门控与相对地址补全
+
+对照主流 TVBox / CatVod 配置（含高星公开订阅样例）与苹果 CMS v10 采集接口实际返回，补齐两处「配上真实订阅后才会暴露」的数据结构处理；仍不越过上面的范围边界（只做 CMS JSON 点播，不做 `lives[]` / `parses[]` / 爬虫 / 跨站排序）。
+
+1. **`sites[].searchable` 能力门控**：该字段表示站点是否参与聚合搜索，缺省 / `1` / `true` 视为可搜，仅显式 `0` / `false`（含字符串）为不可搜。搜索遍历只发请求给可搜站点，避免对关闭搜索的站发必失败请求、拖慢整次搜索；**该标记只影响搜索，分类 / 首页浏览仍可访问**（与 TVBox 语义一致）。`quickSearch`（快速搜索）与 `filterable`（分类筛选）当前没有对应 UI 与交互，不解析、不实现，避免为不存在的功能堆积字段。
+2. **相对 / 协议相对地址补全**：`vod_pic` 封面与 `vod_play_url` 剧集地址在真实采集站常为 `//cdn.example.com/x.jpg`（协议相对）或 `/upload/x.jpg`（根相对），旧逻辑用 `startsWith("http")` 会直接丢弃封面。统一用站点 `api` 的 `scheme://host[:port]` 补全这两类可无歧义解析的地址；**不带前导 `/` 的裸相对路径**（可能相对播放页而非接口目录）与苹果 CMS 的 `mac:` 附件协议（需站点独立图片域名 `imgurl`）缺少可靠基准，不臆造拼接，按空值处理。
+3. **不臆造 `vod_url` 播放兜底**：`vod_url` 不是苹果 CMS v10 的标准播放字段（标准播放地址是 `vod_play_url`，`vod_down_url` 是下载地址、不能当播放源）。移除旧注释中「有的只给 `vod_url`」的无据表述；`vod_play_url` 缺失或解析为空时，详情 / 播放按「没有可播放的线路」明确报错，而不是猜一个地址。
+4. **`type` 映射以主流 CatVod 为准**：`0`=CMS JSON、`1`=CMS XML、`3/4`=jar/Python 爬虫、`csp_` 前缀为爬虫；个别第三方文档把 `type=1` 描述成 CMS 直连，与真实主流配置不符，不采纳，避免把 XML 站误当 JSON 解析。
+
+验证：新增 `searchable` 解析 / 合并透传、`resolveAbsolute` 各形态、相对封面与相对播放地址补全等 JVM 用例，`:provider:subscription:jvmTest` 全绿。**SUB-08 真实订阅端到端仍阻塞于用户提供可用订阅 URL**，以上为离线结构兼容性加固，不等同真机验证。

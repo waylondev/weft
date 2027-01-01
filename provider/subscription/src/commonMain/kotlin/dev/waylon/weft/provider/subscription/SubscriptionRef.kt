@@ -34,4 +34,9 @@ internal data class CmsSource(
     val key: String,
     val name: String,
     val api: String,
+    /**
+     * 是否参与聚合搜索（TVBox `sites[].searchable`，缺省视为可搜）。
+     * 仅影响搜索；`searchable=0` 的站仍可在分类 / 首页浏览（与 TVBox 语义一致）。
+     */
+    val searchable: Boolean = true,
 )

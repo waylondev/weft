@@ -79,6 +79,65 @@ class CmsApiTest {
     }
 
     @Test
+    fun `相对与协议相对地址按站点 origin 补全，无法确定的不臆造`() {
+        val base = "https://api.example.com/api.php/provide/vod"
+        assertEquals("https://img.example.com/a.jpg", CmsApi.resolveAbsolute(base, "https://img.example.com/a.jpg"))
+        assertEquals("https://img.example.com/a.jpg", CmsApi.resolveAbsolute(base, "//img.example.com/a.jpg"))
+        assertEquals("https://api.example.com/upload/a.jpg", CmsApi.resolveAbsolute(base, "/upload/a.jpg"))
+        assertEquals(
+            "http://api.example.com:8080/u/a.jpg",
+            CmsApi.resolveAbsolute("http://api.example.com:8080/api", "/u/a.jpg"),
+        )
+        // 裸相对路径可能相对播放页而非接口目录；mac: 是独立附件协议，缺少站点图片域名，均不臆造。
+        assertNull(CmsApi.resolveAbsolute(base, "upload/a.jpg"))
+        assertNull(CmsApi.resolveAbsolute(base, "mac:upload/a.jpg"))
+        assertNull(CmsApi.resolveAbsolute(base, ""))
+        assertNull(CmsApi.resolveAbsolute(base, null))
+    }
+
+    @Test
+    fun `列表与详情的相对封面和相对播放地址被补全`() {
+        val base = "https://api.example.com/api.php/provide/vod"
+        val list = CmsApi.parseList(
+            """
+            {"list":[
+              {"vod_id":1,"vod_name":"一","vod_pic":"//img.example.com/1.jpg"},
+              {"vod_id":2,"vod_name":"二","vod_pic":"/up/2.jpg"}
+            ]}
+            """.trimIndent(),
+            base,
+        )
+        assertEquals("https://img.example.com/1.jpg", list.items[0].poster)
+        assertEquals("https://api.example.com/up/2.jpg", list.items[1].poster)
+
+        val detail = CmsApi.parseDetail(
+            """
+            {"list":[{"vod_id":1,"vod_name":"一","vod_pic":"/up/d.jpg",
+              "vod_play_from":"m3u8",
+              "vod_play_url":"第1集${'$'}//cdn.example.com/1.m3u8#第2集${'$'}/v/2.m3u8"}]}
+            """.trimIndent(),
+            "1",
+            base,
+        )
+        assertEquals("https://api.example.com/up/d.jpg", detail.poster)
+        assertEquals("https://cdn.example.com/1.m3u8", detail.episodes[0].url)
+        assertEquals("https://api.example.com/v/2.m3u8", detail.episodes[1].url)
+    }
+
+    @Test
+    fun `播放串补全时保留集名并丢弃无法解析的地址`() {
+        val episodes = CmsApi.parsePlayUrl(
+            "第1集${'$'}//cdn.example.com/a.m3u8#第2集${'$'}/v/b.m3u8#坏的",
+            "https://api.example.com/api.php/provide/vod",
+        )
+        assertEquals(2, episodes.size)
+        assertEquals("第1集", episodes[0].title)
+        assertEquals("https://cdn.example.com/a.m3u8", episodes[0].url)
+        assertEquals("第2集", episodes[1].title)
+        assertEquals("https://api.example.com/v/b.m3u8", episodes[1].url)
+    }
+
+    @Test
     fun `采集地址自带查询串时不会拼坏`() {
         assertEquals(
             "https://x.example.com/api.php/provide/vod?ac=videolist&pg=1",

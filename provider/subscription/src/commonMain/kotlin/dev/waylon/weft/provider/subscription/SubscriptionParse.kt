@@ -23,6 +23,8 @@ internal data class RawSite(
     val name: String,
     val api: String,
     val type: Int?,
+    /** 是否参与聚合搜索（TVBox `searchable`，缺省可搜）；只影响搜索，不影响分类浏览。 */
+    val searchable: Boolean = true,
 )
 
 /** 被跳过站点的分类计数。 */
@@ -124,7 +126,12 @@ internal object SubscriptionParse {
             parsed.sites.forEach { raw ->
                 val globalKey = globalKey(repo.repoToken, raw.key)
                 if (seen.add(globalKey)) {
-                    sources += CmsSource(key = globalKey, name = raw.name, api = raw.api)
+                    sources += CmsSource(
+                        key = globalKey,
+                        name = raw.name,
+                        api = raw.api,
+                        searchable = raw.searchable,
+                    )
                 }
             }
         }
@@ -189,8 +196,24 @@ internal object SubscriptionParse {
         if (name.isNullOrBlank()) return Classified.Skip(SkipReason.INVALID)
 
         return Classified.Include(
-            RawSite(key = rawKey ?: name, name = name, api = api, type = type),
+            RawSite(
+                key = rawKey ?: name,
+                name = name,
+                api = api,
+                type = type,
+                searchable = searchableOf(obj),
+            ),
         )
+    }
+
+    /**
+     * TVBox `sites[].searchable`：是否参与聚合搜索。缺省 / `1` / `true` 视为可搜，
+     * 仅显式 `0` / `false`（含字符串形式）视为不可搜。布尔、数字、字符串统一按文本判定，
+     * 避免依赖不同 kotlinx-serialization 版本的布尔类型 API。
+     */
+    private fun searchableOf(obj: JsonObject): Boolean {
+        val value = (obj["searchable"] as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase()
+        return value !in setOf("0", "false", "no", "off")
     }
 
     private fun SubscriptionSkipped.add(reason: SkipReason): SubscriptionSkipped = when (reason) {
