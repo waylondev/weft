@@ -273,11 +273,11 @@ class CommentsViewModelTest {
         val viewModel = vm(provider)
         advanceUntilIdle()
 
-        assertEquals(
-            "热门评论就这些，切到「最新」看更多",
-            viewModel.state.value.listEndLabel,
-            "热门精选提前结束不能写「已经到底了 · 全部 5000 条」",
-        )
+        // total 远大于已加载且无游标：限流/精选预览，不能再笃定引导「切最新」，
+        // 也不能写「已经到底了 · 全部 5000 条」。
+        val hotLabel = viewModel.state.value.listEndLabel
+        assertTrue(hotLabel.contains("精选") || hotLabel.contains("登录"), hotLabel)
+        assertFalse(hotLabel.contains("已经到底"))
 
         viewModel.select(CommentSort.Newest)
         advanceUntilIdle()
@@ -287,6 +287,32 @@ class CommentsViewModelTest {
             viewModel.state.value.listEndLabel,
             "最新序只拿到部分时也不能谎称全部 3 条已看完",
         )
+    }
+
+    @Test
+    fun `empty second page keeps known total and does not claim the end`() = runTest(dispatcher) {
+        // 线上风控形态（2027-01-01 实测）：首页 3 条、all_count=1134、next=2；
+        // 第二页 replies=[] 且不带 all_count（解析 total=0）、next=0。
+        // 空续页不能用 0 覆盖总数，否则会误显示「已经到底了」并吞掉登录/精选引导。
+        val provider = FakeProvider(
+            pages = mapOf(
+                null to CommentPage(listOf(comment(1), comment(2), comment(3)), total = 1134, nextCursor = "2"),
+                "2" to CommentPage(emptyList(), total = 0, nextCursor = null),
+            ),
+        )
+        val viewModel = vm(provider)
+        advanceUntilIdle()
+
+        viewModel.loadMore()
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals(listOf("c1", "c2", "c3"), state.items.map { it.id })
+        assertEquals(1134, state.total, "空续页必须保留首页已知总数")
+        assertNull(state.nextCursor)
+        assertFalse(state.canLoadMore)
+        assertFalse(state.listEndLabel.contains("已经到底"))
+        assertTrue(state.listEndLabel.contains("精选") || state.listEndLabel.contains("登录"))
     }
 
     @Test

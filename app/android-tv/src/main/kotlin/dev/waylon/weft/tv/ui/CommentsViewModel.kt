@@ -58,8 +58,13 @@ class CommentsViewModel(
         val listEndLabel: String
             get() {
                 val reachedTotal = total <= 0 || items.size >= total
+                // 总数远多于已加载、且上游已不给游标：游客/风控会话常只放几条精选预览
+                // （实测 total 上千、首页 3 条、第二页空），UP 主也可能开评论精选。
+                // 此时「切最新」未必有更多（最新序同样被限流），不能笃定引导切排序。
+                val limitedPreview = !reachedTotal && nextCursor == null && total - items.size > 20
                 return when {
                     reachedTotal -> "已经到底了"
+                    limitedPreview -> "评论只放出了少量精选，登录账号或稍后重试可看更多，也可切到「最新」"
                     sort == CommentSort.Hot -> "热门评论就这些，切到「最新」看更多"
                     else -> "暂时只加载到这些"
                 }
@@ -138,7 +143,9 @@ class CommentsViewModel(
                 loading = false,
                 loadingMore = false,
                 items = merged,
-                total = result.total,
+                // 空续页 / 风控精选页可能不带 all_count（解析为 0），不能用 0 覆盖首页
+                // 已知总数：否则会误判「已经到底」，把精选/登录引导一起吞掉。
+                total = result.total.takeIf { it > 0 } ?: current.total,
                 nextCursor = if (stalePage) null else result.nextCursor,
                 error = null,
                 appendError = null,
