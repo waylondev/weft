@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.waylon.weft.provider.playlist.PlaylistNames
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
@@ -159,7 +160,7 @@ fun SourcesScreen(vm: SourcesViewModel) {
                     MetaChip("M3U")
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        playlist.name,
+                        PlaylistNames.displayName(playlist.name, playlist.url),
                         style = WeftType.Body,
                         color = WeftColors.TextPrimary,
                         maxLines = 1,
@@ -266,10 +267,12 @@ fun SourcesScreen(vm: SourcesViewModel) {
 }
 
 /** 推荐播单只收录公开托管、地址长期稳定的 IPTV 列表；Weft 不镜像、不内置内容。 */
+// 只保留对国内网络相对有价值的公开列表；「全球」「Free-TV」以海外频道为主、国内大多无法播放，
+// 且全球列表条目数万、首次解析很慢，真机反馈「另外两个用不成」，故不再作为推荐入口
+//（用户仍可自行粘贴任意 M3U 地址；已添加到本地的播单可在下方手动移除）。
+// 公开 IPTV 列表的频道可用性受上游与网络影响，不保证全部可播。
 private val SUGGESTED_PLAYLISTS = listOf(
     "iptv-org 中国" to "https://iptv-org.github.io/iptv/countries/cn.m3u",
-    "iptv-org 全球" to "https://iptv-org.github.io/iptv/index.m3u",
-    "Free-TV" to "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8",
 )
 
 /**
@@ -366,6 +369,14 @@ private fun ProviderRow(
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // 与首页源行共用同一枚品牌徽标，设置里也能一眼认出每个源。
+            SourceMark(
+                providerId = id,
+                displayName = name,
+                size = 42.dp,
+                corner = 12.dp,
+            )
+            Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(name, style = WeftType.Title.copy(fontSize = 20.sp), color = WeftColors.TextPrimary)

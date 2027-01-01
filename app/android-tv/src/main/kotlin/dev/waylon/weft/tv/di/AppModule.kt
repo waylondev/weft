@@ -113,15 +113,17 @@ val appModule = module {
         val store: WeftStore = get()
         ProviderHub(
             providers = listOf<VideoProvider>(
+                // 顺序即首页源行 / 源管理 / 搜索源的统一顺序：高频、免配置的内置源在前，
+                // 需用户自行添加地址、使用成本高的「播单 / 订阅」容器后置（2027-01-01 用户拍板）。
                 // 默认开 B 站 / A 站 / PeerTube（免登录且国内实测可达，见 Entities.DEFAULT_ENABLED_PROVIDERS）。
                 // 播单 / 订阅是用户自建容器，添加地址时由 SourcesViewModel 自动开启；
                 // Internet Archive 国内持续超时，保留注册但默认关，在「源管理」打开后才接通。
                 get<BiliProvider>(),
                 get<AcFunProvider>(),
-                get<PlaylistProvider>(),
-                get<SubscriptionProvider>(),
                 get<PeerTubeProvider>(),
                 get<ArchiveProvider>(),
+                get<PlaylistProvider>(),
+                get<SubscriptionProvider>(),
             ),
             enabledIds = { store.settings.value.enabledProviderIds },
         )
@@ -166,6 +168,13 @@ data class PlayerRequest(
      */
     val queue: List<MediaItem> = emptyList(),
     val queueIndex: Int = 0,
+    /**
+     * 会话队列是当前详情 [episodes] 的投影（直播播单的频道表）：上下换台只在同一播放路由内
+     * 换 episode，不导航到频道详情、不替换详情返回栈。否则换台会把播单两栏详情 pop 掉，
+     * 播放页返回后落到单频道空详情，分组 / 滚动位置也一起丢失。跨作品相关推荐与连播保持
+     * false，仍走 switchPlayer 重建「新详情 + 新播放」。
+     */
+    val inPlaceEpisodes: Boolean = false,
 ) {
     fun next(): PlayerRequest? {
         if (episodes.size < 2) return null

@@ -112,6 +112,11 @@ fun FocusableSurface(
      * 这时按 key 永远找不回来——按位置落回去，才是"退出来还在原地"的观感。
      */
     focusIndex: Int? = null,
+    /**
+     * 这张卡所属的浏览上下文（如直播播单的分组 key）。仅用于返回时的「位置兜底」校验：
+     * 跨上下文的同序号卡片不视为同一落点；稳定 [focusKey] 命中不受此限制。null 表示不限制。
+     */
+    restoreScope: String? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     var focusedState by remember { mutableStateOf(false) }
@@ -146,9 +151,9 @@ fun FocusableSurface(
         if (entryFocus) FocusMemory.pushEntry(entryToken, entryPrimary) { onClickLatest.value() }
         onDispose { FocusMemory.popEntry(entryToken) }
     }
-    LaunchedEffect(focusKey, focusIndex, FocusMemory.signal) {
+    LaunchedEffect(focusKey, focusIndex, restoreScope, FocusMemory.signal) {
         val landed = if (FocusMemory.restorePending) {
-            FocusMemory.claimRestore(focusKey, focusIndex)
+            FocusMemory.claimRestore(focusKey, focusIndex, restoreScope)
         } else {
             focusKey != null && FocusMemory.claim(focusKey)
         }
@@ -287,7 +292,7 @@ fun FocusableSurface(
                     "focus key=$focusKey node=${System.identityHashCode(focusNodeId)} on=${it.isFocused}",
                 )
                 if (it.isFocused && focusKey != null) {
-                    FocusMemory.note(focusKey, focusIndex)
+                    FocusMemory.note(focusKey, focusIndex, restoreScope)
                 }
                 if (focusedState != it.isFocused) {
                     focusedState = it.isFocused
@@ -315,6 +320,12 @@ fun FocusableSurface(
 object FocusMemory {
     private var lastKey: String? = null
     private var lastIndex: Int? = null
+    /**
+     * 离开时焦点卡所在的浏览上下文（如直播播单的分组 key）。
+     * 位置兜底只在同一上下文内生效：不同分组里的同序号卡是另一个频道，不能按位置误恢复。
+     * null 表示上下文未知（首页 / 搜索等不传），此时退化为不做上下文限制。
+     */
+    private var lastScope: String? = null
     private var claimedFor = -1
     var signal by mutableIntStateOf(0)
         private set
@@ -341,19 +352,31 @@ object FocusMemory {
     /** 诊断钩子：宿主接上以后，入口焦点的每次尝试都会留一行记录（遥控器问题只能这样查）。 */
     var debugSink: ((String) -> Unit)? = null
 
-    fun note(key: String, index: Int? = null) {
-        // 焦点一旦自己落回"离开时那张卡"（或它的原位置），这次返回还焦点就算完成，重试循环据此收手。
-        val landed = restorePending && (key == lastKey || (index != null && index == lastIndex))
+    fun note(key: String, index: Int? = null, scope: String? = null) {
+        // 焦点一旦自己落回"离开时那张卡"（或同一上下文里它的原位置），这次返回还焦点就算完成，
+        // 重试循环据此收手。跨上下文的同序号位置不算命中（见 claimsRestore）。
+        val indexMatches = index != null && index == lastIndex && scopeMatches(scope)
+        val landed = restorePending && (key == lastKey || indexMatches)
+        // 返回还焦点进行中，列表重建 / 旧节点释放时 Compose 可能先把焦点默认落到首格等非目标卡。
+        // 这次获焦既不是原卡、也不是同上下文原位置，就绝不能覆盖"离开时的 spot"：否则随后的
+        // claimRestore 会拿这个默认落点当恢复目标（同序号还可能是另一张卡），真正的原卡再也
+        // 接不回焦点，表现为"播放返回后焦点跑到第一格"。只有目标自己获焦才更新并落地。
+        if (restorePending && !landed) return
         lastKey = key
         lastIndex = index
+        lastScope = scope
         if (landed) restorePending = false
     }
 
-    /** 离开时焦点所在卡片的身份：key 认卡，index 认位置（卡被过滤掉时用）。 */
-    class Spot(val key: String?, val index: Int?)
+    /** 位置兜底的上下文一致性：任一侧未知（null）时不限制，保持首页 / 搜索等旧行为。 */
+    private fun scopeMatches(scope: String?): Boolean =
+        lastScope == null || scope == null || scope == lastScope
+
+    /** 离开时焦点所在卡片的身份：key 认卡，index 认位置（卡被过滤掉时用），scope 限定位置上下文。 */
+    class Spot(val key: String?, val index: Int?, val scope: String? = null)
 
     val spot: Spot?
-        get() = lastKey?.let { Spot(it, lastIndex) }
+        get() = lastKey?.let { Spot(it, lastIndex, lastScope) }
 
     /**
      * 这次返回还有没有"等焦点回到原卡片"没完成。
@@ -450,6 +473,7 @@ object FocusMemory {
     fun clearSpot() {
         lastKey = null
         lastIndex = null
+        lastScope = null
         restorePending = false
     }
 
@@ -510,22 +534,36 @@ object FocusMemory {
      * 位置命中只在这轮信号还没被认领时生效，且必须由列表显式给出 index——
      * 没有 index 的控件（按钮、入口卡）永远走 key 那条路，不会被位置误命中。
      */
-    fun claimRestore(key: String?, index: Int?): Boolean {
+    fun claimRestore(key: String?, index: Int?, scope: String? = null): Boolean {
         if (!restorePending || claimedFor == signal) return false
-        if (!claimsRestore(lastKey, lastIndex, key, index)) return false
+        if (!claimsRestore(lastKey, lastIndex, key, index, lastScope, scope)) return false
         claimedFor = signal
-        debugSink?.invoke("restore claim key=$key index=$index")
+        debugSink?.invoke("restore claim key=$key index=$index scope=$scope")
         return true
     }
 
     /**
      * 返回还焦点该由谁接住。
      *
-     * **纯函数**：原卡片还在就认卡（同一个视频可能被看过过滤挪了位置，卡还在就还是它）；
-     * 原卡不在了（刚看完被藏掉）就认位置——用户看到的"退出来还在原地"就是这一条。
+     * **纯函数**：原卡片还在就认卡（同一个视频可能被看过过滤挪了位置，卡还在就还是它；
+     * 即使它出现在另一个分组 / 上下文里，稳定 id 命中仍可恢复）；原卡不在了（刚看完被藏掉）
+     * 才认位置——但位置兜底必须在同一浏览上下文（[spotScope] == [scope]，如同一播单分组）内，
+     * 否则"新闻组第 3 格"在"全部组"里对应的是另一个频道，按序号跳过去是错的。
+     * 任一侧上下文为 null（首页 / 搜索等未声明）时不做限制，保持旧行为。
      */
-    fun claimsRestore(spotKey: String?, spotIndex: Int?, key: String?, index: Int?): Boolean =
-        (key != null && key == spotKey) || (index != null && index == spotIndex)
+    fun claimsRestore(
+        spotKey: String?,
+        spotIndex: Int?,
+        key: String?,
+        index: Int?,
+        spotScope: String? = null,
+        scope: String? = null,
+    ): Boolean {
+        val keyHit = key != null && key == spotKey
+        val sameScope = spotScope == null || scope == null || scope == spotScope
+        val indexHit = index != null && index == spotIndex && sameScope
+        return keyHit || indexHit
+    }
 
     /**
      * 入口卡认领：一轮信号只放一张卡；非强制轮次在已经有焦点时不抢。

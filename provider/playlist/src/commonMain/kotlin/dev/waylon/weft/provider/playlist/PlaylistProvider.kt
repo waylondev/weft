@@ -52,8 +52,9 @@ class PlaylistProvider(
         val cards = configs.map { config ->
             MediaItem(
                 id = MediaId(this.id, playlistValue(config.id)),
-                title = friendlyName(config.name, config.url),
-                subtitle = "播单 · 点击查看频道",
+                title = PlaylistNames.displayName(config.name, config.url),
+                subtitle = PlaylistNames.hostOf(config.url)?.let { "$it · 点击查看频道" }
+                    ?: "播单 · 点击查看频道",
                 badge = "M3U",
             )
         }
@@ -74,7 +75,7 @@ class PlaylistProvider(
                 hits += MediaItem(
                     id = MediaId(this.id, channelValue(config.id, channel.index)),
                     title = channel.name,
-                    subtitle = config.name,
+                    subtitle = PlaylistNames.displayName(config.name, config.url),
                     live = true,
                     badge = "直播",
                 )
@@ -93,7 +94,7 @@ class PlaylistProvider(
             return MediaDetail(
                 id = MediaId(this.id, channelValue(playlistId, channelIndex)),
                 title = channel.name,
-                summary = "来自播单「${friendlyName(config.name, config.url)}」" +
+                summary = "来自播单「${PlaylistNames.displayName(config.name, config.url)}」" +
                     (groupLabel(channel.group)?.let { " · $it" } ?: ""),
                 genres = listOfNotNull(groupLabel(channel.group)),
                 isLive = true,
@@ -103,7 +104,7 @@ class PlaylistProvider(
         val list = channels(playlistId)
         return MediaDetail(
             id = MediaId(this.id, playlistValue(playlistId)),
-            title = friendlyName(config.name, config.url),
+            title = PlaylistNames.displayName(config.name, config.url),
             summary = "共 ${list.size} 个频道",
             // 「直播」由 isLive 徽章统一表达；genres 只放内容分类，避免标签重复。
             genres = emptyList(),
@@ -166,21 +167,6 @@ class PlaylistProvider(
         } else {
             value.substring(0, hash) to value.substring(hash + 1).toIntOrNull()
         }
-    }
-
-    /** 播单名可能是直接粘贴的 URL：展示时取主机名，避免详情标题糊成一长串链接。 */
-    private fun friendlyName(name: String, url: String): String {
-        val raw = name.trim()
-        val looksLikeUrl = raw.contains("://") || raw.startsWith("www.") ||
-            (raw.contains('.') && raw.contains('/'))
-        if (!looksLikeUrl) return raw.ifBlank { hostOf(url) ?: "播单" }
-        return hostOf(raw) ?: hostOf(url) ?: raw
-    }
-
-    private fun hostOf(value: String): String? {
-        val host = value.substringAfter("://", value).substringBefore('/')
-            .substringBefore('?').removePrefix("www.").trim()
-        return host.takeIf { it.isNotBlank() && '.' in it }
     }
 
     /**

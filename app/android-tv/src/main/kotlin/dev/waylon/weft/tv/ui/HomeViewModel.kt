@@ -15,6 +15,7 @@ import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.store.WeftStore
+import dev.waylon.weft.provider.playlist.PlaylistProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -226,6 +227,19 @@ class HomeViewModel(
                     refresh()
                 }
         }
+        // 播单实例增删（在「源管理」添加 / 移除 M3U）不会改变源开关，上面的 enabledProviderIds
+        // 监听收不到；而「我的播单」是 home() 用本地配置现算的整页源，首页又缓存了首屏，
+        // 不单独失效就会出现「源管理里已删、返回首页仍是旧卡片，重启才更新」。
+        viewModelScope.launch {
+            store.settings
+                .map { it.playlists }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    Diag.log("home", "playlists changed -> ${it.size}")
+                    invalidateLocalHomeSource(PlaylistProvider.ID)
+                }
+        }
         // 右上角账号图标点亮：只看本机凭证是否存在，不发起网络请求。
         viewModelScope.launch {
             val accountIds = hub.accounts().map { it.first }.toSet()
@@ -422,6 +436,43 @@ class HomeViewModel(
                     publish()
                 }
             }
+        }
+    }
+
+    /**
+     * 让某个「本地实例驱动的整页型源」（典型：我的播单，[PlaylistProvider.home] 用本地配置
+     * 现算、不发网络）的首屏缓存失效。
+     *
+     * 只清该源的分区 / 条目 / 分页与加载占位，保留其它源的内容墙和滚动位置：
+     * - 用户正停在该源：立即用最新本地配置重取 home()；
+     * - 正在别的源：仅清缓存，下次切过去时 [loadHomeProvider] 现取，不打断当前浏览。
+     *
+     * 目录型源（B 站 / A 站 / 订阅）的分区骨架来自 catalog()，实例增删需要整轮 [refresh]
+     * 重建，不走这里；当前只有播单是「home() 读本地实例列表」的整页源。
+     */
+    private fun invalidateLocalHomeSource(providerId: String) {
+        val staleKeys = rawSections.filter { it.providerId == providerId }.map { it.key }
+        if (staleKeys.isEmpty()) return
+        rawSections = rawSections.filterNot { it.providerId == providerId }
+        staleKeys.forEach { key ->
+            rawItems.remove(key)
+            pageOf.remove(key)
+            hasMore.remove(key)
+            loadingKeys.remove(key)
+        }
+        val activeHere = _state.value.activeProvider == providerId
+        if (activeHere && hub.active().any { it.id == providerId }) {
+            _state.update {
+                it.copy(
+                    hotKey = "",
+                    loadingProvider = null,
+                    wallFailure = null,
+                    emptyKeys = it.emptyKeys - staleKeys.toSet(),
+                )
+            }
+            loadHomeProvider(providerId)
+        } else {
+            publish()
         }
     }
 

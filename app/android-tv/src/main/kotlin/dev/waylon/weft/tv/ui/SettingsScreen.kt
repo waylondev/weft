@@ -82,7 +82,7 @@ fun SettingsScreen(
         Spacer(Modifier.height(12.dp))
         SettingRow(
             title = "源管理",
-            value = "${settings.enabledProviderIds.size} 个源",
+            value = "已启用 ${settings.enabledProviderIds.size} 个",
             onClick = onOpenSources,
         )
 

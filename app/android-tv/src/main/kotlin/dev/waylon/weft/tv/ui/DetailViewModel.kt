@@ -51,11 +51,58 @@ class DetailViewModel(
         val notice: String? = null,
         /** 相关推荐。空表示该源不给或暂时取不到——不显示这一块，而不是显示"暂无"。 */
         val related: List<MediaItem> = emptyList(),
+        /** 首屏相关推荐加载中：此时 [related] 为空，渲染骨架横条，避免整块消失后内容突然冒出。 */
+        val relatedLoading: Boolean = false,
         /** 相关推荐下一页页码；null 表示没有更多（源不支持分页或已到底）。 */
         val relatedNextPage: Int? = null,
         /** 相关推荐翻页尾部状态：加载中 / 失败重试；首屏失败整块隐藏，不进这个状态。 */
         val relatedPaged: PagedState = PagedState.Idle,
+        /**
+         * 直播播单两栏当前选中的分组 key。放在 VM 而不是 Composable 的 rememberSaveable：
+         * 进播放页再返回时详情子树会被 stop/dispose，局部保存状态在真机上曾回退到「全部」；
+         * VM 按详情 mediaId 作用域、播放页压栈期间保留，返回原样恢复。
+         */
+        val liveGroupKey: String = GROUP_ALL,
     )
+
+    /**
+     * 右栏频道网格的滚动位置（首个可见项下标 + 偏移）。滚动时高频回写，故意做成不进
+     * [UiState] 的普通字段，避免每次滚动都触发整页重组；同样由 VM 跨播放页保留，
+     * 浏览器重建时作为 LazyGridState 的初始位置，返回停在离开时那一行。
+     */
+    var liveGridFirstIndex: Int = 0
+        private set
+    var liveGridFirstOffset: Int = 0
+        private set
+
+    /**
+     * 左栏分组列表的滚动位置，同样跨播放页保留：分组很多、用户滚到下方选了某组后，
+     * 返回时左栏仍停在那一组，而不是弹回顶部。
+     */
+    var liveGroupFirstIndex: Int = 0
+        private set
+    var liveGroupFirstOffset: Int = 0
+        private set
+
+    /** 用户在左栏切换分组（焦点即选 / 确认）。切组后右栏回到第一行。 */
+    fun selectLiveGroup(key: String) {
+        if (_state.value.liveGroupKey == key) return
+        _state.update { it.copy(liveGroupKey = key) }
+        liveGridFirstIndex = 0
+        liveGridFirstOffset = 0
+    }
+
+    /** 网格滚动回调：只记录位置，不驱动重组。 */
+    fun saveLiveGridScroll(firstIndex: Int, firstOffset: Int) {
+        liveGridFirstIndex = firstIndex
+        liveGridFirstOffset = firstOffset
+    }
+
+    /** 左栏分组滚动回调：只记录位置，不驱动重组。 */
+    fun saveLiveGroupScroll(firstIndex: Int, firstOffset: Int) {
+        liveGroupFirstIndex = firstIndex
+        liveGroupFirstOffset = firstOffset
+    }
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -83,7 +130,9 @@ class DetailViewModel(
     fun load() {
         viewModelScope.launch {
             store.load()
-            _state.update { it.copy(loading = true, error = null) }
+            // relatedLoading 从一开始就置位：详情主体一渲染，"相关推荐"标题与骨架就占位，
+            // 不会等详情 / 点赞请求链走完才整块插入（真机反馈"一开始没有，过一会突然冒出来"）。
+            _state.update { it.copy(loading = true, error = null, relatedLoading = true) }
             runCatching { hub.detail(mediaId) }
                 .onSuccess { detail ->
                     _state.update {
@@ -98,15 +147,9 @@ class DetailViewModel(
                 .onFailure { error ->
                     _state.update { it.copy(loading = false, error = ContentFailures.from(error).message) }
                 }
-            // 点赞态单独问一次：它是写操作的前置。
-            // 问不到（没登录的源会直接失败）就不出现这枚按钮 —— 以前一律置 true，
-            // 于是未登录的 B 站也会露出「点赞」，按下去必然失败，用户只会觉得按钮坏了。
-            val reactions = hub.provider(mediaId.providerId) as? ReactionProvider
-            if (reactions != null) {
-                val liked = runCatching { reactions.isLiked(mediaId) }.getOrNull()
-                _state.update { it.copy(likedSupported = liked != null, liked = liked == true) }
-            }
-            // 相关推荐独立加载：它是"锦上添花"，慢或失败都不能拖住详情页主体。
+            // 相关推荐独立加载，且尽早发起（排在点赞态查询之前）：它是"锦上添花"，慢或失败都
+            // 不能拖住详情页主体；但占位必须随详情首帧出现（relatedLoading 已在 load 开头置位），
+            // 否则标题与骨架会在后面的网络往返结束后才突然插入。
             // 首屏失败（含 Hub 超时 / 不支持）统一收敛为空，整块隐藏；翻页失败走
             // loadMoreRelated 的尾部错误，保留已加载横条，不把异常当成"到底"。
             val first = runCatching {
@@ -114,7 +157,12 @@ class DetailViewModel(
             }.getOrNull()
             if (first == null) {
                 _state.update {
-                    it.copy(related = emptyList(), relatedNextPage = null, relatedPaged = PagedState.Idle)
+                    it.copy(
+                        related = emptyList(),
+                        relatedNextPage = null,
+                        relatedPaged = PagedState.Idle,
+                        relatedLoading = false,
+                    )
                 }
             } else {
                 // 不做"看过就摘"的过滤：上游给什么就是什么，只把"当前这条自己"剔掉。
@@ -124,8 +172,17 @@ class DetailViewModel(
                         related = items,
                         relatedNextPage = first.nextPage,
                         relatedPaged = if (first.nextPage != null) PagedState.Idle else PagedState.End,
+                        relatedLoading = false,
                     )
                 }
+            }
+            // 点赞态单独问一次：它是写操作的前置。
+            // 问不到（没登录的源会直接失败）就不出现这枚按钮 —— 以前一律置 true，
+            // 于是未登录的 B 站也会露出「点赞」，按下去必然失败，用户只会觉得按钮坏了。
+            val reactions = hub.provider(mediaId.providerId) as? ReactionProvider
+            if (reactions != null) {
+                val liked = runCatching { reactions.isLiked(mediaId) }.getOrNull()
+                _state.update { it.copy(likedSupported = liked != null, liked = liked == true) }
             }
         }
     }

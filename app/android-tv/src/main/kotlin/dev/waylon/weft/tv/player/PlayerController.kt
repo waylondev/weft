@@ -128,11 +128,18 @@ internal class PlayerController(
 
     fun togglePlay() {
         val wasPlaying = playWhenReady
-        if (wasPlaying) player?.pause() else player?.play()
-        // 暂停时必须呼出控制条（遥控器/触摸都要能立刻选控件）；恢复播放时不在这里强显——
-        // 画面层恢复由 PlayerKeyRouter 决定收起回观看态，按钮上恢复则保留控制条到自动隐藏。
-        // onBar 也不在此改：遥控器焦点层由 router 按播放/暂停态决定；触摸手势调用后显式退回画面层。
-        if (wasPlaying) controlsVisible = true
+        if (wasPlaying) {
+            player?.pause()
+            // 暂停时必须呼出控制条（遥控器/触摸都要能立刻选控件）。
+            controlsVisible = true
+        } else {
+            player?.play()
+            // 恢复播放即回到观看态：收起控制条与按钮焦点，随后 ↑/↓ 立刻可换台、左右可快进，
+            // 不必等 5 秒自动隐藏（按钮行点「播放」与画面层确定恢复走同一条收口）。
+            controlsVisible = false
+            onBar = false
+            onHotRow = false
+        }
         touch()
     }
 

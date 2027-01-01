@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   按固定遥控器按键序列遍历：首页顶部桥 -> 内容墙深滚振荡取证 -> 详情/播放返回恢复 ->
-  播放中 OK 暂停即进按钮行 -> 暂停态 RIGHT 移动按钮而非快进 -> 按钮行 DOWN/UP 与控制条隐藏态 UP/DOWN 同为换台语义、焦点不丢（方案 A）。
+  播放中 OK 暂停即进按钮行 -> 暂停态 RIGHT 移动按钮而非快进 -> 控件态按钮行 UP/DOWN 只在焦点层移动、到边界原地停住不换台，播放键恢复收起控制条后，观看态 UP/DOWN 才换台（双模式 A）。
   每一步逐屏截图，并尝试拉取应用导出的诊断文件与崩溃日志。
 
   脚本只做 keyevent + screencap + pull + logcat，不做坐标点击（避免不同分辨率误触，
@@ -158,13 +158,13 @@ Step -Title "D3 播放中 OK 暂停：应立即出现控制条且播放/暂停�
 Step -Title "D4 暂停态 RIGHT 两次：焦点应在清晰度/倍速等按钮间移动，进度条不应快进" -Key "KEYCODE_DPAD_RIGHT" -WaitMs 700
 Send-Key "KEYCODE_DPAD_RIGHT" -WaitMs 700
 Save-Shot "10-paused-right"
-Step -Title "D5 暂停态 DOWN：按钮行 DOWN=切下一个意图（无队列弹到底 HUD），焦点框必须仍在按钮行、不回无高亮画面层（FOCUS-05/14 方案 A）" -Key "KEYCODE_DPAD_DOWN" -WaitMs 900 -Shot "11-paused-down"
+Step -Title "D5 控件态按钮行 DOWN：已到最底排，必须原地停住、不换台、不收起、焦点框仍在当前按钮（双模式 A，FOCUS-05/14）" -Key "KEYCODE_DPAD_DOWN" -WaitMs 900 -Shot "11-paused-down"
 
-# ---------- E. 恢复播放 -> 控制条自动隐藏 -> 隐藏态 UP/DOWN 换台语义 ----------
-# 方案 A：D3 暂停后焦点一直在按钮行，D4 RIGHT 把焦点移到了右侧按钮，D5 DOWN 也不会把焦点
-# 带回画面层（按钮行 DOWN=换台意图，焦点不丢）。因此恢复播放前先连按 LEFT 回到最左的播放键，
-# 再 CENTER（onBar=true 且 index=0 -> ClickControl(播放/暂停)）。若 D5 在真实队列上触发了切台
-# 重建，本序列应改按 PLAYER-12 人工验证（新页是收起控制条的看片态），不要套用无队列分支。
+# ---------- E. 播放键恢复 -> 立即回观看态（控制条收起）-> 观看态 UP/DOWN 换台 ----------
+# 双模式 A：D3 暂停后焦点在按钮行，D4 RIGHT 移到右侧按钮，D5 DOWN 在按钮行原地停住（不换台）。
+# 恢复播放前连按 LEFT 回到最左播放键再 CENTER（onBar=true 且 index=0 -> ClickControl）；
+# 351 起在播放键恢复会立即收起控制条回观看态，随后 UP/DOWN 才是换台。控件态若要换台，
+# 用行内显式「上一个/下一个」按钮（需真实队列，按队首/队尾门控出现）。
 Write-Host ""
 Write-Host "== E 回播放键恢复播放，等控制条自动隐藏，再验隐藏态换台（FOCUS-04/05/14、PLAYER-10/12） ==" -ForegroundColor Cyan
 for ($i = 0; $i -lt 8; $i++) { Send-Key "KEYCODE_DPAD_LEFT" -WaitMs 180 }
@@ -205,7 +205,7 @@ Write-Host "== 人工判定清单（对照 docs/regression-matrix.md） ==" -For
     "FOCUS-13  03-deep-*：深滚逐行下移、焦点行稳定，无相邻卡振荡/横跳、无半张卡选中。",
     "FOCUS-01/02 05/06：详情返回后焦点恢复原卡或分区行；紧接着 DOWN 立即响应，不吞键、不需再按 BACK。",
     "FOCUS-14  09-paused-bar：OK 暂停瞬间控制条常显且有按钮选中青框；10-paused-right 的 RIGHT 是移动按钮而非快进（进度位置不变）。",
-    "FOCUS-04/05/14 09~14：暂停即进按钮行且青框可见；RIGHT 移按钮不 seek；按钮行 DOWN/UP 是换台意图（无队列出到底/第一个 HUD）且焦点不离开按钮行、不回无框画面层；恢复播放后条自动隐藏，隐藏态 UP/DOWN 换台（有队列）且不弹按钮行。",
+    "FOCUS-04/05/14 09~14：暂停即进按钮行且青框可见；RIGHT 移按钮不 seek；控件态按钮行 DOWN/UP 只在焦点层移动、到边界原地停住，不换台、不丢焦、不回无框画面层；播放键恢复后控制条立即收起回观看态，观看态 UP/DOWN 换台（有队列）且不弹按钮行；控件态换台走显式上/下一个按钮。",
     "PLAYER-12 13/14：切换视频后播放、快进、底部按钮、弹幕仍可用，不出现切换后快进失效。",
     "LIVE-04  若在直播频道：上下换台、频道焦点闭环；直播无进度条/倍速，左右给不支持提示。",
     "COMMON-08 全程无崩溃、无黑屏、无焦点消失到屏幕外；BACK 层级符合预期。"
@@ -234,7 +234,7 @@ $md = @"
 | FOCUS-13 深滚稳定 | 03-deep-* | 逐行下移、焦点行稳定，无相邻卡振荡 / 横跳 / 半张卡选中 | ☐通过 ☐失败 | |
 | FOCUS-01/02 返回恢复 | 05-back-home、06-down-after-back | 返回恢复原卡或分区行；紧接着 DOWN 立即响应，不吞键、不需再按 BACK | ☐通过 ☐失败 | |
 | FOCUS-14 暂停即进按钮行 | 09-paused-bar、10-paused-right | OK 暂停瞬间控制条常显且播放钮有青框；RIGHT 是移动按钮而非快进（进度不变） | ☐通过 ☐失败 | |
-| FOCUS-04/05/14 按钮行换台与隐藏换台 | 11-paused-down、12-controls-hidden、13/14 | 按钮行 DOWN/UP 为换台意图且焦点不丢（无队列出 HUD）；恢复后条自动隐藏；隐藏态 UP/DOWN 换台（有队列）、不弹按钮行 | ☐通过 ☐失败 ☐无队列 | |
+| FOCUS-04/05/14 双模式：控件态不换台、观看态换台 | 11-paused-down、12-controls-hidden、13/14 | 按钮行 DOWN/UP 原地/焦点层移动、不换台不丢焦；播放键恢复后条立即收起；观看态 UP/DOWN 换台（有队列）、不弹按钮行；显式上/下一个按钮可换台 | ☐通过 ☐失败 ☐无队列 | |
 | PLAYER-12 切视频后可用 | 13-hidden-down、14-hidden-up | 切换后播放、快进、底部按钮、弹幕仍可用，不出现切换后快进失效 | ☐通过 ☐失败 ☐无队列 | |
 | LIVE-04 直播（如适用） | 全程 | 上下换台、频道焦点闭环；直播无进度条 / 倍速，左右给不支持提示 | ☐通过 ☐失败 ☐不适用 | |
 | COMMON-08 无崩溃 / 黑屏 / 出屏 | 全程 + logcat | 无 FATAL、无黑屏、焦点不消失到屏幕外；BACK 层级符合预期 | ☐通过 ☐失败 | |

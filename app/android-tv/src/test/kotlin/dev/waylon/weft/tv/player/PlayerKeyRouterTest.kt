@@ -152,7 +152,7 @@ class PlayerKeyRouterTest {
     }
 
     @Test
-    fun `down enters the bar and bar-down switches next without losing focus`() {
+    fun `down enters the bar and bar-down stays put without switching`() {
         // 控制条亮着、焦点在画面层：↓ 必须进入底部按钮行（播放/弹幕/清晰度够得到），
         // 而不是收起控制条、更不能直接切下一个视频（真机投诉：暂停后按下就跳到下一个）。
         val enter = route(RemoteKey.Down, barOnly)
@@ -162,12 +162,14 @@ class PlayerKeyRouterTest {
         assertEquals(0, enter.state.controlIndex, "进入按钮行默认落在最左的播放/暂停")
         assertNull(enter.command, "从画面层进入按钮行不该立刻切视频")
 
-        // 已经在按钮行：↓ 直接切下一个视频，焦点留在按钮行（不再退回没有高亮框的画面层，
-        // 那正是用户感知为"焦点丢了、下面按钮选不上"的根因）；队列到底由上层给 HUD。
+        // 已经在按钮行：↓ 是屏幕最底一层，原地停住、不换台、不丢焦点。换台只在控制条收起的
+        // 观看态（见 hidden 换台用例）或用行内显式「下一个」按钮，避免选按钮时被方向键切走。
         val next = route(RemoteKey.Down, controls)
+        assertTrue(next.consumed)
         assertTrue(next.state.controlsVisible)
-        assertTrue(next.state.onBar, "换台时焦点不能消失")
-        assertEquals(PlayerCommand.SwitchVideo(1), next.command)
+        assertTrue(next.state.onBar, "按钮行 DOWN 后焦点必须留在可见按钮上")
+        assertEquals(controls.controlIndex, next.state.controlIndex)
+        assertNull(next.command, "控件展开时按钮行 DOWN 不得换台")
 
         // 画面层且没有高能行：↑ 吞键，既不收起控制条也不切上一个视频（控制条还亮着、焦点在画面）。
         val upBlocked = route(RemoteKey.Up, barOnly)
@@ -273,15 +275,16 @@ class PlayerKeyRouterTest {
     }
 
     @Test
-    fun `without hot moments up from the buttons switches previous and keeps focus`() {
-        // 短视频、直播没有高能行：按钮行按 ↑ 按换台习惯切上一个，焦点留在按钮行，
-        // 不退回无高亮的画面层（避免"焦点消失"的错觉）；队列到头由上层给 HUD。
+    fun `without hot moments up from the buttons stays on the bar without switching`() {
+        // 短视频、直播没有高能行：按钮行已是最上一排，↑ 原地停住、不换台、不退回无高亮画面层。
+        // 换「上一个」走控制条收起后的 ↑（观看态）或行内显式「上一个」按钮。
         val bar = idle.copy(controlsVisible = true, controlCount = 4, hotCount = 0, onBar = true)
         val up = route(RemoteKey.Up, bar)
+        assertTrue(up.consumed)
         assertTrue(up.state.controlsVisible)
-        assertTrue(up.state.onBar, "切上一个时焦点不能离开按钮行")
+        assertTrue(up.state.onBar, "焦点必须留在可见按钮上")
         assertFalse(up.state.onHotRow)
-        assertEquals(PlayerCommand.SwitchVideo(-1), up.command)
+        assertNull(up.command, "控件展开时按钮行 ↑ 不得换台")
     }
 
     @Test

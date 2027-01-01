@@ -109,13 +109,38 @@ internal class CmsApi(private val http: WeftHttp) {
             val clean = base.trim()
             val hash = clean.indexOf('#')
             val noFragment = if (hash >= 0) clean.substring(0, hash) else clean
+            val endpoint = normalizeJsonEndpoint(noFragment)
             val query = params.joinToString("&") { (k, v) -> "$k=${encode(v)}" }
             val sep = when {
                 !noFragment.contains('?') -> "?"
                 noFragment.endsWith("?") || noFragment.endsWith("&") -> ""
                 else -> "&"
             }
-            return noFragment + sep + query
+            return endpoint + sep + query
+        }
+
+        /**
+         * 苹果 CMS 采集端点用路径段 `/at/json|xml/` 或查询 `at=json|xml` 选择输出格式。
+         * 真实 TVBox 订阅里存在 `type=0` 却给 `/at/xml/` 的站（声明类型与实际格式不一致）；
+         * 本客户端只实现 JSON，故发请求前把显式 XML 输出改写为 JSON——这是同一标准接口的合法
+         * 格式参数，不是臆造能力。服务端若不支持 JSON，会在响应解析处得到明确错误，不静默按 XML 解析。
+         */
+        internal fun normalizeJsonEndpoint(api: String): String = api
+            .replace(Regex("(/at/)xml(?=/|\\?|$)", RegexOption.IGNORE_CASE), "$1json")
+            .replace(Regex("([?&]at=)xml(?=&|$)", RegexOption.IGNORE_CASE), "$1json")
+
+        /** 非 JSON 响应的可操作错误：明确区分「返回了 XML」与一般的网关 / HTML 错误页。 */
+        internal fun nonJsonError(body: String): ProviderError.UpstreamChanged {
+            val head = body.trimStart().take(200)
+            val isXml = head.startsWith("<?xml", ignoreCase = true) ||
+                head.startsWith("<rss", ignoreCase = true) ||
+                head.startsWith("<list", ignoreCase = true) ||
+                head.startsWith("<vod", ignoreCase = true)
+            return if (isXml) {
+                ProviderError.UpstreamChanged("采集站返回的是 XML 接口，当前版本仅支持苹果 CMS JSON；可把订阅地址中的 at/xml 改为 at/json 后重试")
+            } else {
+                ProviderError.UpstreamChanged("采集接口返回的不是 JSON")
+            }
         }
 
         /**
@@ -144,7 +169,7 @@ internal class CmsApi(private val http: WeftHttp) {
         internal const val DEFAULT_PAGE_SIZE = 24
 
         internal fun parseList(body: String, baseApi: String = ""): VodPage {
-            val root = rootOrNull(body) ?: throw ProviderError.UpstreamChanged("采集接口返回的不是 JSON")
+            val root = rootOrNull(body) ?: throw nonJsonError(body)
             val list = (root["list"] as? JsonArray)?.mapNotNull { item ->
                 val obj = item as? JsonObject ?: return@mapNotNull null
                 val id = obj.str("vod_id") ?: return@mapNotNull null

@@ -200,7 +200,7 @@ fun PlayerScreen(
     // 换台重建（showKeyHint=false）时不弹，否则会盖掉 switchVideo 刚打出的「上一个/下一个」标题。
     LaunchedEffect(Unit) {
         if (request.showKeyHint) {
-            page.showHud("← → 快退 / 快进 · 确认 暂停 / 选按钮", "暂停后左右选清晰度·弹幕 · 控制条收起时 ↑ ↓ 换视频")
+            page.showHud("← → 快退 / 快进 · 确认 暂停 / 选按钮", "按钮行 ↑↓ 移动焦点 · 控制条收起后 ↑↓ 换视频")
         }
     }
 

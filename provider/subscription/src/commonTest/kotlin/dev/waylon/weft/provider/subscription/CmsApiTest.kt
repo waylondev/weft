@@ -1,5 +1,6 @@
 package dev.waylon.weft.provider.subscription
 
+import dev.waylon.weft.core.model.ProviderError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -151,6 +152,35 @@ class CmsApiTest {
             "https://x.example.com/api?ac=videolist&wd=%E6%B5%8B%20%E8%AF%95",
             CmsApi.buildUrl("https://x.example.com/api", listOf("ac" to "videolist", "wd" to "测 试")),
         )
+    }
+
+    @Test
+    fun `采集端点的 at-xml 输出被规范化为 json`() {
+        assertEquals(
+            "https://x.example.com/api.php/provide/vod/at/json/?ac=videolist&pg=1",
+            CmsApi.buildUrl("https://x.example.com/api.php/provide/vod/at/xml/", listOf("ac" to "videolist", "pg" to "1")),
+        )
+        assertEquals(
+            "https://x.example.com/api.php/provide/vod?at=json&ac=detail&ids=9",
+            CmsApi.buildUrl("https://x.example.com/api.php/provide/vod?at=xml", listOf("ac" to "detail", "ids" to "9")),
+        )
+        // 已是 JSON、或没有 at 格式段时保持原样，不做多余改写。
+        assertEquals(
+            "https://x.example.com/api.php/provide/vod/at/json?ac=list",
+            CmsApi.buildUrl("https://x.example.com/api.php/provide/vod/at/json", listOf("ac" to "list")),
+        )
+        assertEquals(
+            "https://x.example.com/api.php/provide/vod?ac=list",
+            CmsApi.buildUrl("https://x.example.com/api.php/provide/vod", listOf("ac" to "list")),
+        )
+    }
+
+    @Test
+    fun `XML 响应给出可操作的格式错误而不是泛化解析失败`() {
+        val xml = "<?xml version=\"1.0\"?><rss><list><video><vod_id>1</vod_id></video></list></rss>"
+        val error = runCatching { CmsApi.parseList(xml) }.exceptionOrNull()
+        assertTrue(error is ProviderError.UpstreamChanged)
+        assertTrue(error?.message?.contains("XML") == true)
     }
 
     // TVBox / 多仓订阅解析（顶层 urls、type 分流、全局 sourceKey、多仓合并、分页决策）

@@ -190,6 +190,26 @@ fun WeftRoot(
         queue: List<MediaItem> = emptyList(),
         queueIndex: Int = 0,
     ) {
+        // 同一详情内的频道 / 分集换台（如直播播单的整份频道表）：只更新播放总线，
+        // PlayerScreen 以 mediaId+episodeId 为 key 重建播放态，导航栈与详情页（分组、滚动、
+        // 焦点）原样保留，BACK 直接回到频道列表。不能走下面的 popUpTo 替换，否则播单两栏
+        // 详情会被最后播放的单频道详情顶替，返回时丢分组与位置。
+        val currentRequest = playerBus.request.value
+        if (currentRequest?.inPlaceEpisodes == true) {
+            playerBus.update(
+                currentRequest.copy(
+                    episodeId = item.episodeId,
+                    title = item.title,
+                    episodeTitle = item.title.takeIf { !isGenericEpisodeTitle(it) },
+                    positionMs = 0L,
+                    queue = queue,
+                    queueIndex = queueIndex,
+                    startControlsVisible = false,
+                    showKeyHint = false,
+                ),
+            )
+            return
+        }
         // 上下键换台发生在「控制条收起」的看片态：新播放页必须沿用收起态、不弹按键说明，
         // 否则控制条默认展开会让下一次上键从「切回上一个」变成「进入控制条」。
         //
@@ -445,20 +465,29 @@ fun WeftRoot(
                         },
                         onPlay = { episode ->
                             val detail = vm.state.value.detail
-                            play(
-                                PlayerRequest(
-                                    mediaId = mediaId,
-                                    episodeId = episode?.id,
-                                    title = composeTitle(detail?.title, episode?.title),
-                                    mediaTitle = detail?.title ?: composeTitle(detail?.title, episode?.title),
-                                    episodeTitle = episode?.title?.trim()?.takeIf { !isGenericEpisodeTitle(it) },
-                                    coverUrl = detail?.backdropUrl ?: detail?.posterUrl,
-                                    positionMs = vm.state.value.resumeMs,
-                                    episodes = detail?.episodes.orEmpty().map {
-                                        PlayerEpisode(id = it.id, title = it.title)
-                                    },
-                                ),
-                            )
+                            // 直播多频道：频道表是同一播单详情的 episodes，换台在播放页内完成、
+                            // 不替换详情栈（见 PlayerRequest.inPlaceEpisodes）。
+                            val inPlaceLive = detail?.isLive == true && detail.episodes.size > 1
+                            val episodeTitle = episode?.title?.trim()
+                            PlayerRequest(
+                                mediaId = mediaId,
+                                episodeId = episode?.id,
+                                // 直播播放页顶栏直接显示频道名；点播仍用「作品 · 分集」组合标题。
+                                title = if (inPlaceLive) {
+                                    // inPlaceLive 成立时 detail 必非空（见上方判定）。
+                                    episodeTitle?.takeIf { it.isNotBlank() } ?: detail.title
+                                } else {
+                                    composeTitle(detail?.title, episode?.title)
+                                },
+                                mediaTitle = detail?.title ?: composeTitle(detail?.title, episode?.title),
+                                episodeTitle = episodeTitle?.takeIf { !isGenericEpisodeTitle(it) },
+                                coverUrl = detail?.backdropUrl ?: detail?.posterUrl,
+                                positionMs = vm.state.value.resumeMs,
+                                episodes = detail?.episodes.orEmpty().map {
+                                    PlayerEpisode(id = it.id, title = it.title)
+                                },
+                                inPlaceEpisodes = inPlaceLive,
+                            ).let(::play)
                         },
                     )
                 }

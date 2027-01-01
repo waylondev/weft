@@ -55,6 +55,8 @@ class HomeAndMineViewModelTest {
         override val id: String = "fake",
         private val sections: List<FeedSection> = emptyList(),
         private val fail: Boolean = false,
+        /** 非 null 时 home() 用它动态生成（如随 store 实例列表变化的整页源），优先于固定 sections。 */
+        private val dynamicHome: (suspend () -> List<FeedSection>)? = null,
     ) : VideoProvider {
 
         override val displayName: String = "假源"
@@ -68,6 +70,7 @@ class HomeAndMineViewModelTest {
 
         override suspend fun home(): List<FeedSection> {
             homeCalls++
+            dynamicHome?.let { return it() }
             gate?.let { return it.await() }
             // 用真实网络类领域异常模拟「源全挂」，ContentFailures 才能归类成 Network 文案，
             // 而不是被当成未知异常；普通 IllegalStateException 不代表用户能看懂的网络故障。
@@ -256,6 +259,66 @@ class HomeAndMineViewModelTest {
                 "禁用后不得再次请求已关闭源的 home()",
             )
         }
+
+    @Test
+    fun `removing a playlist refreshes home-only cards immediately`() = runTest(dispatcher) {
+        val store = store()
+        store.load()
+        store.addPlaylist("中国频道", "https://x/cn.m3u")
+        store.addPlaylist("Free-TV", "https://x/freetv.m3u")
+
+        // 模拟真实 PlaylistProvider：home() 每次都读 store 里的播单实例，本地现算、不发网络。
+        val home = FakeProvider(
+            id = "playlist",
+            dynamicHome = {
+                val names = store.settings.value.playlists.map { it.name }
+                if (names.isEmpty()) {
+                    emptyList()
+                } else {
+                    listOf(
+                        FeedSection(
+                            key = "playlists",
+                            title = "我的播单",
+                            items = names.map { name ->
+                                MediaItem(MediaId("playlist", "pl-$name"), name)
+                            },
+                        ),
+                    )
+                }
+            },
+        )
+        // 源开关始终启用：这次变化的是播单实例列表，不是 enabledProviderIds。
+        val hub = ProviderHub(listOf(home), enabledIds = { setOf("playlist") })
+        val viewModel = HomeViewModel(hub, store)
+
+        viewModel.refresh()
+        advanceUntilIdle()
+        viewModel.selectProvider("playlist")
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf("中国频道", "Free-TV"),
+            viewModel.state.value.sections.flatMap { it.items }.map { it.title },
+        )
+        val callsAfterLoad = home.homeCalls
+        assertEquals(1, callsAfterLoad)
+
+        // 在「源管理」移除一个播单：返回首页不应再看到已删除卡片，也不必重启。
+        val removedId = store.settings.value.playlists.first { it.name == "Free-TV" }.id
+        store.removePlaylist(removedId)
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf("中国频道"),
+            viewModel.state.value.sections.flatMap { it.items }.map { it.title },
+            "删除播单后首页卡片必须立即更新",
+        )
+        assertEquals(
+            callsAfterLoad + 1,
+            home.homeCalls,
+            "正停在播单源时应立即用最新本地配置重取一次 home()",
+        )
+    }
 
     @Test
     fun `late home response after disabling the active source is discarded`() = runTest(dispatcher) {
