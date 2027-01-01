@@ -79,7 +79,7 @@ interface VideoProvider {
  *
  * [Hot] 上游要「大家最认可的那几条」，[Newest] 要「刚发出来的」——B 站分别对应
  * `mode=3` 与 `mode=2`（实测带 `buvid3` 可通，返回评论的 `ctime` 严格倒序）。
- * 不支持排序的源忽略这个参数即可，UI 只在源声明 [Capability.Comments] 且给得出两档时
+ * 不支持排序的源忽略这个参数即可，UI 只在源声明 [Capability.COMMENT] 且给得出两档时
  * 才摆切换。
  */
 enum class CommentSort { Hot, Newest }
