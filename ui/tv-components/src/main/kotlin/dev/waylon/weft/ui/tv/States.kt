@@ -1,10 +1,5 @@
 package dev.waylon.weft.ui.tv
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.rounded.Inbox
@@ -30,17 +25,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.waylon.weft.core.model.StateAction
 import dev.waylon.weft.ui.tokens.WeftColors
-import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
 
 @Composable
@@ -199,33 +191,6 @@ fun EmptyPane(
         if (action != null) {
             Spacer(Modifier.height(22.dp))
             action()
-        }
-    }
-}
-
-/** 骨架屏：用呼吸动画代替转圈，避免首屏空白刺眼。 */
-@Composable
-fun SkeletonRow(modifier: Modifier = Modifier, wide: Boolean = false) {
-    val transition = rememberInfiniteTransition(label = "skeleton")
-    val alpha by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.55f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "skeletonAlpha",
-    )
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(WeftDimen.CardGap)) {
-        repeat(7) {
-            Box(
-                modifier = Modifier
-                    .width(if (wide) WeftDimen.WideCardWidth else WeftDimen.PosterWidth)
-                    .height(if (wide) WeftDimen.WideCardHeight else WeftDimen.PosterHeight)
-                    .clip(RoundedCornerShape(WeftDimen.RadiusCard))
-                    .background(WeftColors.SurfaceHigh)
-                    .alpha(alpha),
-            )
         }
     }
 }

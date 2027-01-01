@@ -340,39 +340,6 @@ class ProviderHub(
         }
     }
 
-    /**
-     * 聚合各源热搜词。
-     *
-     * 与 [search] 的差别：这里失败就是「没有候选词」，不抛错——搜索页不能因为
-     * 一个源的热搜接口挂了而打不开。去重保留首次出现顺序，整体不超过 [limit]。
-     */
-    suspend fun hotKeywords(limit: Int = 12): List<String> {
-        if (limit <= 0) return emptyList()
-        val targets = active().filterIsInstance<SearchDiscovery>()
-        if (targets.isEmpty()) return emptyList()
-        val collected = coroutineScope {
-            targets
-                .map { provider ->
-                    async {
-                        try {
-                            withProviderTimeout(searchTimeoutMs) { provider.hotKeywords(limit) }
-                        } catch (cancel: CancellationException) {
-                            throw cancel
-                        } catch (error: Throwable) {
-                            emptyList()
-                        }
-                    }
-                }
-                .awaitAll()
-                .flatten()
-        }
-        return collected
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .take(limit)
-    }
-
     suspend fun detail(id: MediaId): MediaDetail {
         val provider = provider(id.providerId) ?: throw ProviderError.NotFound("未知源 ${id.providerId}")
         return withProviderTimeout(homeTimeoutMs) { provider.detail(id) }
