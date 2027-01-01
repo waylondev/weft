@@ -25,6 +25,7 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -50,6 +51,8 @@ class CommentsViewModelTest {
         /** 「最新」序的页；不传就等于这个源给不出最新序。 */
         private val newest: Map<String?, CommentPage> = emptyMap(),
         private val fail: Boolean = false,
+        /** 命中这些游标（含首页 null）的请求失败，用来模拟"首页成功、续页失败后恢复"。 */
+        val failCursors: MutableSet<String?> = mutableSetOf(),
     ) : VideoProvider {
 
         /** 依次收到过哪些请求，用来断言"换档会从头重取"。 */
@@ -67,7 +70,7 @@ class CommentsViewModelTest {
 
         override suspend fun comments(id: MediaId, cursor: String?, sort: CommentSort): CommentPage {
             requested += sort to cursor
-            if (fail) error("评论炸了")
+            if (fail || cursor in failCursors) error("评论炸了")
             val source = if (sort == CommentSort.Newest) newest else pages
             return source[cursor] ?: CommentPage(emptyList(), 0, null)
         }
@@ -162,6 +165,40 @@ class CommentsViewModelTest {
         assertTrue(state.error != null)
         assertNull(state.nextCursor)
         assertTrue(!state.canLoadMore)
+    }
+
+    @Test
+    fun `failed load more keeps loaded comments and retries from the same cursor`() = runTest(dispatcher) {
+        // 首页成功、第二页失败：已加载评论与游标保留，底部给重试；上游恢复后从同一游标接上。
+        val provider = FakeProvider(
+            pages = mapOf(
+                null to CommentPage(listOf(comment(1), comment(2)), total = 10, nextCursor = "2"),
+                "2" to CommentPage(listOf(comment(3)), total = 10, nextCursor = "3"),
+            ),
+            failCursors = mutableSetOf("2"),
+        )
+        val viewModel = vm(provider)
+        advanceUntilIdle()
+        assertEquals(listOf("c1", "c2"), viewModel.state.value.items.map { it.id })
+
+        viewModel.loadMore()
+        advanceUntilIdle()
+
+        val failed = viewModel.state.value
+        assertEquals(listOf("c1", "c2"), failed.items.map { it.id }, "续页失败不能吞掉已加载评论")
+        assertEquals("2", failed.nextCursor, "游标保留，重试才能从同一页继续")
+        assertTrue(failed.appendError != null, "续页失败要在列表底部给可重试提示")
+        assertFalse(failed.loadingMore)
+        assertTrue(failed.canLoadMore)
+
+        provider.failCursors.clear()
+        viewModel.loadMore()
+        advanceUntilIdle()
+
+        val retried = viewModel.state.value
+        assertEquals(listOf("c1", "c2", "c3"), retried.items.map { it.id })
+        assertNull(retried.appendError)
+        assertEquals("3", retried.nextCursor)
     }
 
     @Test

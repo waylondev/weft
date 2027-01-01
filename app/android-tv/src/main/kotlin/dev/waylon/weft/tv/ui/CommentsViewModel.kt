@@ -37,6 +37,13 @@ class CommentsViewModel(
         val nextCursor: String? = null,
         val sort: CommentSort = CommentSort.Hot,
         val error: String? = null,
+        /**
+         * 已有评论时「加载下一页」失败的提示。
+         *
+         * 与首屏 [error] 分开：续页失败不能盖整页错误，已加载的评论和游标都保留，
+         * 由列表底部的「重试」承接；为 null 表示当前没有续页错误。
+         */
+        val appendError: String? = null,
     ) {
         val empty: Boolean get() = !loading && items.isEmpty() && error == null
         val canLoadMore: Boolean get() = nextCursor != null && !loadingMore
@@ -67,7 +74,15 @@ class CommentsViewModel(
     }
 
     fun load() {
-        _state.update { it.copy(loading = true, error = null, items = emptyList(), nextCursor = null) }
+        _state.update {
+            it.copy(
+                loading = true,
+                error = null,
+                appendError = null,
+                items = emptyList(),
+                nextCursor = null,
+            )
+        }
         fetch(cursor = null, append = false)
     }
 
@@ -81,7 +96,7 @@ class CommentsViewModel(
     fun loadMore() {
         val next = _state.value.nextCursor ?: return
         if (_state.value.loadingMore) return
-        _state.update { it.copy(loadingMore = true) }
+        _state.update { it.copy(loadingMore = true, appendError = null) }
         fetch(cursor = next, append = true)
     }
 
@@ -91,12 +106,15 @@ class CommentsViewModel(
             runCatching { hub.comments(mediaId, cursor, sort) }
                 .onSuccess { result -> apply(result, append, sort) }
                 .onFailure { error ->
-                    _state.update {
-                        it.copy(
-                            loading = false,
-                            loadingMore = false,
-                            error = ContentFailures.from(error).message,
-                        )
+                    val message = ContentFailures.from(error).message
+                    _state.update { current ->
+                        if (append) {
+                            // 续页失败：保留已加载评论与游标，只在底部给可重试提示，
+                            // 不盖整页错误，也不静默吞掉让用户以为已经到底。
+                            current.copy(loadingMore = false, appendError = message)
+                        } else {
+                            current.copy(loading = false, loadingMore = false, error = message)
+                        }
                     }
                 }
         }
@@ -123,6 +141,7 @@ class CommentsViewModel(
                 total = result.total,
                 nextCursor = if (stalePage) null else result.nextCursor,
                 error = null,
+                appendError = null,
             )
         }
     }

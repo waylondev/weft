@@ -61,7 +61,8 @@ import dev.waylon.weft.ui.tv.WeftButton
  * 电视端的评论页不是"信息流"，是"读几条最值得看的"：
  * - 两档排序（热门 / 最新），不做楼层钻取；
  * - 一条评论最多 4 行，超出折叠——三米外没人读长文；
- * - 续页靠滑到底自动来（跟首页、搜索结果、我的库同一个判据），不摆按钮。
+ * - 续页靠滑到底自动来（跟首页、搜索结果、我的库同一个判据），不摆按钮；
+ * - 但续页失败要在列表底部给「重试」，不能静默吞掉（见 [AppendRetryRow]）。
  */
 @Composable
 fun CommentsScreen(
@@ -71,14 +72,25 @@ fun CommentsScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val backFocus = remember { FocusRequester() }
+    // 续页失败时把焦点送到「重试」，遥控器用户不用在列表里来回找。
+    val retryFocus = remember { FocusRequester() }
     // 切热门/最新是整表重新加载：回到顶部，别停在旧排序的滚动位置。
     LaunchedEffect(state.sort) { listState.scrollToItem(0) }
     // 首次进入把焦点给「返回」，避免遥控器方向键落在看不见的地方
     FocusOnReady(requester = backFocus, key = Unit)
+    // 错误行在 LazyColumn 末尾，等它组合后再请求焦点；未绑定/不可见时静默跳过。
+    LaunchedEffect(state.appendError) {
+        if (state.appendError != null) runCatching { retryFocus.requestFocus() }
+    }
 
     // 滚到接近底部就自动续一页：判据跟首页、搜索结果、我的库同一个（[loadMoreNearEnd]）。
     // 不再摆「再看一批」按钮——同一件事在五个页面有五种做法，用户记不住。
-    listState.loadMoreNearEnd(enabled = state.canLoadMore, onLoadMore = vm::loadMore)
+    // 续页失败时关掉自动触发：否则底部错误行的高度变化会让快照再次判定"已到底"，
+    // 形成"失败→自动重试→又失败"的循环；重试交给底部按钮（vm.loadMore）。
+    listState.loadMoreNearEnd(
+        enabled = state.canLoadMore && state.appendError == null,
+        onLoadMore = vm::loadMore,
+    )
 
     AmbientBackdrop(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(horizontal = WeftDimen.ScreenPadding)) {
@@ -152,23 +164,55 @@ fun CommentsScreen(
                     }
                     item {
                         Spacer(Modifier.height(12.dp))
-                        val footer = when {
-                            state.loadingMore -> "正在加载更多…"
-                            state.canLoadMore -> ""
-                            else -> state.listEndLabel
-                        }
-                        if (footer.isNotEmpty()) {
-                            Text(
-                                text = footer,
-                                style = WeftType.Label,
-                                color = WeftColors.TextDisabled,
-                                modifier = Modifier.padding(vertical = 16.dp),
+                        when {
+                            state.loadingMore -> FooterText("正在加载更多…")
+                            state.appendError != null -> AppendRetryRow(
+                                message = state.appendError.orEmpty(),
+                                focusRequester = retryFocus,
+                                onRetry = vm::loadMore,
                             )
+                            // 还有下一页且没在加载：底部留白，靠滚动自动续页，不摆按钮。
+                            state.canLoadMore -> Unit
+                            else -> FooterText(state.listEndLabel)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FooterText(text: String) {
+    Text(
+        text = text,
+        style = WeftType.Label,
+        color = WeftColors.TextDisabled,
+        modifier = Modifier.padding(vertical = 16.dp),
+    )
+}
+
+/** 续页失败：已加载评论保留，底部给一个可聚焦的重试入口，不弹整页错误。 */
+@Composable
+private fun AppendRetryRow(
+    message: String,
+    focusRequester: FocusRequester,
+    onRetry: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(
+            text = message,
+            style = WeftType.Label,
+            color = WeftColors.TextSecondary,
+            modifier = Modifier.weight(1f),
+        )
+        WeftButton(text = "重试", onClick = onRetry, focusRequester = focusRequester)
     }
 }
 
@@ -245,5 +289,3 @@ private fun CommentCard(comment: MediaComment) {
         }
     }
 }
-
-
