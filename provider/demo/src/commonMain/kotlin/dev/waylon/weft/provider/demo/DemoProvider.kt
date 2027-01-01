@@ -21,8 +21,10 @@ class DemoProvider : VideoProvider {
 
     override val displayName: String = "Weft 演示源"
 
+    // 不声明 SUBTITLE：演示片没有字幕轨（MediaDetail.subtitles 为空、也未实现
+    // SubtitleProvider），声明了会在源管理页显示一个实际不存在的「字幕」标签。
     override val capabilities: Set<Capability> =
-        setOf(Capability.FEED, Capability.SEARCH, Capability.SUBTITLE)
+        setOf(Capability.FEED, Capability.SEARCH)
 
     override suspend fun home(): List<FeedSection> {
         val sections = DemoCatalog.items.groupBy { it.section }
