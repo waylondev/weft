@@ -149,7 +149,10 @@ object ContentFailures {
 
     private fun mapProvider(error: ProviderError): ContentFailure = when (error) {
         is ProviderError.Network -> ContentFailure(FailureKind.Network, ContentMessages.of(FailureKind.Network))
-        is ProviderError.Timeout -> ContentFailure(FailureKind.Timeout, ContentMessages.of(FailureKind.Timeout))
+        is ProviderError.Timeout -> ContentFailure(
+            FailureKind.Timeout,
+            error.userMessage?.takeIf { it.isNotBlank() } ?: ContentMessages.of(FailureKind.Timeout),
+        )
         is ProviderError.AuthRequired -> ContentFailure(
             FailureKind.AuthRequired,
             ContentMessages.of(FailureKind.AuthRequired),
@@ -179,7 +182,7 @@ object ContentFailures {
         )
         is ProviderError.Unsupported -> ContentFailure(
             FailureKind.Unsupported,
-            ContentMessages.of(FailureKind.Unsupported),
+            error.userMessage?.takeIf { it.isNotBlank() } ?: ContentMessages.of(FailureKind.Unsupported),
             retryable = false,
             actions = listOf(StateAction.back()),
         )

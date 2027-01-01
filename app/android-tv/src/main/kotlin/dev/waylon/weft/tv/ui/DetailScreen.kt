@@ -327,7 +327,9 @@ fun DetailScreen(
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             detail.providerLabel?.takeIf { it.isNotBlank() }?.let { MetaChip(it.trim()) }
                             if (detail.isLive) MetaChip("直播")
-                            detail.author?.takeIf { it.isNotBlank() }?.let { MetaChip("UP 主 · ${it.trim().sanitizeDisplayText()}") }
+                            detail.author?.takeIf { it.isNotBlank() }?.let {
+                                MetaChip("${detail.authorLabel ?: "UP 主"} · ${it.trim().sanitizeDisplayText()}")
+                            }
                             detail.genres.filter { it.isNotBlank() }.take(3).forEach { MetaChip(it.trim()) }
                             if (detail.metrics.isEmpty()) {
                                 detail.year?.let { MetaChip(it.toString()) }

@@ -72,6 +72,26 @@ class CmsApiTest {
     }
 
     @Test
+    fun `详情解析分类 id 与合全集单条播放串`() {
+        // 真机复现：短剧把 52 集合并成一个「合全集」m3u8，末尾带一个空分集分隔符 #。
+        // 解析结果应是 1 集（不能伪造 52 个选集），并拿到 type_id 供同分类推荐。
+        val detail = CmsApi.parseDetail(
+            """
+            {"list":[{
+              "vod_id":112987,"vod_name":"今岁锦堂春 AI","vod_remarks":"全52集（合全集）",
+              "type_id":46,"vod_play_from":"360zy",
+              "vod_play_url":"合全集${'$'}https://cdn.example.com/full.m3u8#"
+            }]}
+            """.trimIndent(),
+            "112987",
+        )
+        assertEquals("46", detail.typeId)
+        assertEquals(1, detail.episodes.size)
+        assertEquals("合全集", detail.episodes[0].title)
+        assertEquals("https://cdn.example.com/full.m3u8", detail.episodes[0].url)
+    }
+
+    @Test
     fun `播放串兼容没有名字和混入空段的情况`() {
         val episodes = CmsApi.parsePlayUrl("https://a.example.com/x.m3u8##第2集${'$'}https://a.example.com/y.m3u8#坏的")
         assertEquals(2, episodes.size)
@@ -180,7 +200,8 @@ class CmsApiTest {
         val xml = "<?xml version=\"1.0\"?><rss><list><video><vod_id>1</vod_id></video></list></rss>"
         val error = runCatching { CmsApi.parseList(xml) }.exceptionOrNull()
         assertTrue(error is ProviderError.UpstreamChanged)
-        assertTrue(error?.message?.contains("XML") == true)
+        // Throwable.message 是 String?（构造入参非空但未覆盖为属性），这里保留安全调用。
+        assertTrue(error.message?.contains("XML") == true)
     }
 
     // TVBox / 多仓订阅解析（顶层 urls、type 分流、全局 sourceKey、多仓合并、分页决策）

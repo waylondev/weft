@@ -46,6 +46,8 @@ internal data class VodDetail(
     val year: Int?,
     val area: String?,
     val typeName: String?,
+    /** 苹果 CMS 分类 id（vod_type_id / type_id），用于同分类相关推荐；缺失为 null。 */
+    val typeId: String?,
     val remarks: String?,
     val lines: List<VodLine>,
 ) {
@@ -210,6 +212,7 @@ internal class CmsApi(private val http: WeftHttp) {
                 year = obj.str("vod_year")?.take(4)?.toIntOrNull(),
                 area = obj.str("vod_area"),
                 typeName = obj.str("vod_class") ?: obj.str("type_name"),
+                typeId = obj.str("type_id") ?: obj.str("vod_type_id"),
                 remarks = obj.str("vod_remarks"),
                 lines = lines,
             )

@@ -260,6 +260,23 @@ class HomeViewModel(
                     invalidateLocalHomeSource(PlaylistProvider.ID)
                 }
         }
+        // 订阅（CMS / TVBox）增删改不会改变 enabledProviderIds：订阅源是同一个 provider，
+        // 首页类别行来自它的 catalog() 实时读 subscriptions。此前漏监听，添加后类别不重建，
+        // 要杀进程冷启动才出现（真机复现：提示"去首页看看"，返回却只有旧类别）。
+        // 与源开关一致：清掉分区缓存后整轮 refresh，保证 chip 与内容都按最新订阅重建。
+        viewModelScope.launch {
+            store.settings
+                .map { it.subscriptions }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { subs ->
+                    Diag.log("home", "subscriptions changed -> ${subs.size}")
+                    pageOf.clear()
+                    hasMore.clear()
+                    rawItems.clear()
+                    refresh()
+                }
+        }
         // 右上角账号图标点亮：只看本机凭证是否存在，不发起网络请求。
         viewModelScope.launch {
             val accountIds = hub.accounts().map { it.first }.toSet()

@@ -13,7 +13,9 @@ import dev.waylon.weft.core.model.PlaybackCandidate
 import dev.waylon.weft.core.model.PlaybackSpec
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
+import dev.waylon.weft.core.model.RelatedPage
 import dev.waylon.weft.core.network.WeftHttp
+import dev.waylon.weft.core.provider.RelatedProvider
 import dev.waylon.weft.core.provider.VideoProvider
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -35,13 +37,16 @@ class SubscriptionProvider(
     private val subscriptions: () -> List<SubscriptionRef>,
     private val http: WeftHttp = WeftHttp(),
     private val clock: () -> Long,
-) : VideoProvider {
+) : VideoProvider, RelatedProvider {
 
     private val api = CmsApi(http)
 
     private data class Expanded(val merged: MergedSources, val at: Long)
 
     private val expanded = mutableMapOf<String, Expanded>()
+
+    /** 详情拿到的分类 id，供相关推荐（同分类片单）复用，避免再请求一次详情。 */
+    private val typeIdCache = mutableMapOf<String, String?>()
 
     override val id: String = ID
 
@@ -106,6 +111,7 @@ class SubscriptionProvider(
         val config = configOf(target.configId)
         val source = sourceOf(config, target.siteKey)
         val detail = api.detail(source, target.vodId)
+        typeIdCache[valueOf(target.configId, target.siteKey, target.vodId)] = detail.typeId
         val episodes = detail.episodes
         return MediaDetail(
             id = MediaId(this.id, valueOf(target.configId, target.siteKey, detail.id)),
@@ -117,6 +123,7 @@ class SubscriptionProvider(
             metrics = listOfNotNull(detail.year?.toString(), detail.remarks),
             author = source.name,
             providerLabel = displayName,
+            authorLabel = "来源",
             episodes = episodes.mapIndexed { index, episode ->
                 Episode(
                     id = valueOf(target.configId, target.siteKey, detail.id, lineEpisode(0, index)),
@@ -152,7 +159,10 @@ class SubscriptionProvider(
         val merged = sourcesOf(config)
         val sources = merged.sources
         if (sources.isEmpty()) {
-            throw ProviderError.NotFound(emptyMessage(merged))
+            // 这不是"内容不存在"，而是这条订阅里没有当前客户端能播放的站点类型
+            // （爬虫 / XML / 无效地址）。把跳过统计作为可展示引导，而不是泛化的"已下架"。
+            val hint = emptyMessage(merged)
+            throw ProviderError.Unsupported(hint, userMessage = hint)
         }
         // 直连单个 CMS 采集接口：上游有真实分页（pagecount / 满页启发式），保留翻页。
         if (config.kind == SubscriptionKind.CMS) {
@@ -184,6 +194,9 @@ class SubscriptionProvider(
         if (page > 1) return FeedPage(emptyList())
         val items = mutableListOf<MediaItem>()
         val seen = HashSet<String>()
+        // 成功拿到响应的站点数（哪怕它返回 0 条）；一个都没响应说明是网络 / 站点不可达，
+        // 不能静默返回空页让用户以为"这个分区本来就没内容"。
+        var responded = 0
         // TVBox 订阅里动辄几十个站点，一页全拉就是几十个请求；按站点顺序取前几个，
         // 凑够一页就停——"内容够看"比"一次全拉"重要。
         for (source in sources) {
@@ -191,11 +204,50 @@ class SubscriptionProvider(
             val result = withTimeoutOrNull(LIST_TIMEOUT_MS) {
                 runCatching { api.list(source, 1, limit = PAGE_SIZE) }.getOrNull()
             } ?: continue
+            responded++
             result.items.forEach { item ->
                 if (seen.add("${source.key}|${item.id}")) items += item.toCard(config.id, source)
             }
         }
+        if (items.isEmpty() && responded == 0) {
+            val hint = "这条订阅里的 ${sources.size} 个站点暂时都没有响应（网络问题、站点失效，" +
+                "或订阅只含爬虫 / XML 站点）。可稍后重试，或在「源管理」更换为标准苹果 CMS JSON 订阅。"
+            throw ProviderError.Timeout("all ${sources.size} aggregated sources unreachable", userMessage = hint)
+        }
         return FeedPage(items = items.take(PAGE_SIZE), nextPage = null)
+    }
+
+    /**
+     * 相关推荐 = 同分类（苹果 CMS 的 type_id）最新片单。
+     *
+     * 这是可选能力（[RelatedProvider]）：拿不到分类 id、或同分类请求失败时诚实返回空页，
+     * 详情页据此隐藏推荐横条，不编造"猜你喜欢"。相关推荐首屏单批、不做翻页（横条足够）。
+     */
+    override suspend fun relatedPage(id: MediaId, page: Int, limit: Int): RelatedPage {
+        if (page > 1) return RelatedPage(emptyList(), null)
+        val target = parse(id.value)
+        val config = configOf(target.configId)
+        val source = sourceOf(config, target.siteKey)
+        val cacheKey = valueOf(target.configId, target.siteKey, target.vodId)
+        // 分类 id 优先用详情阶段的缓存；缓存未命中才补一次详情。按 RelatedProvider 约定：
+        // 传输异常向上抛（首屏由 DetailViewModel 收敛为隐藏整块），只有"上游成功但没有
+        // type_id"这种无法构造推荐的情况才返回空页，不把网络失败冒充成"没有相关推荐"。
+        val typeId: String? = if (typeIdCache.containsKey(cacheKey)) {
+            typeIdCache[cacheKey]
+        } else {
+            api.detail(source, target.vodId).also {
+                typeIdCache[cacheKey] = it.typeId
+            }.typeId
+        }
+        if (typeId.isNullOrBlank()) return RelatedPage(emptyList(), null)
+        // 苹果 CMS 的 type_id 偶尔是 "父,子" 多值，分类筛选只取第一个，避免 t= 多值不被识别。
+        val tid = typeId.substringBefore(',').substringBefore('|').trim()
+        if (tid.isBlank()) return RelatedPage(emptyList(), null)
+        // 上游成功但同分类 0 条时 items 为空，正常返回空页；网络 / 超时异常不吞，向上抛。
+        val result = api.list(source, 1, typeId = tid, limit = limit)
+        // 部分采集站无视 limit 强制返回整页（如 20 条），横条只保留期望数量。
+        val items = result.items.map { it.toCard(config.id, source) }.take(limit)
+        return RelatedPage(items = items, nextPage = null)
     }
 
     private fun emptyMessage(merged: MergedSources): String {

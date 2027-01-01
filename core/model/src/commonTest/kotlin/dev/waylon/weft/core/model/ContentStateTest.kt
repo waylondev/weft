@@ -53,6 +53,31 @@ class ContentStateTest {
     }
 
     @Test
+    fun unsupportedAndTimeoutPreferExplicitUserMessage() {
+        // provider 显式给出的中文引导可以上 UI；日志 message 与它分离。
+        val guided = ContentFailures.from(
+            ProviderError.Unsupported("technical log", userMessage = "这条订阅里没有可播放的站点"),
+        )
+        assertEquals(FailureKind.Unsupported, guided.kind)
+        assertEquals("这条订阅里没有可播放的站点", guided.message)
+        assertFalse(guided.retryable)
+        assertTrue(guided.actions.any { it.key == StateAction.BACK })
+
+        val timeout = ContentFailures.from(
+            ProviderError.Timeout("all sources unreachable", userMessage = "站点暂时都没有响应，稍后重试"),
+        )
+        assertEquals(FailureKind.Timeout, timeout.kind)
+        assertEquals("站点暂时都没有响应，稍后重试", timeout.message)
+        assertTrue(timeout.retryable)
+
+        // 未提供引导（null / 空白）时回退统一文案，绝不把仅用于日志的 message 透给用户。
+        val fallback = ContentFailures.from(ProviderError.Unsupported("technical detail"))
+        assertEquals(ContentMessages.of(FailureKind.Unsupported), fallback.message)
+        val blank = ContentFailures.from(ProviderError.Timeout(userMessage = "   "))
+        assertEquals(ContentMessages.of(FailureKind.Timeout), blank.message)
+    }
+
+    @Test
     fun rateLimitCarriesRetryAfter() {
         val f = ContentFailures.from(ProviderError.RateLimited(retryAfterMs = 4200))
         assertEquals(4200, f.retryAfterMs)

@@ -147,6 +147,11 @@ data class MediaDetail(
     val isLive: Boolean = false,
     val providerLabel: String? = null,
     /**
+     * 作者字段在 UI 上的称谓：B 站是「UP 主」，订阅 / 播单这类来源是「来源」。
+     * null 时 UI 回退默认称谓；由各 provider 按源语义声明，界面不认识具体源。
+     */
+    val authorLabel: String? = null,
+    /**
      * 封面本身的宽高比（宽 ÷ 高），null 表示源没给。
      *
      * 竖版框里塞横版封面，`Crop` 会把标题字切掉半张脸；知道真实比例，
