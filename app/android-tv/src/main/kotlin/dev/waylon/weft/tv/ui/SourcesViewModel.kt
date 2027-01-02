@@ -112,8 +112,10 @@ class SourcesViewModel(
     /**
      * 添加订阅源。
      *
-     * 格式判断只看地址：`.json` 结尾按 TVBox / LibreTV 订阅配置处理，其余当作 CMS 采集接口。
-     * 不做"探测一下再决定"——探测一个连不上的地址要等十秒，用户会以为按钮坏了。
+     * 添加时只按地址后缀预判：`.json` 结尾按 TVBox / LibreTV 订阅配置处理，其余先当作 CMS 采集接口。
+     * 刻意不在添加时发请求探测——探测一个连不上的地址要等十秒，用户会以为按钮坏了。
+     * 若后缀预判与实际响应不符（典型：无 `.json` 的短链 / 网盘地址其实是 TVBox 配置），
+     * 首次列表 / 搜索会复用当次响应做结构嗅探，自动升级为多站聚合并把类型校正落盘，无需手动改。
      */
     fun addSubscription() {
         val url = _state.value.subscriptionInput.trim()

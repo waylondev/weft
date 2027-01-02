@@ -25,6 +25,12 @@ internal data class VodPage(
     val pageCount: Int,
     /** 服务端回显的每页条数（苹果CMS 的 `limit` 字段）；缺失为 0，分页启发式据此判断是否满页。 */
     val limit: Int = 0,
+    /**
+     * 当响应其实是 TVBox/LibreTV 订阅配置（含 `sites`/`urls`）而不是 CMS 列表时，
+     * 原样带回配置文本，由上层把这条被误判成 CMS 的地址升级为多站聚合；正常列表为 null。
+     * 复用本次业务请求的响应，不额外发一次"探测"请求。
+     */
+    val configBody: String? = null,
 )
 
 internal data class VodEpisode(
@@ -172,6 +178,11 @@ internal class CmsApi(private val http: WeftHttp) {
 
         internal fun parseList(body: String, baseApi: String = ""): VodPage {
             val root = rootOrNull(body) ?: throw nonJsonError(body)
+            // 无 .json 后缀的订阅地址在添加时被按 CMS 记录；若实际返回的是 TVBox 配置，
+            // 不能当成"空列表 / 已到底"，而是把配置体交给上层展开成多站聚合。
+            if (isSubscriptionConfig(root)) {
+                return VodPage(emptyList(), page = 1, pageCount = 0, configBody = body)
+            }
             val list = (root["list"] as? JsonArray)?.mapNotNull { item ->
                 val obj = item as? JsonObject ?: return@mapNotNull null
                 val id = obj.str("vod_id") ?: return@mapNotNull null
@@ -288,6 +299,17 @@ internal class CmsApi(private val http: WeftHttp) {
             Json.parseToJsonElement(body.trim().removePrefix("\uFEFF")) as? JsonObject
         } catch (e: Exception) {
             null
+        }
+
+        /**
+         * 识别 TVBox / LibreTV 订阅配置根对象：带 `sites[]` 或 `urls[]` 数组，且不是 CMS 列表响应
+         * （CMS 列表的标志是 `list[]`）。与 [SubscriptionParse.looksLikeCmsList] 互为反向兜底，
+         * 用于"地址后缀与实际格式不符"时的运行时自愈。
+         */
+        internal fun isSubscriptionConfig(root: JsonObject): Boolean {
+            val hasSites = root["sites"] is JsonArray
+            val hasUrls = root["urls"] is JsonArray
+            return (hasSites || hasUrls) && root["list"] !is JsonArray
         }
     }
 }

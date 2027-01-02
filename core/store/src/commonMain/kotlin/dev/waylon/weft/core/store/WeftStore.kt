@@ -255,6 +255,19 @@ class WeftStore(
     }
 
     /**
+     * 运行时嗅探校正订阅类型：添加时只能按 URL 后缀猜测（无 `.json` 记为 `CMS`），
+     * 首次加载发现响应其实是 TVBox 配置后，把持久化类型改成 `TVBOX`，使冷启动直接走聚合分支。
+     * 只改类型，不动 URL / 名称 / 启用状态；条目不存在时静默无操作。
+     */
+    suspend fun updateSubscriptionKind(id: String, kind: String) = updateSettings { settings ->
+        settings.copy(
+            subscriptions = settings.subscriptions.map { config ->
+                if (config.id == id) config.copy(kind = kind) else config
+            },
+        )
+    }
+
+    /**
      * 写操作一律跑在 [NonCancellable] 里。
      *
      * 起因是一个真机问题：播放页把弹幕开关的落盘放在 PlayerViewModel 的 viewModelScope 里，

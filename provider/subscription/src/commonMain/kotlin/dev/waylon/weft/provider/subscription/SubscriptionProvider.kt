@@ -17,6 +17,7 @@ import dev.waylon.weft.core.model.RelatedPage
 import dev.waylon.weft.core.network.WeftHttp
 import dev.waylon.weft.core.provider.RelatedProvider
 import dev.waylon.weft.core.provider.VideoProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -37,11 +38,20 @@ class SubscriptionProvider(
     private val subscriptions: () -> List<SubscriptionRef>,
     private val http: WeftHttp = WeftHttp(),
     private val clock: () -> Long,
+    /**
+     * 运行时嗅探发现某条订阅的持久化类型与实际响应不符（典型：无 `.json` 后缀的 TVBox 地址
+     * 被添加时按 CMS 记录）时，回调上层把类型校正落盘，使冷启动后直接走正确分支；
+     * 落盘失败不影响本次内存升级。默认 null 用于纯解析测试。
+     */
+    private val onKindCorrected: (suspend (String, SubscriptionKind) -> Unit)? = null,
 ) : VideoProvider, RelatedProvider {
 
     private val api = CmsApi(http)
 
     private data class Expanded(val merged: MergedSources, val at: Long)
+
+    /** 内部信号：某次 CMS 业务响应实际是 TVBox 订阅配置，需要升级为多站聚合后重跑。 */
+    private class UpgradeToTvBox(val body: String) : Exception()
 
     private val expanded = mutableMapOf<String, Expanded>()
 
@@ -93,23 +103,44 @@ class SubscriptionProvider(
         val seen = mutableSetOf<String>()
         configs.forEach { config ->
             val merged = runCatching { sourcesOf(config) }.getOrNull() ?: return@forEach
-            merged.sources
-                // searchable=0 的站只提供分类 / 首页浏览，不参与聚合搜索；
-                // 跳过而不是发一个它必然不支持的搜索请求（与 type=1 XML 的诚实跳过同理）。
-                .filter { it.searchable }
-                .forEach { source ->
-                    // 每个站点单独限时：一个连不上的采集接口不能把整次搜索拖成"没有找到"。
-                    val result = withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
-                        runCatching { api.search(source, keyword, 1) }.getOrNull()
-                    }
-                    result?.items?.forEach { item ->
-                        if (seen.add("${source.key}|${item.id}")) {
-                            hits += item.toCard(config.id, source)
-                        }
-                    }
-                }
+            try {
+                searchSources(config, merged.sources, keyword, hits, seen)
+            } catch (e: UpgradeToTvBox) {
+                // 与列表相同的 CMS→TVBox 嗅探：搜索请求的响应本身就是订阅配置。
+                val upgraded = expandTvBox(config, e.body)
+                correctKind(config.id, SubscriptionKind.TVBOX_JSON)
+                searchSources(config, upgraded.sources, keyword, hits, seen)
+            }
         }
         return FeedPage(items = hits.take(MAX_SEARCH_ITEMS))
+    }
+
+    /** 对一组已展开的采集站逐个搜索，结果按"站 key|影片 id"去重后追加到 [hits]。 */
+    private suspend fun searchSources(
+        config: SubscriptionRef,
+        sources: List<CmsSource>,
+        keyword: String,
+        hits: MutableList<MediaItem>,
+        seen: MutableSet<String>,
+    ) {
+        sources
+            // searchable=0 的站只提供分类 / 首页浏览，不参与聚合搜索；
+            // 跳过而不是发一个它必然不支持的搜索请求（与 type=1 XML 的诚实跳过同理）。
+            .filter { it.searchable }
+            .forEach { source ->
+                // 每个站点单独限时：一个连不上的采集接口不能把整次搜索拖成"没有找到"。
+                val result = withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
+                    runCatching { api.search(source, keyword, 1) }.getOrNull()
+                }
+                // 仅"整个订阅地址被当成单个 CMS 源"时，搜索响应才可能是订阅配置；
+                // 抛出后由 search() 升级为多站并重搜，避免把配置 JSON 误当成"0 条结果"。
+                result?.configBody?.let { throw UpgradeToTvBox(it) }
+                result?.items?.forEach { item ->
+                    if (seen.add("${source.key}|${item.id}")) {
+                        hits += item.toCard(config.id, source)
+                    }
+                }
+            }
     }
 
     override suspend fun detail(id: MediaId): MediaDetail {
@@ -172,7 +203,21 @@ class SubscriptionProvider(
         }
         // 直连单个 CMS 采集接口：上游有真实分页（pagecount / 满页启发式），保留翻页。
         if (config.kind == SubscriptionKind.CMS) {
-            return listCms(config, sources.first(), page)
+            return try {
+                listCms(config, sources.first(), page)
+            } catch (e: UpgradeToTvBox) {
+                // 无 .json 后缀的 TVBox 地址被添加时误记为 CMS：复用本次列表响应里的配置
+                // 展开为多站聚合，校正持久化类型，本次直接出聚合结果（不重复请求根配置）。
+                val upgraded = expandTvBox(config, e.body)
+                correctKind(config.id, SubscriptionKind.TVBOX_JSON)
+                // 配置合法但没有可播放站点（全是爬虫 / XML / 停用 / 空 sites）：与正常 TVBox
+                // 分支一样给可操作引导，而不是让聚合器报"0 个站点无响应"。
+                if (upgraded.sources.isEmpty()) {
+                    val hint = emptyMessage(upgraded)
+                    throw ProviderError.Unsupported(hint, userMessage = hint)
+                }
+                listAggregated(config, upgraded.sources, page)
+            }
         }
         // TVBox 订阅是多站聚合：各站页码口径不同、没有跨站游标，首版诚实单批到底。
         return listAggregated(config, sources, page)
@@ -182,6 +227,7 @@ class SubscriptionProvider(
         val result = withTimeoutOrNull(LIST_TIMEOUT_MS) {
             runCatching { api.list(source, page, limit = PAGE_SIZE) }.getOrNull()
         } ?: throw ProviderError.Network("采集接口超时或不可用：${source.name}")
+        result.configBody?.let { throw UpgradeToTvBox(it) }
         val seen = HashSet<String>()
         val items = result.items.mapNotNull { item ->
             if (seen.add("${source.key}|${item.id}")) item.toCard(config.id, source) else null
@@ -283,6 +329,11 @@ class SubscriptionProvider(
      *   并发拉取、单个失败不影响其它仓），合并时给站点生成全局唯一 key；结果缓存半小时。
      */
     private suspend fun sourcesOf(config: SubscriptionRef): MergedSources {
+        // 升级（CMS→TVBox）后写过缓存：list / search / detail 任意入口都先命中，
+        // 避免又按 CMS 单源解析，导致详情里的站点 key 对不上。
+        expanded[config.id]?.let { cached ->
+            if (clock() - cached.at < CONFIG_TTL_MS) return cached.merged
+        }
         if (config.kind == SubscriptionKind.CMS) {
             return MergedSources(
                 sources = listOf(CmsSource(key = config.id, name = config.name, api = config.url)),
@@ -290,20 +341,43 @@ class SubscriptionProvider(
                 failedRepos = 0,
             )
         }
-        val cached = expanded[config.id]
-        if (cached != null && clock() - cached.at < CONFIG_TTL_MS) return cached.merged
+        return expandTvBox(config, fetchConfigBody(config))
+    }
 
-        val body = try {
-            http.getText(config.url, timeoutMs = CONFIG_TIMEOUT_MS)
-        } catch (e: ProviderError.Network) {
-            // 配置地址本身拉不到（超时 / 连接失败 / 5xx；WeftHttp 把读超时也归为 Network）：
-            // 这是"这条订阅不可用"，不是"里面没有内容"。日志保留上游原文与 URL，UI 只给可操作引导。
-            throw ProviderError.Network(
-                "fetch subscription config failed: ${e.message}",
-                cause = e,
-                userMessage = SUBSCRIPTION_UNAVAILABLE_HINT,
-            )
+    /**
+     * 把嗅探确认的类型校正落盘。持久化失败（磁盘 / IO）不向上抛：本次内存升级已经可用，
+     * 下次进入会再次嗅探并尝试校正；协程取消必须照常传播，不能被当成普通失败吞掉。
+     */
+    private suspend fun correctKind(configId: String, kind: SubscriptionKind) {
+        val callback = onKindCorrected ?: return
+        try {
+            callback(configId, kind)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // 类型校正只是持久化优化，不是本次聚合 / 搜索成功的前提，落盘失败不阻断展示。
         }
+    }
+
+    /** 拉取 TVBox 根配置；网络层失败转成带可操作引导的 [ProviderError.Network]。 */
+    private suspend fun fetchConfigBody(config: SubscriptionRef): String = try {
+        http.getText(config.url, timeoutMs = CONFIG_TIMEOUT_MS)
+    } catch (e: ProviderError.Network) {
+        // 配置地址本身拉不到（超时 / 连接失败 / 5xx；WeftHttp 把读超时也归为 Network）：
+        // 这是"这条订阅不可用"，不是"里面没有内容"。日志保留上游原文与 URL，UI 只给可操作引导。
+        throw ProviderError.Network(
+            "fetch subscription config failed: ${e.message}",
+            cause = e,
+            userMessage = SUBSCRIPTION_UNAVAILABLE_HINT,
+        )
+    }
+
+    /**
+     * 解析一份 TVBox/LibreTV 配置文本（根仓 + 可选 `urls[]` 子仓；子仓只展开一层、并发拉取、
+     * 单个失败不影响其它仓），合并并缓存。既服务于 TVBOX 类型的正常拉取，也服务于 CMS 响应
+     * 嗅探升级——此时配置体已随业务请求拿到，不再重复请求根地址。
+     */
+    private suspend fun expandTvBox(config: SubscriptionRef, body: String): MergedSources {
         val root = SubscriptionParse.parse(body)
 
         // 后缀误判兜底：被标成 TVBox、实际返回单个 CMS 采集响应（含 list 数组）。

@@ -38,6 +38,19 @@ class CmsApiTest {
     }
 
     @Test
+    fun `列表响应实际是 TVBox 配置时透出配置体而不是当成空列表`() {
+        val body = """{"sites":[{"key":"a","name":"甲","type":0,"api":"https://a.example.com/api.php/provide/vod"}]}"""
+        val page = CmsApi.parseList(body)
+        assertTrue(page.items.isEmpty())
+        assertEquals(body, page.configBody)
+    }
+
+    @Test
+    fun `普通 CMS 列表不携带配置体`() {
+        assertNull(CmsApi.parseList(listBody).configBody)
+    }
+
+    @Test
     fun `非 JSON 响应按上游变更处理`() {
         val error = runCatching { CmsApi.parseList("<html>502 Bad Gateway</html>") }.exceptionOrNull()
         assertTrue(error != null)

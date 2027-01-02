@@ -102,6 +102,11 @@ val appModule = module {
             },
             http = get(),
             clock = { System.currentTimeMillis() },
+            onKindCorrected = { id, kind ->
+                // 运行时嗅探确认无后缀地址实为 TVBox 配置后，把持久化类型从 CMS 校正为 TVBOX，
+                // 使冷启动直接走聚合分支；只改类型，不动地址与启用状态。
+                store.updateSubscriptionKind(id, if (kind == SubscriptionKind.TVBOX_JSON) "TVBOX" else "CMS")
+            },
         )
     }
 
