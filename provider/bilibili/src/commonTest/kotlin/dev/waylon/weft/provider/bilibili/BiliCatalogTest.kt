@@ -226,4 +226,90 @@ class BiliCatalogTest {
         assertTrue(detail.episodes.isNotEmpty())
         assertTrue(detail.title.isNotBlank())
     }
+
+    @Test
+    fun `detail with stale list meta still reports not found after removal`() = runTest {
+        // 复现：视频曾从列表进入 meta（toItem 写入），之后被下架，view/pages 都回 -404。
+        // 旧实现会用 meta 里的旧标题造「正片」壳，用户点播放才失败；现在确定性下架优先于旧缓存。
+        val okView = """{"code":0,"data":{"bvid":"BV1111111111","aid":1,"title":"旧标题","cid":123,"duration":60}}"""
+        val okPages = """{"code":0,"data":[]}"""
+        val gone = """{"code":-404,"message":"啥都木有","ttl":1}"""
+        var viewBody = okView
+        var pagesBody = okPages
+        val transport = object : HttpTransport {
+            override suspend fun execute(request: TransportRequest): TransportResponse {
+                val body: String? = when {
+                    request.url.contains("x/web-interface/view") -> viewBody
+                    request.url.contains("x/player/pagelist") -> pagesBody
+                    request.url.contains("x/frontend/finger/spi") -> finger.second
+                    request.url.contains("x/web-interface/nav") -> nav.second
+                    else -> null
+                }
+                return if (body == null) TransportResponse(404, ByteArray(0))
+                else TransportResponse(200, body.encodeToByteArray())
+            }
+        }
+        val provider = BiliProvider(WeftHttp(transport))
+
+        // 第一次详情成功，view 把视频写入 meta（等价于此前从列表点进来的缓存）。
+        val first = provider.detail(MediaId(BiliProvider.ID, "BV1111111111"))
+        assertEquals("旧标题", first.title)
+
+        // 上游随后下架：view/pages 均 -404，即使 meta 仍在也必须报下架。
+        viewBody = gone
+        pagesBody = gone
+        assertFailsWith<ProviderError.NotFound> {
+            provider.detail(MediaId(BiliProvider.ID, "BV1111111111"))
+        }
+    }
+
+    @Test
+    fun `detail maps risk auth and region codes instead of not found`() = runTest {
+        // view/pages 非 0 业务码必须抛对应语义错误；以前被吞成 null / 空列表，兜底误报「已下架」。
+        for (code in listOf(-412, -101, -403)) {
+            val body = """{"code":$code,"message":"blocked","ttl":1}"""
+            val provider = BiliProvider(
+                WeftHttp(
+                    FakeTransport(
+                        listOf(
+                            finger,
+                            nav,
+                            "x/web-interface/view" to body,
+                            "x/player/pagelist" to body,
+                        ),
+                    ),
+                ),
+            )
+            val error = assertFailsWith<ProviderError> {
+                provider.detail(MediaId(BiliProvider.ID, "BV1111111111"))
+            }
+            when (code) {
+                -412 -> assertTrue(error is ProviderError.RateLimited, "code=$code 实际 $error")
+                -101 -> assertTrue(error is ProviderError.AuthRequired, "code=$code 实际 $error")
+                -403 -> assertTrue(error is ProviderError.RegionBlocked, "code=$code 实际 $error")
+            }
+        }
+    }
+
+    @Test
+    fun `detail with code zero empty data is upstream changed not not found`() = runTest {
+        // code=0 但 data 为空 / 结构缺失：无法确定是下架还是接口降级，不能默认 NotFound（不可重试），
+        // 按可重试的上游结构异常处理，避免把临时空响应说成「视频没了」。
+        val empty = """{"code":0,"message":"OK","data":null}"""
+        val provider = BiliProvider(
+            WeftHttp(
+                FakeTransport(
+                    listOf(
+                        finger,
+                        nav,
+                        "x/web-interface/view" to empty,
+                        "x/player/pagelist" to empty,
+                    ),
+                ),
+            ),
+        )
+        assertFailsWith<ProviderError.UpstreamChanged> {
+            provider.detail(MediaId(BiliProvider.ID, "BV1111111111"))
+        }
+    }
 }

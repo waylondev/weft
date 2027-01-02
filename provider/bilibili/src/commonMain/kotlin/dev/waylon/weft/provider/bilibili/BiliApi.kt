@@ -1102,11 +1102,13 @@ internal class BiliApi(private val http: WeftHttp) {
     suspend fun view(bvid: String): BiliVideo? {
         val body = getTextNoRisk("$API/x/web-interface/view?bvid=$bvid", headers())
         val root = root(body)
-        val code = root.int("code")
+        val code = root.int("code") ?: -1
         // 明确的「不存在 / 已下架」抛语义错误，不能和「暂时没数据」一起吞成 null：
         // 否则详情层只能渲染一个只有 bvid 的空壳，用户点播放才知道失效。
         if (code == -404 || code == -2) throw ProviderError.NotFound("视频不存在或已下架")
-        if (code != 0) return null
+        // 其它非 0（-412 风控 / -101 未登录 / -403 地区或权限等）必须抛语义错误，
+        // 不能吞成 null：否则详情层会把限流、登录、地区问题统一误报成「已下架」。
+        if (code != 0) throw codeError(code, root.string("message").orEmpty())
         val data = root["data"] as? JsonObject ?: return null
         val stat = data["stat"] as? JsonObject
         val pubdate = data.long("pubdate")
@@ -1138,8 +1140,10 @@ internal class BiliApi(private val http: WeftHttp) {
     suspend fun pages(bvid: String): List<BiliPage> {
         val body = http.getText("$API/x/player/pagelist?bvid=$bvid", headers())
         val root = root(body)
-        val code = root.int("code")
+        val code = root.int("code") ?: -1
         if (code == -404 || code == -2) throw ProviderError.NotFound("视频不存在或已下架")
+        if (code != 0) throw codeError(code, root.string("message").orEmpty())
+        // code=0 但 data 不是数组：当作「没有分 P」降级为单集，不臆测成下架（下架由 -404/-2 明确表达）。
         val array = root["data"] as? JsonArray ?: return emptyList()
         return array.mapIndexedNotNull { index, element ->
             val node = element as? JsonObject ?: return@mapIndexedNotNull null
@@ -1359,6 +1363,8 @@ internal class BiliApi(private val http: WeftHttp) {
     private fun codeError(code: Int, message: String): ProviderError = when (code) {
         -412 -> ProviderError.RateLimited(message = "风控拦截 $message")
         -101 -> ProviderError.AuthRequired("需要登录")
+        // 与取流 playurl 的 -403 口径一致：地区版权 / 权限受限，不是「视频不存在」。
+        -403 -> ProviderError.RegionBlocked("访问受限（地区或权限）$message")
         else -> ProviderError.UpstreamChanged("接口返回 $code $message")
     }
 

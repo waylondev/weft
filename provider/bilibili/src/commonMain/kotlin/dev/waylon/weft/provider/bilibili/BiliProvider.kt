@@ -638,25 +638,30 @@ class BiliProvider(
         val fresh = viewResult.getOrNull()?.takeIf { it.title.isNotBlank() }
         fresh?.let { meta[bvid] = it }
         val info = fresh ?: meta[bvid]
-        // view / pages 都没有任何可用数据、列表缓存也没有时，不返回只有 bvid 的占位详情：
-        // 明确下架优先，其次网络 / 限流等可重试错误，最后是无法解析的空响应。
-        // 只要列表缓存 meta 或任一接口还能给出标题 / 分 P，就照常降级渲染，把准确错误留给播放页。
+        val errors = listOfNotNull(pagesResult.exceptionOrNull(), viewResult.exceptionOrNull())
+
+        // 确定性下架（view/pages 明确回 -404/-2）：本次没有拿到任何新鲜数据（view 标题或分 P）时，
+        // 即使列表缓存 meta 里还留着旧标题，也不能拿旧数据造「正片」壳——那会让用户点播放才发现失效。
+        // 若 pages 成功拿到分 P，说明内容仍在，继续走缓存 / 分 P 降级。
+        val notFound = errors.filterIsInstance<ProviderError.NotFound>().firstOrNull()
+        if (notFound != null && fresh == null && pages.isEmpty()) {
+            throw notFound
+        }
+
+        // 没有任何可渲染数据（无新鲜 view、无缓存 meta、无分 P）时才抛错：
+        // 登录 / 地区 / 限流 / 网络 / 超时等可操作分类优先，其次任意上游错误；
+        // 最后是「code=0 但 data 为空」这类结构异常——无法确定是下架还是接口降级，
+        // 不能默认报「已下架」（不可重试），按可重试的上游变化处理。
+        // 只要 meta 或分 P 还能渲染，就照常降级，把准确错误留给播放页。
         if (info == null && pages.isEmpty()) {
-            val errors = listOfNotNull(pagesResult.exceptionOrNull(), viewResult.exceptionOrNull())
-            throw when {
-                errors.any { it is ProviderError.NotFound } ->
-                    errors.first { it is ProviderError.NotFound } as ProviderError
-                errors.any {
-                    it is ProviderError.Network || it is ProviderError.Timeout ||
-                        it is ProviderError.RateLimited
-                } -> errors.first {
-                    it is ProviderError.Network || it is ProviderError.Timeout ||
-                        it is ProviderError.RateLimited
-                } as ProviderError
-                errors.any { it is ProviderError } ->
-                    errors.first { it is ProviderError } as ProviderError
-                else -> ProviderError.NotFound("视频不存在或已下架")
-            }
+            val classified = errors.firstOrNull {
+                it is ProviderError.AuthRequired || it is ProviderError.RegionBlocked ||
+                    it is ProviderError.RateLimited || it is ProviderError.Network ||
+                    it is ProviderError.Timeout
+            } as? ProviderError
+            throw classified
+                ?: errors.filterIsInstance<ProviderError>().firstOrNull()
+                ?: ProviderError.UpstreamChanged("视频详情返回为空或结构异常，请稍后重试")
         }
         val title = info?.title ?: pages.firstOrNull()?.title ?: bvid
         val episodes = if (pages.size <= 1) {
