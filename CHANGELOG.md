@@ -2,6 +2,12 @@
 
 ## 未发布
 
+- 372 / 0.64.55（B站「当前视频所属合集」浏览第一档 + 模糊业务码文案收敛）：
+  - **合集能力（先验证 API 再实现，用户拍板只做第一档）**：新增可选 `CollectionProvider` 能力与 `ProviderHub.collectionPage` 门控转发（不支持的源返回空页、异常上抛、超时复用内容页预算，公共层不按 providerId 写分支）；`MediaDetail` 增加可空 `collection` 入口摘要（B站 id 为 `<mid>_<seasonId>`）。B站 `view` 解析 `owner.mid` / `ugc_season`，`seasons_archives_list` 按 `page_num/page_size` 真分页（`nextPage` 优先 `data.page.total`，缺失时满页启发式，空页即到底；非法 id 不发请求）。新增合集页（网格密度 / 焦点滚动 / 分页尾 / 四态复用首页与搜索公共内核）、详情动作条条件「合集」按钮（仅合集视频出现，复用统一焦点桥）、`collection` 路由 / 深链；点卡片压栈进详情，返回保留滚动位置与焦点。
+  - **API 验证结论（2027-01-02 家宽匿名）**：合集归档真分页成立（`page_size=5` 两页零重叠、`total=14`）；`seasons_series_list` UP 合集聚合可用但本档不做入口；UP 全部投稿 `arc/search` 正确 wbi 签名后匿名仍 `-412`（敏感投稿接口单独拦截，非签名 / 整 IP 问题），登录态未验证前不做，禁止用搜索冒充投稿。UP 投稿、UP 合集聚合页、jellyfin 自建库、TVBox / 订阅多地址、其他新源按决策后置。
+  - **`-400` 等边缘业务码统一文案（371 遗留拍板项，`c7da90d`）**：未知业务码（-400 / -5xx 等）统一「暂时访问不到：<上游短 message>（错误码 <code>）」，不再误报「内容源接口有变化」；只拼业务 code / message，含 URL 的技术 message 不透传；登录 -101 / 限流 -412 / 地区 -403 / 网络 / 超时 / 下架 -404/-2 的分类与动作不变。
+  - 测试：全量 **649 tests / 93 suites / 0 failures / 0 errors / 0 skipped**（较 371 净增 9：-400 文案 1、`BiliCollectionTest` 7、`ProviderHub` 门控 1）；`assembleRelease` BUILD SUCCESSFUL（6m21s，`lintVitalRelease` 通过），完整 R8 包 3,103,555 B、SHA-256 `c207d082804686615fc124e6c0128f55730f3e147a353f542a10dfbca65ce4f4`，签名证书与 347–371 一致可覆盖保数据。
+  - 真机（MI 8 SE，372 覆盖安装，B站登录态，全程只读未写云端，详见 `docs/acceptance-372.md`）：🟢 合集入口条件渲染（有合集出现 / 无合集 `BV1w42tzHE9j` 隐藏）、动作条焦点几何、真实合集名副标题、4 列网格与年月日、首卡落焦（导航 + 冷启动深链）、方向键与第一行 UP 回返回、卡片进详情压栈 / BACK 返回、滚动位置与焦点精确恢复、14 条单页到底「已经到底了」、非法 id 空态、合集播放出画 + 弹幕、首页无回归。⚪ 样本合集仅 14 集 < 每页 20，未真机触发触底翻第 2 页（单测 + 家宽两页零重叠接口证据覆盖）；物理遥控器 / 85 寸 / overscan 仍为最高缺口。
 - 371 / 0.64.54（上一版 code review 确定性问题修复 + 错误态数据驱动收尾）：
   - **StateHost 错误页分类丢失（P1）**：`StateHost` 调用 `ErrorPane` 时漏传 `failure.kind`，首页分区 / 搜索 / 库等所有走 StateHost 的错误页一律退化成通用「加载失败 + WifiOff」。补传 `kind`，统一标题 / 图标 / 语义色与动作；新增 Robolectric 渲染测试 `StateHostErrorTest`（NotFound / Network / AuthRequired / 全屏返回出口共 5 例，默认随截图测试排除，`WEFT_SCREENSHOT=1` 显式运行）。
   - **B站业务错误码被吞、误报下架（P2-a/b）**：`BiliApi.view/pages` 此前把 -412 风控、-101 未登录、-403 地区限制等非 0 业务码吞成 `null` / 空列表，`BiliProvider.detail` 兜底误报「视频不存在或已下架」；`codeError` 补 `-403 RegionBlocked`（与取流口径一致），`view/pages` 非 0 业务码一律经 `codeError` 分类抛出。`detail` 决策改为：`-404/-2` 确定性下架**优先于** meta 旧标题 / 分 P 缓存（带旧缓存的失效视频仍如实报下架）；无任何可渲染数据时按 Auth / 地区 / 限流 / 网络分类，最终兜底由误报的 NotFound 改为 `UpstreamChanged`（接口返回为空或结构异常，请稍后重试）；有 meta 或分 P 时维持临时错误缓存降级、不卸墙。新增 3 个回归用例（陈旧 meta 仍判下架、-412/-101/-403 分类、`code=0,data=null` 兜底）。

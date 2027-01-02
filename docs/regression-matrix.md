@@ -108,7 +108,7 @@
 | DETAIL-03 | 相关推荐为空 / 加载失败 | 空则整块隐藏不留空白；失败不阻塞详情主体；可重试 | 真机 |
 | DETAIL-04 | 收藏 / 点赞（B站登录后） | 收藏全源本地立即生效；B站登录后云端默认收藏夹双写，云端失败不回滚本地并提示；点赞仅 B站登录后出现，未登录 / 其他源隐藏，不做本地假赞 | 真机（登录态） |
 | DETAIL-05 | 评论 | 只读浏览（热门 / 最新排序），无发评框、无评论点赞写入；视频详情页点赞 / 收藏按钮保留，不因评论只读被裁 | 真机 |
-| DETAIL-06 | 作者 / 合集入口（后置功能，未上线） | 上线前不出现入口；上线后按可选 `AuthorProvider` / `CollectionProvider` 能力渲染，复用公共网格 + 四态 + 分页，不用搜索冒充投稿 | 待定 |
+| DETAIL-06 | 合集入口（372 已上线第一档）；UP 全部投稿 / UP 合集聚合页后置 | 仅当详情带合集（B站 `ugc_season`）时动作条出现「合集」；合集页复用公共网格 + 四态 + 真分页 + 焦点 / 返回位置恢复，无 `providerId` 分支；无合集 / 不支持的源不显示入口。UP 全部投稿（wbi + 风控，登录态未验证）与 UP 合集聚合页仍后置，不用搜索冒充投稿 | 真机（MI 8 SE 372）+ 单测 |
 
 ### 3.5 播放 / 控制 / 缓冲（PLAYER）
 
@@ -626,3 +626,18 @@ powershell -ExecutionPolicy Bypass -File .\scripts\tv-focus-regression.ps1 `
   2. **订阅多地址 / TVBox 最后处理、动前再确认**：多地址订阅在首页顶部呈现为多个中文标签（每条 enabled 订阅一个 `FeedSectionRef`，现状已实现）；"地址标签 → 站内 CMS 分类 / 地址内搜索与分页"为小到中改，"每个地址 / TVBox 子站提升为全局源"为中到大改（动态注册 `ProviderDescriptor`、源开关 / 搜索作用域 / 旧 `providerId` 迁移）；订阅模块 P3 健壮性项（搜索升级空源静默、`sourcesOf` 缓存 key 仅 config.id、`runCatching{}.getOrNull()` 吞 `CancellationException`、首屏升级撞 12s 预算）一并延后。
   3. **竖屏不做方向大改**：不做旋转 90° / 重力旋转 / 竖屏全屏等改造，以电视横屏为主，竖屏内容比例居中即可；模糊背景填充仅留作后续低成本 UI 选项。
   4. **一站一源 / 诚实分页 / 不造假**：服务端给页码 / 游标才翻页，固定榜 / 单批不做本地切片伪造；严格区分"协议成功的 0 条"与"失败"，0 条不冒充错误，也不在缺证据时臆测失败原因。
+
+### 7.17 release 372 / 0.64.55 B站合集浏览第一档 + -400 错误文案收敛（2027-01-02，云主机单测 / 构建 + MI 8 SE 真机）
+
+> 先验证 API 再写功能：家宽匿名复测确认 `seasons_archives_list` 真分页（`page_size=5` 两页零重叠、`total=14`）；UP 全部投稿 `arc/search` 正确 wbi 签名后匿名仍 `-412`（敏感投稿接口对未登录 / 无完整指纹请求单独拦截，登录态未验证），据此只做「当前视频所属合集」第一档。UP 投稿、UP 合集聚合页、jellyfin 自建库、TVBox / 订阅多地址、其他新源继续后置。详见 `docs/acceptance-372.md`，截图留档 Windows `C:\weft-test\shots372\`。
+
+- **数据层**：新增可选 `CollectionProvider` 能力与 `ProviderHub.collectionPage` 门控转发（不支持源 / 未知源返回空页，网络 / 业务异常上抛，超时复用内容页 `homeTimeoutMs`）；`MediaDetail.collection: CollectionInfo?`（`id` 为源内不透明串，B站 `<mid>_<seasonId>`，带默认值不破坏既有构造）；B站 `view` 解析 `owner.mid` / `ugc_season`，`seasons_archives_list` 按 `page_num/page_size` 真分页，`nextPage` 优先 `data.page.total`、total 缺失时满页启发式、空页即到底，非法 `<mid>_<sid>` 本地返回空页且不发请求。
+- **UI / 导航**：`CollectionScreen` / `CollectionViewModel` 复用 `WallGrid` / `WallFocusScope` / `PagedFooter` / `loadMoreNearEnd` 与加载 / 错误 / 空四态，无 `providerId` 分支；详情动作条在「评论」后、「缓存」前条件出现「合集」（仅 `detail.collection != null`），复用动作条统一向下焦点桥；新增 `collection/{providerId}/{collectionId}?title=` 路由、`Destination.Collection` 与深链 `collection:<provider>:<id>[:标题]`；合集卡片压栈进详情，返回保留网格滚动位置与焦点（`rememberLazyGridState` saveable + `FocusMemory`）。
+- **-400 等模糊业务码文案（`c7da90d`，随 372 发布）**：未知业务码（-400 / -5xx 等）统一「暂时访问不到：<上游短 message>（错误码 <code>）」，不再误报「内容源接口有变化」；只拼业务 code / message，含 URL 的技术 `message` 绝不透传；登录 -101 / 限流 -412 / 地区 -403 / 网络 / 超时 / 下架 -404/-2 的分类与动作不变。
+- **测试**：全量 🟡 **649 tests / 93 suites / 0 failures / 0 errors / 0 skipped**（较 371 净增 9：-400 显式 userMessage 1、`BiliCollectionTest` 7、`ProviderHubTest` 能力门控转发 1）；`assembleRelease` BUILD SUCCESSFUL（6m21s，`lintVitalRelease` 通过），完整 R8 包 3,103,555 B、SHA-256 `c207d082804686615fc124e6c0128f55730f3e147a353f542a10dfbca65ce4f4`，签名证书 SHA-256 `6ad192df…e63f48` 与 347–371 一致，可 `-r` 保数据覆盖（APK 副本 `/home/user/weft-dist/weft-0.64.55-372-release.apk`）。
+- **真机结果（MI 8 SE，372 覆盖安装，B站「干饭人王老五」登录态；全程只读浏览，未点收藏 / 点赞 / 缓存 / 删除，未触碰云端 5 个真实收藏）**：
+  - 🟢 详情「合集」入口条件渲染：有合集样本 `BV1cv1ZzeER8`（合集 457642《历史年度混剪》）动作条出现「合集」且焦点几何正常（播放→收藏→点赞→评论→合集→缓存，DPAD 移动 / 确认通过）；接口确认无 `ugc_season` 的 `BV1w42tzHE9j` 动作条无「合集」、FlowRow 无空缺。
+  - 🟢 合集页：从详情进入显示标题「合集」+ 真实副标题「历史年度混剪」；4 列网格封面 / 时长 / 播放量 / 年月日（YYYY-MM-DD）与首页同密度；首卡自动落焦（正常导航与 `force-stop` 冷启动深链均验证）；方向键几何导航、第一行按 UP 经 `focusProperties` 回到顶部「返回」按钮。
+  - 🟢 导航与状态恢复：点合集卡片压栈进详情、BACK 回合集；滚动到第三行后进详情再返回，滚动位置与焦点卡片（同 bounds / 标题）精确恢复；14 条单页全部加载，墙尾显示「已经到底了」，无错误重试 / 重复加载。
+  - 🟢 异常 / 回归：非法合集 id（`collection:bili:badid`，无 `<mid>_<sid>`）冷启动显示空态「这个合集暂时没有可播放的视频。」且不崩溃；合集视频 `play:` 深链正常出画 + 弹幕；首页深链 / 推荐分区聚焦 / 内容墙无回归。
+- ⚪ **未在真机触发（证据分级，不写成真机通过）**：样本合集仅 14 集 < 每页 20，首屏即到底，未在真机触发「触底加载第 2 页」——真分页由 `BiliCollectionTest`（total 翻页 / 末页 null / 满页启发式 / 非法 id / -412 上抛 / detail 映射 / 无 season 为 null）+ 2027-01-02 家宽 `seasons_archives_list` 两页零重叠接口证据覆盖，触底加载复用搜索 / 评论已真机验证的 `loadMoreNearEnd` + `PagedFooter`；续页失败墙尾重试未造断网 / 限流（异常上抛与 `PagedFooter` 为公共组件，单测覆盖）。物理遥控器 / 85 寸电视 / overscan / 低端盒子仍为发布前最高证据缺口（本轮为 MI 8 SE 横屏 + adb keyevent，触摸 tap 受 MIUI 限制未用，遥控器操作以 DPAD 等价验证）。

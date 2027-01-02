@@ -172,6 +172,8 @@
 > - `x/space/wbi/arc/search`：**裸调与「nav 取 wbi_img + mixin 签名（wts/w_rid）」后在家宽匿名均为 `HTTP 412 code=-412`**，而同一出口 IP 的 view/archives/series 均 `code=0`，判定为该敏感投稿接口对未登录 / 无完整风控指纹请求的单独拦截，**不是签名算法问题、也不是整 IP 被封**。登录 `SESSDATA` 后是否可用**尚未验证**（不手动提取凭证）；按 2027-01-02 决策，UP 全部投稿本档不做、不投入，将来若做必须先在真机登录态专项验证通过，并接受 wbi/风控维护成本；仍禁止用搜索冒充投稿。
 > - 结论：第一档「当前视频所属合集浏览 + 真分页 + 连看」API 证据充分，进入实现（可选 `CollectionProvider` 能力，不写 providerId 分支）；UP 全部投稿与 UP 合集聚合页后置。
 
+> **2027-01-02 实现与真机验收（372 / 0.64.55）**：第一档已落地。新增可选 `CollectionProvider` 与 `ProviderHub.collectionPage` 能力门控（不支持源 / 未知源返回空页、异常上抛、超时复用内容页预算）；B站 `BiliProvider.collectionPage` 调 `seasons_archives_list`（`pageSize=limit.coerceIn(1,30)`，`nextPage` 优先 `data.page.total`、total 缺失时满页启发式，空页即到底；非法 `<mid>_<sid>` 本地返回空页且不发请求）；`MediaDetail.collection` 仅在解析到 `ugc_season` 时非空，详情动作条条件出「合集」，合集页复用公共网格 / 分页 / 焦点 / 四态。全量 649 测试通过，MI 8 SE 真机验收见 `docs/acceptance-372.md`：样本合集 14 条 < 每页 20，真机单页到底，**触底翻第 2 页未在真机触发**，由 `BiliCollectionTest`（total 翻页 / 末页 / 满页启发式）+ 上述家宽两页零重叠接口证据覆盖。UP 全部投稿（wbi+风控，登录态未验证）与 UP 合集聚合页 `seasons_series_list` 仍后置。
+
 ---
 
 ## 2. A 站（provider/acfun）
