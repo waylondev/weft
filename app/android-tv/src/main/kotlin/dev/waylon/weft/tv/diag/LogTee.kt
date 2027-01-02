@@ -72,7 +72,8 @@ object CrashCatcher {
             runCatching {
                 val sw = StringWriter()
                 error.printStackTrace(PrintWriter(sw))
-                val text = "thread=${thread.name}\n$sw"
+                // 异常 message 可能携带带凭证的完整 URL（如网络异常）；崩溃文件落盘前与事件环走同一套脱敏。
+                val text = DiagRedact.redact("thread=${thread.name}\n$sw")
                 Diag.noteError("崩溃: ${error::class.simpleName}: ${error.message}")
                 val dir = context.filesDir.resolve("crash").apply { mkdirs() }
                 dir.resolve("crash-${System.currentTimeMillis()}.txt").writeText(text)

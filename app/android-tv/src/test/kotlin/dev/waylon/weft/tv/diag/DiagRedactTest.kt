@@ -70,4 +70,20 @@ class DiagRedactTest {
         val once = DiagRedact.redact("https://h?token=abc&bvid=BV1")
         assertEquals(once, DiagRedact.redact(once))
     }
+
+    @Test
+    fun `masks credentials inside a full crash stack trace`() {
+        // CrashCatcher 落盘的是完整堆栈，异常 message 常带含 token 的 URL；堆栈帧必须保留以便排查。
+        val stack = """
+            java.io.IOException: GET https://api.example.com/x?bvid=BV1x&sessdata=secretXYZ&page=1 failed
+                at dev.waylon.weft.core.network.HttpTransport.get(HttpTransport.kt:42)
+                at dev.waylon.weft.provider.bili.BiliApi.view(BiliApi.kt:88)
+        """.trimIndent()
+        val out = DiagRedact.redact(stack)
+
+        assertFalse("凭证值不得落盘", out.contains("secretXYZ"))
+        assertTrue("query 凭证要打码", out.contains("sessdata=***"))
+        assertTrue("普通参数保留", out.contains("bvid=BV1x") && out.contains("page=1"))
+        assertTrue("异常类型与堆栈帧保留", out.contains("java.io.IOException") && out.contains("HttpTransport.kt:42"))
+    }
 }
