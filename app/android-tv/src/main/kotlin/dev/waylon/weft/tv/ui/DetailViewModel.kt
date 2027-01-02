@@ -9,7 +9,6 @@ import dev.waylon.weft.core.model.MediaDetail
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.PagedState
-import dev.waylon.weft.core.provider.CloudFavoriteProvider
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.provider.ReactionProvider
 import dev.waylon.weft.core.store.FavoriteEntry
@@ -312,19 +311,12 @@ class DetailViewModel(
             // 本地先落盘并即时反馈：本地收藏是全源唯一事实源，云端成败都不回滚这个状态。
             _state.update { it.copy(favorite = added) }
 
-            // 仅「登录态 + 该源实现云端收藏」时，把这一下同步到源自己的收藏夹（目前只有 B 站）。
-            // 未登录或其他源静默只写本地；按钮文案/图标不出现任何「本地/云端」字样。
-            val cloud = hub.provider(mediaId.providerId) as? CloudFavoriteProvider
-            val loggedIn = !store.settings.value.providerSessions[mediaId.providerId].isNullOrBlank()
-            if (cloud != null && loggedIn) {
-                val ok = runCatching { cloud.setCloudFavorite(mediaId, added) }.getOrDefault(false)
-                if (!ok) {
-                    _state.update {
-                        it.copy(
-                            notice = if (added) "已收藏，云端同步未成功" else "已取消，云端同步未成功",
-                        )
-                    }
-                }
+            // 仅「登录态 + 该源实现云端收藏」时同步到源自己的收藏夹（目前只有 B 站）。
+            // 与「我的-收藏」单条删除共用 FavoriteCloudSync，两个入口行为一致；
+            // 未登录或其他源静默只写本地，按钮文案/图标不出现任何「本地/云端」字样。
+            val cloudHint = FavoriteCloudSync.sync(hub, store, mediaId, added)
+            if (cloudHint != null) {
+                _state.update { it.copy(notice = cloudHint) }
             }
             _state.update { it.copy(favoritePending = false) }
         }

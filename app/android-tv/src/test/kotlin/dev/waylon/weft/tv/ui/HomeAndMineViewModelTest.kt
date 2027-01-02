@@ -14,6 +14,7 @@ import dev.waylon.weft.core.model.PlaybackCandidate
 import dev.waylon.weft.core.model.PlaybackSpec
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.model.Quality
+import dev.waylon.weft.core.provider.CloudFavoriteProvider
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.provider.VideoProvider
 import dev.waylon.weft.core.store.HistoryEntry
@@ -52,7 +53,7 @@ class HomeAndMineViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private class FakeProvider(
+    private open class FakeProvider(
         override val id: String = "fake",
         private val sections: List<FeedSection> = emptyList(),
         private val fail: Boolean = false,
@@ -140,6 +141,44 @@ class HomeAndMineViewModelTest {
 
     /** 我的页只需要 Hub 提供源描述名；启用集合为空不影响 descriptors()。 */
     private fun testHub() = ProviderHub(listOf(FakeProvider()), enabledIds = { emptySet() })
+
+    /** 可模拟云端收藏写入的假源：默认成功，可指定失败 / 抛异常。 */
+    private class CloudFakeProvider(
+        private val cloudResult: Boolean = true,
+        private val cloudThrows: Boolean = false,
+    ) : FakeProvider(), CloudFavoriteProvider {
+
+        /** 每次云端同步的目标状态（true=收藏，false=取消）。 */
+        val cloudCalls = mutableListOf<Boolean>()
+
+        override suspend fun setCloudFavorite(id: MediaId, added: Boolean): Boolean {
+            cloudCalls += added
+            if (cloudThrows) error("cloud favorite down")
+            return cloudResult
+        }
+    }
+
+    /** 构造一条已收藏、可选择登录态的「我的」页环境；VM 已开始订阅。 */
+    private suspend fun preparedCloudMine(
+        provider: CloudFakeProvider = CloudFakeProvider(),
+        loggedIn: Boolean = true,
+        favorite: Boolean = true,
+    ): Triple<MineViewModel, WeftStore, CloudFakeProvider> {
+        val store = store()
+        store.load()
+        if (loggedIn) store.setProviderSession("fake", "SESSDATA=x; bili_jct=y")
+        if (favorite) {
+            store.toggleFavorite(
+                dev.waylon.weft.core.store.FavoriteEntry(
+                    providerId = "fake",
+                    mediaId = "BV2",
+                    title = "收藏的",
+                ),
+            )
+        }
+        val hub = ProviderHub(listOf(provider), enabledIds = { setOf("fake") })
+        return Triple(MineViewModel(store, hub), store, provider)
+    }
 
     private fun section(key: String, count: Int) = FeedSection(
         key = key,
@@ -594,6 +633,73 @@ class HomeAndMineViewModelTest {
 
         assertTrue(viewModel.state.value.favorites.isEmpty())
         assertEquals(1, viewModel.state.value.history.size, "清收藏不该动观看记录")
+        collector.cancel()
+    }
+
+    @Test
+    fun `removing a favorite in mine syncs cloud cancel when logged in`() = runTest(dispatcher) {
+        val (viewModel, _, provider) = preparedCloudMine()
+        val collector = launch { viewModel.state.collect {} }
+        advanceUntilIdle()
+
+        // 登录的云收藏源：收藏区出现本地/云端边界说明，且动态带上源显示名。
+        assertTrue(viewModel.cloudFavoriteHint.value?.contains("假源") == true)
+
+        viewModel.removeFavorite(viewModel.state.value.favorites.single())
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.favorites.isEmpty())
+        assertEquals(listOf(false), provider.cloudCalls, "管理页单删语义是取消收藏，要同步移除云端")
+        collector.cancel()
+    }
+
+    @Test
+    fun `removing a favorite stays local when logged out`() = runTest(dispatcher) {
+        val (viewModel, _, provider) = preparedCloudMine(loggedIn = false)
+        val collector = launch { viewModel.state.collect {} }
+        advanceUntilIdle()
+
+        assertNull(viewModel.cloudFavoriteHint.value, "未登录不展示云端边界说明")
+
+        viewModel.removeFavorite(viewModel.state.value.favorites.single())
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.favorites.isEmpty())
+        assertTrue(provider.cloudCalls.isEmpty(), "未登录只删本地，不发起云端写")
+        collector.cancel()
+    }
+
+    @Test
+    fun `cloud cancel failure keeps local removal and shows notice`() = runTest(dispatcher) {
+        val (viewModel, _, provider) =
+            preparedCloudMine(provider = CloudFakeProvider(cloudResult = false))
+        val collector = launch { viewModel.state.collect {} }
+        advanceUntilIdle()
+
+        viewModel.removeFavorite(viewModel.state.value.favorites.single())
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.favorites.isEmpty(), "云端失败不能回滚本地删除")
+        assertEquals(listOf(false), provider.cloudCalls)
+        val notice = viewModel.notice.value
+        assertTrue(
+            notice?.contains("取消") == true && notice.contains("云端"),
+            "云端取消失败要就地说明，实际：$notice",
+        )
+        collector.cancel()
+    }
+
+    @Test
+    fun `clearFavorites never calls cloud even when logged in`() = runTest(dispatcher) {
+        val (viewModel, _, provider) = preparedCloudMine()
+        val collector = launch { viewModel.state.collect {} }
+        advanceUntilIdle()
+
+        viewModel.clearFavorites()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.favorites.isEmpty())
+        assertTrue(provider.cloudCalls.isEmpty(), "批量清空只清本机，不能批量删云端收藏夹")
         collector.cancel()
     }
 

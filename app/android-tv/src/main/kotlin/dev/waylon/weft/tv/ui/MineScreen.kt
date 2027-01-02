@@ -88,6 +88,8 @@ fun MineScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
     val downloadBytes by vm.downloadBytes.collectAsStateWithLifecycle()
+    val favoriteNotice by vm.notice.collectAsStateWithLifecycle()
+    val cloudFavoriteHint by vm.cloudFavoriteHint.collectAsStateWithLifecycle()
     val failedDownloads = downloads.filter { it.state == DownloadEntry.FAILED }
 
     // 三个板块各自的管理模式：进入后卡片标「删除」，按确认键单删；批量清空仍走两步确认。
@@ -118,6 +120,13 @@ fun MineScreen(
         if (cacheHint != null) {
             delay(3000)
             cacheHint = null
+        }
+    }
+    // 收藏单删云端同步失败等提示，3 秒自动消失，和缓存区就地提示同一节奏。
+    LaunchedEffect(favoriteNotice) {
+        if (favoriteNotice != null) {
+            delay(3000)
+            vm.clearNotice()
         }
     }
     // 收藏删空时退出管理模式并复位筛选，避免下次进来还停在删除态。
@@ -187,10 +196,44 @@ fun MineScreen(
             if (state.favorites.isNotEmpty()) {
                 SectionManageActions(
                     clearText = "清空收藏",
-                    armedText = "再按一次确认清空",
+                    armedText = "再按一次确认，仅清本机",
                     onClear = vm::clearFavorites,
                     managing = managing,
                     onToggleManage = { managing = !managing },
+                )
+            }
+        }
+
+        // 已登录云收藏源时，把「单删同步云端 / 清空只清本机」的边界放在清空动作之前，
+        // 避免用户以为「清空收藏」会删掉 B站云端收藏夹；未登录不显示这层说明。
+        cloudFavoriteHint?.let { hint ->
+            Spacer(Modifier.height(8.dp))
+            Text(
+                hint,
+                style = WeftType.Body,
+                color = WeftColors.TextDisabled,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        // 单条删除同步云端失败的就地反馈（与详情页 notice 同一写法），3 秒自动消失。
+        favoriteNotice?.let { notice ->
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = WeftColors.Accent,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    notice,
+                    style = WeftType.Body,
+                    color = WeftColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

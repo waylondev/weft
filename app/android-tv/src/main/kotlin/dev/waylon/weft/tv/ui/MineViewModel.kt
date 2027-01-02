@@ -3,6 +3,7 @@ package dev.waylon.weft.tv.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.provider.CloudFavoriteProvider
 import dev.waylon.weft.core.provider.ProviderHub
 import dev.waylon.weft.core.store.HistoryEntry
 import dev.waylon.weft.core.store.WeftStore
@@ -82,6 +83,22 @@ class MineViewModel(
 
     private var lastDownloadSig: String? = null
 
+    /** 收藏单删同步云端失败等就地提示；与详情页 notice 是同一套弱提示。 */
+    private val _notice = MutableStateFlow<String?>(null)
+    val notice: StateFlow<String?> = _notice.asStateFlow()
+
+    fun clearNotice() {
+        _notice.value = null
+    }
+
+    /**
+     * 收藏区关于「本地 / 云端」边界的一句说明：仅当存在「已登录且支持云端收藏」的源时非空。
+     * 走 [CloudFavoriteProvider] 能力接口 + 登录态动态生成，不写 providerId 分支；
+     * 未登录或没有云收藏源时为 null，不展示这层与用户无关的说明。
+     */
+    private val _cloudFavoriteHint = MutableStateFlow<String?>(null)
+    val cloudFavoriteHint: StateFlow<String?> = _cloudFavoriteHint.asStateFlow()
+
     fun removeDownload(entry: DownloadEntry) = OfflineDownloads.remove(entry.key)
 
     /** 失败 / 取消的缓存卡片点击重试；不支持离线的分片流由仓库侧直接忽略。 */
@@ -107,6 +124,22 @@ class MineViewModel(
         viewModelScope.launch {
             store.settings.collect { settings ->
                 val enabled = settings.enabledProviderIds
+                // 云端收藏边界说明：只看「已登录 + 实现 CloudFavoriteProvider」，不看源开关。
+                // 收藏是全源本地数据，源被关闭后其收藏仍在「我的」里可删，云端取消仍应生效，
+                // 因此说明条件必须与 FavoriteCloudSync.sync 的触发条件严格一致。
+                // 放在 accounts 提前 return 之前，避免该源不是 AccountProvider 时说明停在旧值。
+                val cloudNames = hub.descriptors().mapNotNull { descriptor ->
+                    val ready = hub.provider(descriptor.id) is CloudFavoriteProvider &&
+                        !settings.providerSessions[descriptor.id].isNullOrBlank()
+                    if (ready) descriptor.displayName else null
+                }
+                _cloudFavoriteHint.value = when {
+                    cloudNames.isEmpty() -> null
+                    cloudNames.size == 1 ->
+                        "删除${cloudNames.first()}收藏会同步取消其云端收藏夹；「清空收藏」仅清本机，不影响云端。"
+                    else ->
+                        "删除对应源的收藏会同步取消其云端收藏夹；「清空收藏」仅清本机，不影响云端。"
+                }
                 val pairs = hub.accounts().filter { (providerId, _) -> providerId in enabled }
                 if (pairs.isEmpty()) {
                     fetchedSessions.clear()
@@ -170,13 +203,20 @@ class MineViewModel(
 
     fun clearHistory() = viewModelScope.launch { store.clearHistory() }
 
+    /**
+     * 批量清空只清本机收藏库（收藏是全源混合的本地标记，无法界定各源云端收藏夹的删除范围；
+     * B站云端还可能有用户在 B站 App 单独收藏、从未进入 Weft 的条目），因此刻意不同步云端。
+     * 单条删除走 [removeFavorite]，会把「取消收藏」同步到对应云端收藏夹。
+     */
     fun clearFavorites() = viewModelScope.launch { store.clearFavorites() }
 
     fun removeHistory(item: MediaItem) =
         viewModelScope.launch { store.removeHistory(item.id.toString()) }
 
     fun removeFavorite(item: MediaItem) = viewModelScope.launch {
-        store.toggleFavorite(
+        // 管理页单条删除的语义就是「取消收藏」：本地先删（toggle 对已存在条目返回 false），
+        // 再与详情页心形走同一套云端取消；云端失败不回滚本地，只给弱提示。
+        val added = store.toggleFavorite(
             dev.waylon.weft.core.store.FavoriteEntry(
                 providerId = item.id.providerId,
                 mediaId = item.id.value,
@@ -184,6 +224,8 @@ class MineViewModel(
                 posterUrl = item.posterUrl,
             ),
         )
+        val hint = FavoriteCloudSync.sync(hub, store, item.id, added)
+        if (hint != null) _notice.value = hint
     }
 
     /**
