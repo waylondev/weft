@@ -75,6 +75,11 @@ fun PosterCard(
      * 一屏正好两排整卡 + 第三排露一条边，既看得清也看得多。
      */
     coverHeight: Dp? = null,
+    /**
+     * 右上角自定义标签（如缓存卡的「剩余 mm:ss」）。非空时替代默认时长角标；
+     * 传 null 仍显示时长。由调用方决定何时有意义，组件本身不关心进度语义。
+     */
+    topEndLabel: String? = null,
 ) {
     // 窄卡上字号、角标内边距都跟着收一档，否则两行标题会把卡片撑破、角标压住封面主体
     val compactCard = width < 168.dp
@@ -127,14 +132,21 @@ fun PosterCard(
                             modifier = Modifier.align(Alignment.TopStart).padding(badgePadding),
                         )
                     }
-                    // 时长角标：卡片上最该被一眼看到的其实是「这条有多长」，
-                    // 没有它，一屏海报墙就只是一堆图，看不出哪个是正片哪个是切片。
-                    item.durationMs?.takeIf { it > 0 }?.let {
-                        DurationBadge(
-                            ms = it,
+                    // 右上角：有观看进度时显示「剩余」（与观看记录卡一致），否则显示时长。
+                    // 时长角标让一屏海报墙看得出哪个是正片、哪个是切片。
+                    if (topEndLabel != null) {
+                        Badge(
+                            text = topEndLabel,
                             modifier = Modifier.align(Alignment.TopEnd).padding(badgePadding),
-                            parts = item.parts,
                         )
+                    } else {
+                        item.durationMs?.takeIf { it > 0 }?.let {
+                            DurationBadge(
+                                ms = it,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(badgePadding),
+                                parts = item.parts,
+                            )
+                        }
                     }
                     // 播放量压在封面左下角；有观看进度条时上移一行，避免和进度条叠在一起。
                     item.views?.takeIf { it > 0 }?.let { views ->
@@ -546,25 +558,17 @@ fun HistoryCard(
             focusRequester = focusRequester,
         )
         if (manageMode) {
+            // 删除角标统一放左上角，与收藏 / 缓存网格卡的管理态位置一致；
+            // 右上角固定留给「剩余时间」，避免两枚角标在同一位置切换。
             Badge(
                 text = "删除",
                 danger = true,
-                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
             )
         } else {
-            val remainingMs = item.durationMs
-                ?.takeIf { it > 0 }
-                ?.let { (it * (1f - (item.progress ?: 0f))).toLong() }
-                ?.takeIf { it > 1_000 }
-            if (remainingMs != null) {
-                val totalSec = remainingMs / 1000
-                val label = if (totalSec >= 3600) {
-                    "%d:%02d:%02d".format(totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60)
-                } else {
-                    "%d:%02d".format(totalSec / 60, totalSec % 60)
-                }
+            formatRemainingLabel(item.durationMs, item.progress ?: 0f)?.let { label ->
                 Badge(
-                    text = "剩余 $label",
+                    text = label,
                     modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
                 )
             }

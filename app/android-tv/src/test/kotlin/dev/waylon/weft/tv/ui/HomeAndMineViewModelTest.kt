@@ -549,6 +549,10 @@ class HomeAndMineViewModelTest {
         assertEquals(listOf("看过的"), viewModel.state.value.history.map { it.title })
         assertEquals(listOf("收藏的"), viewModel.state.value.favorites.map { it.title })
 
+        // 缓存卡按 `providerId:mediaId` 关联观看进度，续播条 / 剩余时间都从这份索引取。
+        assertEquals(1, viewModel.state.value.historyByKey.size)
+        assertEquals(1_000L, viewModel.state.value.historyByKey["fake:BV1"]?.positionMs)
+
         // 收藏角标带来源名，来源筛选聚合出一枚选项（顺序/数量供 chips 使用）。
         val option = viewModel.state.value.sourceOptions.single()
         assertEquals("fake", option.id)

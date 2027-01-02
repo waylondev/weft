@@ -272,7 +272,11 @@ internal fun LiveChannelBrowser(
                     contentPadding = PaddingValues(bottom = 4.dp),
                 ) {
                     items(groups, key = { it.key }) { group ->
-                        val groupRequester = groupRequesters.getOrPut(group.key) { FocusRequester() }
+                        // FocusRequester 必须在 remember 中构造（lint RememberInComposition）；
+                        // groupRequesters 是跨 Lazy 回收的注册表，回到该组时 getOrPut 复用同一实例。
+                        val groupRequester = remember(group.key) {
+                            groupRequesters.getOrPut(group.key) { FocusRequester() }
+                        }
                         val isFirst = group.key == groups.first().key
                         val isLast = group.key == groups.last().key
                         LiveGroupRow(

@@ -533,3 +533,21 @@ powershell -ExecutionPolicy Bypass -File .\scripts\tv-focus-regression.ps1 `
 - ⚪ **未验（不得记通过）**：85 寸 / 真实遥控器 / overscan / 低端盒 / TV 焦点闭环；中文 IME；PeerTube / A站其余频道与搜索深翻；订阅真实地址端到端；Archive 在线；各「清空」真删与导出 SAF；多 P / 自动连播队列 / 高能点 / 评论失败注入；AI 片单（未配 Key）。
 - 🔧 **清理**：自测收藏 / 缓存（含下载中任务）/ 历史 / 点赞均已删除或取消，缓存恢复为用户原有 2 条 / 242MB；源开关与登录态还原；未点任何「清空」。
 - 🧹 **文档 / 代码清理**：361 已删除 360 遗留的无调用 `SkeletonRow` 与跨源热搜聚合 `SearchFacets`（commit `0d310d2`），360 §7.9「遗留小项」中的 SkeletonRow 一条据此关闭。
+
+### 7.11 release 362–366 增量修复与真机回归（2027-01-02，MI 8 SE / Android 10）
+
+> 完整逐项结果、源 / 分页总表、三轮 review 与证据索引见 **[`acceptance-366.md`](./acceptance-366.md)**；本节只留执行摘要。361 全量功能证据仍有效：362–365 以错误通道、标签、超时与 lint 修复为主；**366 触及缓存卡片展示与播放续播入口（`MineScreen` / `WeftRoot.play`），已在完整 R8 包做断网 + 断点续播真机回归（见下）**。
+
+- **362 / 0.64.45（`00fd16b`）**：① 修 361 P1——B站搜索少页排序末页把「无 `result` 空 / 降级体」误报为加载失败，改为按 `numPages` / 本页条数判底，续页已有数据时末页空响应判「没有更多」、不重试不报错，仅首页空体走全屏错误 + 重试；② 源管理能力标签由固定单行 + `take(5)` 改为 `FlowRow` 全量换行（评论不再被截断）；③ 直播隐藏误导性的可拖动进度条。
+- **363 / 0.64.46（`09c27d2`）**：① 订阅增删后首页类别 chip 即时增删（首页订阅源缓存按 `playlists` 实例失效）；② 单站苹果 CMS 相关推荐互推且排除自己、详情来源称谓统一为「来源 · 站点」；③ 新增错误引导通道 `ProviderError.Network.userMessage` → `ContentState` 优先展示（空白回退通用文案，不把含 URL 的日志 message 透给 UI）。
+- **365 / 0.64.48（`1ba371a`；364 / 0.64.47 为未发布的本地中间构建号，改动并入本提交）**：① 源管理能力标签删除字符串 Map，改为 `Capability.label` **编译期穷尽 `when`**（8 个枚举值全覆盖，补 `COMMENT → 评论`），将来新增能力漏配中文标签直接编译失败，杜绝再显示英文枚举名；② 新增声明式 `VideoProvider.timeoutHint`（默认 `null`），`ProviderHub.withProviderTimeout` 超时转换时透传源引导，7 个调用点统一，公共内核不按源 id 分支；订阅源 override 为「检查 / 更换订阅地址」引导，其余源仍用通用超时；③ 订阅配置超时 `12s → 8s`（小于首屏统一 `12s`，让配置阶段具体网络错误先抛、不被外层 `withTimeout` 取消覆盖）；④ 新增 `ProviderHubTimeoutHintTest` 2 例、`ContentStateTest` 1 例；全量 **618 tests / 90 suites 通过**。
+- **366 / 0.64.49（CI 阻断修复 + 缓存一致性）**：
+  1. GitHub Actions `ci` 在 363、365 均失败于 **Android Lint error**：`LiveChannelBrowser.kt:275` 在 `LazyColumn.items` 组合内直接 `FocusRequester()` 且未用 `remember` 包裹（`RememberInComposition`）。改为 `remember(group.key) { groupRequesters.getOrPut(...) { FocusRequester() } }`，保留 `groupRequesters` 作为跨 Lazy 回收的实例注册表，焦点恢复语义不变。
+  2. **「我的-缓存」与「观看记录」体验对齐**：新增公共纯函数 `TimeLabels.formatRemainingLabel(durationMs, progress)`（m:ss / h:mm:ss、无时长 / 看完 / 剩余≤1s 返回 null、progress 越界收敛），观看记录卡复用，消除两处重复计算；缓存完成卡有关看进度时显示底部进度条 + 右上「剩余」，没看过不显示条、右上仍为时长；管理态「删除」角标由右上统一移到左上（与收藏 / 缓存网格一致）。
+  3. **修复点缓存视频从头播放（用户感知「还要重新加载」）**：`WeftRoot.play()` 此前用卡片 `progress` 反推起始位置，而缓存完成卡 `progress=null` 导致从 0 起播；现与 `switchPlayer()` / 详情 `onPlay` 统一以本地观看历史 `HistoryEntry.resumePosition()`（离片尾 5s 内归零）为续播事实源，缓存卡经 `MineViewModel.historyByKey`（`providerId:mediaId`）关联进度。
+  4. 测试：新增 `TimeLabelsTest` 5 例，`HomeAndMineViewModelTest` 补 `historyByKey` 映射断言；全量 **623 tests / 91 suites 通过、0 失败**，`:app:android-tv:lintDebug` BUILD SUCCESSFUL（JDK 21）。完整 R8 包 3,087,171 B、SHA-256 `7899ef89…daf9fe`，签名与历史一致。
+- 🟢 **363 真机**：订阅增删首页类别即时刷新；360zy CMS 分类连续滚动真分页（10→50、每轮 +8、无重复）；CMS 详情 / 选集 / 相关推荐互推 / 来源称谓；首页 BACK 二次确认内联浮层；收藏 / 缓存 / 历史三板块「标题 + 数量 + 清空 + 管理」同构；断网缓存直接出画、弹幕消失、拖动即时 seek；搜索「最多播放」末页不再误报失败；B站连播后 seek 即时（历史 P0 未复发）。
+- 🟢 **365 真机**：源管理 B站 6 个中文标签（首页 / 搜索 / 直播 / 弹幕 / 字幕 / 评论）同行换行整齐；fastly TVBox 配置超时时显示订阅专用引导 + 重试加载态；切回 360zy 内容墙正常（成功路径无回归）；360zy 详情（选集 1–2 + 真实封面相关推荐）；B站详情五按钮（播放 / 收藏 / 点赞 / 评论 / 缓存）+ UP / 播放 / 点赞数据 + 相关推荐；B站播放起播 + 滚动弹幕 + 作者小窗；B站搜索热搜结果 + 紧凑排序条 + 真实数据；首页分区行 7 常用 +「更多」，「全部分区」面板 6×4=24 个分区正常。
+- 🟢 **366 真机（完整 R8 包覆盖安装，MI 8 SE）**：① 缓存一致性——《建造时间…》播放到中段退出后，「我的-缓存」该卡出现进度条 + 右上「剩余 12:29」，继续播放返回后实时变「剩余 11:44」、进度条变长；**断网（无默认网络）后点该卡立即本地起播、无加载失败，控制条 07:46/19:31 证明断点续播而非从头**（若从头十余秒应在 00:1x），仅 B站登录心跳 `Unable to resolve host api.bilibili.com` 被捕获降级；管理态红色「删除」角标统一左上；观看记录 37 条卡与缓存卡进度同源。② 退出提示——首页墙在顶部第一次 BACK 弹居中浮层「再按一次返回键退出应用 / 2 秒内再按返回确认，按方向键继续浏览」（不抢焦点、2s 消失），0.8s 内第二次 BACK 退出到 `com.miui.home`；「我的」是 push 页，BACK 正常回首页（澄清早前「我的 BACK 直接退桌面」为误判）。③ 评论（365 包 + B站登录 + 家庭 WiFi 复验）：热门连续上滑 ≥7 条、切最新可持续翻页，游客 / 机房 IP 仅 3 条为精选预览风控；评论仍只读，详情点赞 / 收藏保留。④ 直播（365 包复验）：连续换台标题 / 清晰度 / LIVE / ExoPlayer 实例 / 画面同步，Ando TV 画面与台名不符是 M3U 上游错链、CCTV-13 失效是上游不可用，错误页 + 重试正常。下载中进度条本轮无下载任务，🟡 仅代码 / 单测覆盖。截图 `rc366_*`、`rc_*` 见 acceptance-366 §8。
+- ⚪ **仍未验（不得记通过）**：85 寸 / 真实物理遥控器焦点闭环 / overscan / 低端盒（最高优先级，手机不能替代电视）；中文拼音 IME；TVBox 多站聚合成功路径（24 / 40，仅单测）；PeerTube / A站其余频道深翻；各「清空」批量二次确认真删（保护用户数据，360 已用「清理失败」武装二次点击覆盖同一 `ArmableButton` 链路）；多 P / 高能点 / 评论续页失败注入；AI 片单（未配 Key，入口隐藏）。
+- 🔧 **数据**：本轮仅增删自测的 zitv 订阅（已删，恢复为用户原 2 条：360zy + fastly）；未点任何「清空」、未删用户收藏 / 缓存 / 历史；B站保持登录态；测试机媒体音量夜间静音。

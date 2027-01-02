@@ -56,11 +56,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
+import dev.waylon.weft.core.store.HistoryEntry
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
 import dev.waylon.weft.ui.tv.ArmableButton
 import dev.waylon.weft.ui.tv.FocusableSurface
+import dev.waylon.weft.ui.tv.formatRemainingLabel
 import dev.waylon.weft.ui.tv.InlineHint
 import dev.waylon.weft.ui.tv.PosterCard
 import dev.waylon.weft.ui.tv.SectionManageActions
@@ -355,12 +357,22 @@ fun MineScreen(
                     downloads.chunked(columns).forEach { rowItems ->
                         Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                             rowItems.forEach { entry ->
-                                val cardItem = entry.toCardItem()
+                                // 缓存完成卡关联本机观看进度：看过就显示续播条 + 剩余时间，
+                                // 与观看记录卡一致；下载中仍只显示下载进度，互不混淆。
+                                val watch = state.historyByKey[entry.mediaId]
+                                val cardItem = entry.toCardItem(watch)
+                                val showRemaining = entry.state == DownloadEntry.DONE &&
+                                    watch != null && watch.progress > 0f
                                 PosterCard(
                                     item = if (cacheManaging) cardItem.copy(badge = "删除") else cardItem,
                                     width = cellWidth,
                                     coverHeight = coverHeight,
                                     badgeDanger = cacheManaging || entry.state == DownloadEntry.FAILED,
+                                    topEndLabel = if (showRemaining) {
+                                        formatRemainingLabel(cardItem.durationMs, cardItem.progress ?: 0f)
+                                    } else {
+                                        null
+                                    },
                                     focusRequester = cacheFocus.requesters[entry.key],
                                     onClick = {
                                         if (cacheManaging) {
@@ -464,24 +476,32 @@ fun MineScreen(
  * 角标复用 [MediaItem.badge]：PosterCard 已经把左上角留给"这条内容是什么状态"，
  * 缓存列表里最该被看见的正是"下完了没有、下到几成"。
  */
-private fun DownloadEntry.toCardItem(): MediaItem = MediaItem(
-    id = MediaId.parse(mediaId),
-    title = title,
-    posterUrl = coverUrl,
-    durationMs = durationMs,
-    // 复用 PosterCard 封面底部的进度条：只在真正下载中给进度。完成态若给 1f 会显示一条
-    // 满条，被误读成"已经看完"；排队（总量未知、progress=0）也不显示空条，只留角标。
-    progress = if (state == DownloadEntry.DOWNLOADING && progress > 0f) progress else null,
-    badge = when {
-        state == DownloadEntry.DONE -> "已缓存"
-        unsupported -> "不支持离线"
-        state == DownloadEntry.FAILED -> "缓存失败"
-        // 总量还没量出来时进度是 0：写 "0%" 会让人以为卡住了，跟这一屏其余地方
-        // 用词也不一致（按钮叫「缓存」，不是「下载」）。
-        progress > 0f -> "${(progress * 100).toInt()}%"
-        else -> "缓存中"
-    },
-)
+private fun DownloadEntry.toCardItem(watch: HistoryEntry? = null): MediaItem {
+    // 完成后展示的是「观看进度」而非下载进度：没看过（position=0）不给条，
+    // 避免刚缓存完就出现一条满条被误读成已看完；下载中则优先显示下载进度。
+    val watchProgress = watch?.progress?.takeIf { it > 0f }
+    return MediaItem(
+        id = MediaId.parse(mediaId),
+        title = title,
+        posterUrl = coverUrl,
+        // 历史里的时长是播放时的真实时长，比下载清单记录的更可信；缺失再回退清单值。
+        durationMs = watch?.durationMs?.takeIf { it > 0 } ?: durationMs,
+        progress = when {
+            state == DownloadEntry.DOWNLOADING && progress > 0f -> progress
+            state == DownloadEntry.DONE -> watchProgress
+            else -> null
+        },
+        badge = when {
+            state == DownloadEntry.DONE -> "已缓存"
+            unsupported -> "不支持离线"
+            state == DownloadEntry.FAILED -> "缓存失败"
+            // 总量还没量出来时进度是 0：写 "0%" 会让人以为卡住了，跟这一屏其余地方
+            // 用词也不一致（按钮叫「缓存」，不是「下载」）。
+            progress > 0f -> "${(progress * 100).toInt()}%"
+            else -> "缓存中"
+        },
+    )
+}
 
 /**
  * 顶部账号行：头像即登录入口。

@@ -70,8 +70,9 @@ interface VideoProvider {
 1. **`Capability` 枚举**（`core/model`）：`FEED / SEARCH / LIVE / SUBTITLE /
    DANMAKU / COMMENT / PGC / DOWNLOAD`。
    - 行为门控目前只读取 `SEARCH`（搜索源过滤）与 `COMMENT`（详情页评论入口）；
-   - 其余枚举主要用于「我的 → 源管理」的能力标签（`SourcesScreen.CAPABILITY_LABEL`），
-     不直接驱动功能。`PGC / DOWNLOAD` 暂没有任何源声明。
+   - 其余枚举主要用于「我的 → 源管理」的能力标签（`Capability.label` 为编译期穷尽 `when`
+     中文映射，`SourcesScreen` 用 `FlowRow` 全量换行展示、不截断），不直接驱动功能。
+     `PGC / DOWNLOAD` 暂没有任何源声明。
 2. **可选 Provider 接口**（`core/provider-api`）：真正的增强功能门控走 `provider is XxxProvider`，
    不实现就不出现入口，**不得放假按钮 / 假数据**：
 

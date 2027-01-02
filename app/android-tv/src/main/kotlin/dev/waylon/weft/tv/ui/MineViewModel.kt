@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.provider.ProviderHub
+import dev.waylon.weft.core.store.HistoryEntry
 import dev.waylon.weft.core.store.WeftStore
 import dev.waylon.weft.tv.download.DownloadEntry
 import dev.waylon.weft.tv.download.OfflineDownloads
@@ -30,6 +31,8 @@ class MineViewModel(
         val favorites: List<MediaItem> = emptyList(),
         val history: List<MediaItem> = emptyList(),
         val sourceOptions: List<SourceOption> = emptyList(),
+        /** 按 `providerId:mediaId` 索引的观看进度，供缓存卡关联续播位置与「剩余」时间。 */
+        val historyByKey: Map<String, HistoryEntry> = emptyMap(),
     )
 
     /**
@@ -56,6 +59,7 @@ class MineViewModel(
             },
             history = history.map { it.toMediaItem() },
             sourceOptions = options,
+            historyByKey = history.associateBy { it.key },
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState())
 

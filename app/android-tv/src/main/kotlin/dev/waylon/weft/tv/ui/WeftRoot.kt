@@ -171,7 +171,14 @@ fun WeftRoot(
     }
 
     fun play(request: PlayerRequest) {
-        playerBus.set(request)
+        // 与 switchPlayer 同一事实源：列表 / 缓存 / 详情的快捷播放入口都以本地历史续播，
+        // 不依赖卡片快照里的 progress——缓存卡完成态曾不带观看进度，点进去就从头播。
+        val resumeMs = koinGet<WeftStore>()
+            .history.value
+            .firstOrNull { it.key == request.mediaId.toString() }
+            ?.resumePosition()
+            ?: request.positionMs
+        playerBus.set(request.copy(positionMs = resumeMs))
         navController.navigate(Routes.player(request.mediaId))
     }
 

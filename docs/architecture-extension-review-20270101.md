@@ -28,7 +28,7 @@
 
 - `Capability` 8 值：`FEED/SEARCH/LIVE/SUBTITLE/DANMAKU/COMMENT/PGC/DOWNLOAD`。
   - 行为门控实际只读 `SEARCH`（搜索源过滤）与 `COMMENT`（详情评论入口）；
-  - 其余主要用于源管理页能力标签（`SourcesScreen.CAPABILITY_LABEL`，`capabilities.take(5)` 渲染）。
+  - 其余主要用于源管理页能力标签（`Capability.label` 穷尽 `when` 中文映射，`FlowRow` 全量换行；2027-01-02 / 365 已移除旧字符串 Map 与 `take(5)` 截断，`COMMENT→评论` 不再缺失）。
 - 真实增强功能走 10 个可选接口：`Account / CloudFavorite / WatchReporter / Reaction /
   Danmaku / Subtitle / Related / Library / SearchDiscovery / FilterableSearch`。
   不实现即不出现入口，无假按钮。
@@ -88,8 +88,8 @@
 ### P2 发版后走 ADR（勿临发版改公共契约）
 
 - 能力模型单一事实源：推荐"能力 = 可选接口"，枚举仅保留纯 UI 门控并由接口推导，
-  或保留枚举但加一致性测试；同时解决 `CAPABILITY_LABEL` 与 `take(5)` 截断
-  （B站 `COMMENT` 标签被截、PeerTube 接口能力无标签）。
+  或保留枚举但加一致性测试。
+  - 【2027-01-02 更新】标签展示问题已先行关闭：旧 `SourcesScreen.CAPABILITY_LABEL` 字符串 Map 与 `take(5)` 截断已删除，改为 `Capability.label` 编译期穷尽 `when`（新增枚举漏配中文会编译失败）+ `FlowRow` 全量换行；B站 `COMMENT` 标签缺失、标签被截断的问题不再存在。**枚举与 10 个可选接口的双轨模型本身仍按本 P2 待发版后走 ADR 收敛，临发版不动公共契约。**
 - 出厂元数据自描述：把"默认启用 / 需自备地址 / 图标 key / 一句话定位"从
   `Entities.DEFAULT_ENABLED_PROVIDERS`、`SourceBrand`、`SourcesScreen.PROVIDER_BLURB`
   收敛到 `ProviderDescriptor`，DI 装配时汇总；涉及持久化默认值迁移，需幂等。
