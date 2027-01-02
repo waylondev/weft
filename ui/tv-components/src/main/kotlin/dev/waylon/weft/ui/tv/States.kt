@@ -119,7 +119,7 @@ private fun failureVisual(kind: FailureKind): FailureVisual = when (kind) {
     FailureKind.RateLimited ->
         FailureVisual("操作过于频繁，请稍后再试", Icons.Rounded.ErrorOutline, StateTone.Neutral)
     FailureKind.UpstreamChanged ->
-        FailureVisual("内容源接口有变化", Icons.Rounded.ErrorOutline, StateTone.Neutral)
+        FailureVisual("内容访问失败", Icons.Rounded.ErrorOutline, StateTone.Neutral)
     FailureKind.Unknown ->
         FailureVisual("出了点问题", Icons.Rounded.ErrorOutline, StateTone.Neutral)
 }

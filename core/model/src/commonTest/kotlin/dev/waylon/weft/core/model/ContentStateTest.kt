@@ -95,6 +95,27 @@ class ContentStateTest {
     }
 
     @Test
+    fun upstreamChangedPrefersExplicitUserMessageAndFallsBackWithoutLeak() {
+        // B 站 -400 等模糊业务码：provider 显式给出脱敏的业务报错（短 message + 错误码），可上 UI。
+        val guided = ContentFailures.from(
+            ProviderError.UpstreamChanged(
+                "接口返回 -400 请求错误",
+                userMessage = "暂时访问不到：请求错误（错误码 -400）",
+            ),
+        )
+        assertEquals(FailureKind.UpstreamChanged, guided.kind)
+        assertEquals("暂时访问不到：请求错误（错误码 -400）", guided.message)
+        assertTrue(guided.retryable)
+
+        // 未给 userMessage 时回退统一文案；仅用于日志、可能含 URL 的 message 不上 UI。
+        val fallback = ContentFailures.from(
+            ProviderError.UpstreamChanged("接口返回 -500 内部错误 https://api.example.com/x"),
+        )
+        assertEquals(ContentMessages.of(FailureKind.UpstreamChanged), fallback.message)
+        assertFalse(fallback.message.contains("example.com"))
+    }
+
+    @Test
     fun rateLimitCarriesRetryAfter() {
         val f = ContentFailures.from(ProviderError.RateLimited(retryAfterMs = 4200))
         assertEquals(4200, f.retryAfterMs)

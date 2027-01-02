@@ -26,7 +26,10 @@ sealed class ProviderError(
 
     class NotFound(message: String = "内容不存在") : ProviderError(message)
 
-    class UpstreamChanged(message: String = "上游接口已变更") : ProviderError(message)
+    class UpstreamChanged(
+        message: String = "上游接口已变更",
+        userMessage: String? = null,
+    ) : ProviderError(message, userMessage = userMessage)
 
     class Network(
         message: String = "网络异常",

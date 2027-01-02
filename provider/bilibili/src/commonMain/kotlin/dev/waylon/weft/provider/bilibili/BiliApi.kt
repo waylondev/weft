@@ -1365,7 +1365,13 @@ internal class BiliApi(private val http: WeftHttp) {
         -101 -> ProviderError.AuthRequired("需要登录")
         // 与取流 playurl 的 -403 口径一致：地区版权 / 权限受限，不是「视频不存在」。
         -403 -> ProviderError.RegionBlocked("访问受限（地区或权限）$message")
-        else -> ProviderError.UpstreamChanged("接口返回 $code $message")
+        // -400 / -5xx 等模糊业务码不再细分「下架 / 风控 / 不存在」（边缘 case，分类不可靠）：
+        // 统一按「暂时访问不到」上 UI，并把 B 站原始短报错与错误码放进显式 userMessage 便于排查。
+        // 这里只拼业务 code/message（不含 URL / token）；日志 message 仍单独保留，不会被当成 URL 透传。
+        else -> ProviderError.UpstreamChanged(
+            "接口返回 $code $message",
+            userMessage = "暂时访问不到：$message（错误码 $code）",
+        )
     }
 
     private fun parseVideoList(

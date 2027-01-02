@@ -109,7 +109,7 @@ object ContentMessages {
         FailureKind.RegionBlocked -> "当前地区暂时无法访问该内容。"
         FailureKind.RateLimited -> "请求过于频繁，请稍后再试。"
         FailureKind.NotFound -> "内容不存在或已下架。"
-        FailureKind.UpstreamChanged -> "内容源接口有变化，稍后重试或更新应用。"
+        FailureKind.UpstreamChanged -> "暂时访问不到，请稍后重试。"
         FailureKind.Unsupported -> "当前内容源不支持这个功能。"
         FailureKind.Unavailable -> "内容源暂时没有响应，检查网络后重试。"
         FailureKind.Unknown -> "出了点问题，请稍后重试。"
@@ -181,7 +181,10 @@ object ContentFailures {
         )
         is ProviderError.UpstreamChanged -> ContentFailure(
             FailureKind.UpstreamChanged,
-            ContentMessages.of(FailureKind.UpstreamChanged),
+            // provider 显式给出的业务/中文报错可上 UI（如 B 站 -400 的短 message + 错误码）；
+            // 只有可能含 URL 的日志 message 时回退统一文案，不把技术异常原文透给用户。
+            error.userMessage?.takeIf { it.isNotBlank() }
+                ?: ContentMessages.of(FailureKind.UpstreamChanged),
         )
         is ProviderError.Unsupported -> ContentFailure(
             FailureKind.Unsupported,
