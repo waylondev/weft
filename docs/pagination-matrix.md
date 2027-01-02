@@ -430,7 +430,9 @@ curl -s -A "$UA" -H "Referer: https://www.acfun.cn/" \
 
 > 本轮只做接口核查与文档，**未改分页代码**；用户视角汇总见 [`pagination-status-user.md`](./pagination-status-user.md)。
 
-### 10.1 A站匿名搜索当前整体空壳（⚠️ 上游受限，非 App 分页 bug）
+### 10.1 A站匿名搜索当前整体空壳（⚠️ 上游返回 0 条；"受限 / 需登录"为未证实假设，非 App 分页 bug）
+
+> **2027-01-02 晚（371）口径更新（用户拍板）**：本节为 369 时期的排查快照，其中"风控 / 签名 / 登录门槛"是当时的**候选假设而非证实结论**。最新口径：HTTP 200 且业务 `code=0` 属协议成功，仅 `result=0 / totalNum=0` 返回 0 条；A站无登录能力、不设登录墙，**代码与分页行为保持不动**，不做推测性受限 UI，待未来接入登录后用登录态复验。
 
 - 云主机出口、桌面 Chrome UA、先访问首页取 `_did` / `csrfToken` cookie 后，`GET https://www.acfun.cn/rest/pc-direct/search/video?keyword=<词>&pCursor=1&pageSize=30&sortType=1&channelId=0&type=video`：
   - 关键词「网红」与对照词「游戏」均 HTTP 200，响应体约 149B 空壳：`result=0,totalNum=0,pageNum=20(网红)/22(游戏),pageSize=30`，**无 `feed` 字段**；`pCursor=2` 同空。

@@ -601,3 +601,20 @@ powershell -ExecutionPolicy Bypass -File .\scripts\tv-focus-regression.ps1 `
 - 测试：纯颜色常量调整、用例数不变；全量 **636 tests / 92 suites / 0 failures / 0 errors / 0 skipped**（16 个有测试模块）；`assembleRelease` BUILD SUCCESSFUL（4m47s）。完整 R8 包 3,103,559 B、SHA-256 `54ca5745eeb0cd090db5affa25581816af39b8adf0bde0fb8bdae8de03e7e6f5`，签名与 347–369 一致，可 `-r` 保数据覆盖。
 - 🟢 **真机（370 包 `54ca5745` 覆盖安装）**：缓存两卡「已缓存 / 剩余 11:44 / 3:05」与观看记录网格 7 处「剩余」角标在亮山景 / 大字 / 人物等复杂封面上均清晰（`shots370/v370_02_cache.png`、`v370_03_history.png`）；观看记录管理态红底深字「删除」+「✓ 完成 / 按确认键删除」无回归（`v370_04_history_manage.png`），未点删除，44 条历史与 242MB 缓存原样保留。
 - ⚪ **未验 / 边界**：同 §7.14 末条（85 寸 / 物理遥控器 / overscan / 低端盒、各「清空」二次确认真删除、中文 IME、PeerTube / A站深翻、IA 在线、TVBox 搜索 40 精确计数、来源角标、SAF 导出），本版不关闭任何既有未验项。
+
+### 7.16 release 371 / 0.64.54 上一版 code review 确定性问题修复（2027-01-02，云主机单测 / 构建；真机待回归）
+
+> 本轮为静态 code review 后的确定性缺陷修复，**未做真机装机**；证据以 🟡 JVM / Robolectric 单测 + 全量构建为主，真机项统一标 ⚪ 待 MI 8 SE 回归。功能范围与 370 一致，未新增视频源 / 订阅 / TVBox 能力（订阅多地址与 TVBox 专项延后，动前再确认）。
+
+- **P1 StateHost 错误分类丢失**：`StateHost` 调 `ErrorPane` 漏传 `failure.kind`，首页分区 / 搜索 / 库等走 StateHost 的错误页全部退化为通用「加载失败 + WifiOff」。补传 `kind`；🟡 `StateHostErrorTest` 5 例（NotFound 标题且无重试有返回、Network 重试回调、AuthRequired 登录 / 返回动作路由、全屏 `ensureBack` 补返回且不重复），Robolectric 默认排除、`WEFT_SCREENSHOT=1` 显式运行通过。
+- **P2-a/b B站业务码吞掉 + 下架误报 / 缓存优先级**：`view/pages` 把 -412 / -101 / -403 等非 0 业务码吞成空，`detail` 兜底误报下架；现统一经 `codeError` 分类（补 -403 RegionBlocked），确定性 `-404/-2` 下架优先于 meta / 分 P 旧缓存，无数据时按 Auth / 地区 / 限流 / 网络分类、兜底改 `UpstreamChanged`，有缓存的临时错误仍降级不卸墙。🟡 `BiliCatalogTest` +3（陈旧 meta 仍判下架、-412/-101/-403 分类、`code=0,data=null` 兜底），bilibili 模块 93 例全绿。
+- **P2-c 收藏单删幂等**：`toggleFavorite` 对不存在 key 会新增，`MineViewModel.removeFavorite` 单删在连点 / 状态滞后时会复活收藏并误发云端 `added=true`。新增幂等 `WeftStore.removeFavorite`（不存在返回 false 且不写盘），仅真删同步云端取消；详情心形仍走带防重闸的 toggle。🟡 `WeftStoreTest` +1（连删两次不复活、删不存在 key 不影响其它收藏），store 模块 15 例全绿；`MineViewModel` 经 app 278 例编译与 `HomeAndMineViewModelTest` 回归。
+- **P1 详情 / 播放错误动作数据驱动 + 登录接线**：VM 原只存 message/kind、丢 retryable/actions，且无条件重试、动作固定返回；现以 `ContentFailure` 为唯一事实源、`error` 降为 message 只读派生（HUD / `PlayerController` / 既有测试零改动），播放会话级失败（DRM / 地址全失败）也带动作；`ErrorPane` 新增 `ensureBack`（默认 false），全屏错误层始终有返回出口，`LOGIN` 复用 `Routes.account` 扫码页，无死按钮、无能力源不出现登录。🟡 app 278 例全绿（含 Detail / Player VM 既有断言），渲染用例见上。
+- 全量：🟡 **640 tests / 92 suites / 0 failures / 0 errors / 0 skipped**（16 个有测试模块，较 370 净增 4）；`assembleRelease` BUILD SUCCESSFUL（5m5s，`lintVitalRelease` 通过），完整 R8 包 3,103,555 B、SHA-256 `74102563c490ed6c38eacf105e0d46d12ad526a9acc40ab66c7c026186be0268`，签名证书与 347–370 一致可覆盖保数据（APK 副本 `/home/user/weft-dist/weft-0.64.54-371-release.apk`）。
+- ⚪ **待真机（MI 8 SE，371 覆盖安装；签名与 347–370 一致可保数据）**：①带旧 meta / 分 P 缓存的失效 bvid 深链仍报「内容已下架或不存在」且无重试；②断网下首页分区 / 搜索 / 详情 / 播放错误页图标、标题、重试 / 返回正确；③详情 / 播放下架态只有「返回」、无「重试」；④B站登录态触发 AuthRequired 时「去登录」跳扫码账号页、返回后可重试（当前 B站已登录，需构造未登录 / 地区等场景，未能在本轮真机复现）；⑤「我的-收藏」管理态单删快速连点不复活，云端以接口成功 + 重进回读为准（**不得删除用户 B站默认收藏夹既有 5 个真实收藏**）；⑥播放中切换视频、快进 / 底部操作焦点无回归（369 焦点修复未受影响）。
+- ⚪ **延续未验**：85 寸 / 物理遥控器 / overscan / 低端盒、各「清空」二次确认真删除、中文拼音 IME、PeerTube / A站深翻、Internet Archive 在线、TVBox 搜索 40 精确计数、聚合来源角标、本地行为数据 SAF 导出。
+- **产品决策记录（用户 2027-01-02 拍板）**：
+  1. **A站搜索「就那样不动」**：HTTP 200 / `code=0` 协议成功但 `result=0/totalNum=0` 为 0 条；A站无登录能力，缺登录 / 风控对照证据前不臆测为需登录或限流、不做特殊 UI 与分页改动，未来接入登录后复验（`pagination-status-user.md` §3.1、`pagination-matrix.md` §10.1 已把"风控 / 登录门槛"校准为未证实假设，历史实测保留）。
+  2. **订阅多地址 / TVBox 最后处理、动前再确认**：多地址订阅在首页顶部呈现为多个中文标签（每条 enabled 订阅一个 `FeedSectionRef`，现状已实现）；"地址标签 → 站内 CMS 分类 / 地址内搜索与分页"为小到中改，"每个地址 / TVBox 子站提升为全局源"为中到大改（动态注册 `ProviderDescriptor`、源开关 / 搜索作用域 / 旧 `providerId` 迁移）；订阅模块 P3 健壮性项（搜索升级空源静默、`sourcesOf` 缓存 key 仅 config.id、`runCatching{}.getOrNull()` 吞 `CancellationException`、首屏升级撞 12s 预算）一并延后。
+  3. **竖屏不做方向大改**：不做旋转 90° / 重力旋转 / 竖屏全屏等改造，以电视横屏为主，竖屏内容比例居中即可；模糊背景填充仅留作后续低成本 UI 选项。
+  4. **一站一源 / 诚实分页 / 不造假**：服务端给页码 / 游标才翻页，固定榜 / 单批不做本地切片伪造；严格区分"协议成功的 0 条"与"失败"，0 条不冒充错误，也不在缺证据时臆测失败原因。

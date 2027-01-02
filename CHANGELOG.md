@@ -2,6 +2,15 @@
 
 ## 未发布
 
+- 371 / 0.64.54（上一版 code review 确定性问题修复 + 错误态数据驱动收尾）：
+  - **StateHost 错误页分类丢失（P1）**：`StateHost` 调用 `ErrorPane` 时漏传 `failure.kind`，首页分区 / 搜索 / 库等所有走 StateHost 的错误页一律退化成通用「加载失败 + WifiOff」。补传 `kind`，统一标题 / 图标 / 语义色与动作；新增 Robolectric 渲染测试 `StateHostErrorTest`（NotFound / Network / AuthRequired / 全屏返回出口共 5 例，默认随截图测试排除，`WEFT_SCREENSHOT=1` 显式运行）。
+  - **B站业务错误码被吞、误报下架（P2-a/b）**：`BiliApi.view/pages` 此前把 -412 风控、-101 未登录、-403 地区限制等非 0 业务码吞成 `null` / 空列表，`BiliProvider.detail` 兜底误报「视频不存在或已下架」；`codeError` 补 `-403 RegionBlocked`（与取流口径一致），`view/pages` 非 0 业务码一律经 `codeError` 分类抛出。`detail` 决策改为：`-404/-2` 确定性下架**优先于** meta 旧标题 / 分 P 缓存（带旧缓存的失效视频仍如实报下架）；无任何可渲染数据时按 Auth / 地区 / 限流 / 网络分类，最终兜底由误报的 NotFound 改为 `UpstreamChanged`（接口返回为空或结构异常，请稍后重试）；有 meta 或分 P 时维持临时错误缓存降级、不卸墙。新增 3 个回归用例（陈旧 meta 仍判下架、-412/-101/-403 分类、`code=0,data=null` 兜底）。
+  - **「我的」单删收藏可被重复触发复活（P2-c）**：`toggleFavorite` 对不存在的 key 会新增并返回 true，`MineViewModel.removeFavorite` 用它做单删，快速双击 / 状态滞后会把刚删的收藏加回，还误发云端 `added=true` 同步。新增幂等 `WeftStore.removeFavorite`（不存在返回 false 且不写盘），仅确实删除时同步云端取消；详情心形仍走带防重闸的 `toggleFavorite`。新增幂等单测。
+  - **详情 / 播放错误页动作数据驱动 + 登录出口（P1 收尾）**：两个 VM 此前只存 `message/kind`，丢掉 `retryable/actions`，且无条件显示重试、动作固定为「返回」——下架 / 需登录 / 地区 / 不支持等不可重试错误仍给无意义重试，AuthRequired 的「去登录」丢失。现以 `ContentFailure` 为唯一失败事实源，`error` 降为其文案的只读派生（HUD / `PlayerController` / 既有测试零改动）；播放会话级失败（DRM / 地址全失败）也携带正确动作（DRM 不可重试仅返回，普通失败可重新解析）。`ErrorPane` 新增 `ensureBack`（默认 false，内嵌区不受影响）：详情 / 播放全屏错误层始终保留可见「返回」；`LOGIN` 动作复用既有 B站扫码账号页 `Routes.account`，不新建登录 UI、无死按钮；无登录能力的源不出现该动作。
+  - 测试：全量 **640 tests / 92 suites / 0 failures / 0 errors / 0 skipped**（16 个有测试模块，较 370 净增 4：bilibili +3、store +1）；Robolectric `StateHostErrorTest` 5 例显式运行通过。
+  - 完整 R8 包 **3,103,555 B**（与 370 基本同体积，-4 B）、SHA-256 `74102563c490ed6c38eacf105e0d46d12ad526a9acc40ab66c7c026186be0268`，`lintVitalRelease` 通过；签名证书 SHA-256 `6ad192df4ac074c93f52c0fbe22376eca2a85bc07e0a447d87633da062e63f48` 与 347–370 一致，可 `-r` 覆盖安装保数据。
+  - 真机：**待 MI 8 SE 回归**（本轮仅 JVM / Robolectric 单测与编译验证，未装机）：带旧缓存的失效视频仍报下架、断网错误态图标标题、详情 / 播放下架态无「重试」、登录态错误「去登录」跳扫码页、收藏单删连点不复活（云端以接口成功 + 重进回读为准，不删除用户真实云端收藏）。电视遥控 / 85 寸 / overscan 继续标 ⚪。
+  - 产品边界（用户拍板）：**A站搜索代码不动**——接口 HTTP 200 / `code=0` 协议成功、仅 `result=0/totalNum=0` 0 条；A站无登录能力，在缺登录 / 风控对照证据前不臆测为需登录或限流、不做特殊 UI，未来接入登录后复验（见 `docs/pagination-status-user.md` §3.1）。订阅多地址 / TVBox 专项（顶部多标签、地址别名、地址内搜索 / 分页、子站提升为源、订阅模块健壮性项）**延后到本版收尾后单独处理，动前再确认**。
 - 370 / 0.64.53（封面信息角标可读性打磨）：
   - **问题（369 真机冒烟发现）**：海报卡右上角「剩余 m:ss / h:mm:ss」、左上角「已缓存」等通用 `Badge` 采用 0.55 黑底 + 次级灰字，压在自带大字标题或亮部的封面（如 B站「5万天」类大字海报、红色年份拼贴）上时，文字与封面笔画交叠、对比度不足；且与时长角标 `DurationBadge`（0.62 黑 + 近白字）样式不统一。
   - **修复（公共组件，全源生效）**：`ui/tv-components` 的 `Badge` 非危险态统一为 0.72 黑底 + 近白字（`White 92%`），与 `DurationBadge` 对齐；危险态（管理态「删除」、缓存失败红底深字）保持不变。无布局 / 尺寸 / 交互变化，无 `providerId` 分支，缓存 / 观看记录 / 收藏 / 搜索 / 首页等所有海报卡一并受益。
