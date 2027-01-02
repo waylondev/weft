@@ -370,6 +370,27 @@ class ProviderHub(
         }
     }
 
+    /**
+     * 合集分页。源不支持 [CollectionProvider] 时返回空页（能力缺失；详情页本就不会出现入口）；
+     * 网络 / 超时 / 上游异常原样抛出（超时由 [withProviderTimeout] 转成 ProviderError.Timeout），
+     * 由调用方区分首屏失败与翻页尾部重试，不吞成空页冒充到底。
+     *
+     * 合集 id 由详情页携带、providerId 显式传入：合集页是独立路由，不依赖某个 MediaId。
+     * 超时复用内容页的 [homeTimeoutMs]（与首页分区 / 评论分页同量级）。
+     */
+    suspend fun collectionPage(
+        providerId: String,
+        collectionId: String,
+        page: Int = 1,
+        limit: Int = 20,
+    ): FeedPage {
+        val target = provider(providerId) ?: return FeedPage(emptyList(), null)
+        val collection = target as? CollectionProvider ?: return FeedPage(emptyList(), null)
+        return withProviderTimeout(target, homeTimeoutMs) {
+            collection.collectionPage(collectionId, page, limit)
+        }
+    }
+
     suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec {
         val provider = provider(id.providerId) ?: throw ProviderError.NotFound("未知源 ${id.providerId}")
         return withProviderTimeout(provider, resolveTimeoutMs) { provider.resolve(id, quality) }

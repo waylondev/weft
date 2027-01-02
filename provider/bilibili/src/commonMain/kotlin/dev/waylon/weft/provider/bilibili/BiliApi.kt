@@ -50,6 +50,12 @@ internal data class BiliVideo(
      * "21:21:24"，卡片上那串数字既读不懂也用不上；有 P 数时改显示「63P」。
      */
     val parts: Int? = null,
+    /** 作者 mid。合集归档接口需要它；只有 view 给，列表节点为 null。 */
+    val ownerMid: Long? = null,
+    /** 所属 UGC 合集（ugc_season）id / 标题 / 总集数；只有 view 给，列表节点为 null。 */
+    val seasonId: Long? = null,
+    val seasonTitle: String? = null,
+    val seasonTotal: Int? = null,
 )
 
 /** 扫码登录：一张二维码（内容 + 轮询 key）。 */
@@ -1111,13 +1117,15 @@ internal class BiliApi(private val http: WeftHttp) {
         if (code != 0) throw codeError(code, root.string("message").orEmpty())
         val data = root["data"] as? JsonObject ?: return null
         val stat = data["stat"] as? JsonObject
+        val ownerNode = data["owner"] as? JsonObject
+        val ugcSeason = data["ugc_season"] as? JsonObject
         val pubdate = data.long("pubdate")
         return BiliVideo(
             bvid = bvid,
             aid = data.long("aid"),
             title = data.string("title").orEmpty(),
             cover = data.string("pic").normalizeImageUrl(),
-            owner = (data["owner"] as? JsonObject)?.string("name").orEmpty(),
+            owner = ownerNode?.string("name").orEmpty(),
             durationSec = data.long("duration")?.toInt() ?: 0,
             views = stat?.long("view"),
             category = data.string("tname"),
@@ -1128,6 +1136,10 @@ internal class BiliApi(private val http: WeftHttp) {
             likes = stat?.long("like"),
             pubDate = pubdate?.let { isoDate(it) },
             parts = data.int("videos")?.takeIf { it > 1 },
+            ownerMid = ownerNode?.long("mid"),
+            seasonId = ugcSeason?.long("id"),
+            seasonTitle = ugcSeason?.string("title")?.takeIf { it.isNotBlank() },
+            seasonTotal = ugcSeason?.int("ep_count"),
             coverAspect = (data["dimension"] as? JsonObject)?.let { dim ->
                 val rotate = dim.int("rotate") ?: 0
                 val w = dim.int(if (rotate == 1) "height" else "width") ?: 0
@@ -1135,6 +1147,41 @@ internal class BiliApi(private val http: WeftHttp) {
                 if (w > 0 && h > 0) w.toFloat() / h else null
             },
         )
+    }
+
+    /** 合集归档一页：[videos] 为当前页视频，[total] 是 `data.page.total` 总数（缺失为 null）。 */
+    internal data class BiliSeasonPage(
+        val videos: List<BiliVideo>,
+        val total: Int?,
+    )
+
+    /**
+     * UGC 合集归档分页：`x/polymer/web-space/seasons_archives_list`。
+     *
+     * 2027-01-02 家用宽带匿名实测 `code=0`、按 `page_num` 真分页（`page_size=5` 时
+     * 第 1/2 页 bvid 零重叠，`data.page.total=14`）。数组在 `data.archives`，节点与普通
+     * 视频同构，复用 [videoFrom]；业务码非 0 走 [codeError]（-412 风控 / -101 未登录等），
+     * 不吞成空页冒充到底。
+     */
+    suspend fun seasonArchives(
+        mid: Long,
+        seasonId: Long,
+        page: Int,
+        pageSize: Int = 20,
+    ): BiliSeasonPage {
+        val url = "$API/x/polymer/web-space/seasons_archives_list?" +
+            "mid=$mid&season_id=$seasonId&page_num=$page&page_size=$pageSize&sort_reverse=false"
+        val body = getTextNoRisk(url, headers())
+        val root = root(body)
+        val code = root.int("code") ?: -1
+        if (code != 0) throw codeError(code, root.string("message").orEmpty())
+        val data = root["data"] as? JsonObject ?: return BiliSeasonPage(emptyList(), null)
+        val archives = data["archives"] as? JsonArray
+        val videos = archives
+            ?.mapNotNull { element -> (element as? JsonObject)?.let { videoFrom(it) } }
+            .orEmpty()
+        val total = (data["page"] as? JsonObject)?.int("total")
+        return BiliSeasonPage(videos, total)
     }
 
     suspend fun pages(bvid: String): List<BiliPage> {

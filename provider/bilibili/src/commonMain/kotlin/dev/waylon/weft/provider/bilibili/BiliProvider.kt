@@ -4,6 +4,7 @@ import co.touchlab.kermit.Logger
 import java.util.concurrent.ConcurrentHashMap
 import dev.waylon.weft.core.model.Capability
 import dev.waylon.weft.core.model.Counts
+import dev.waylon.weft.core.model.CollectionInfo
 import dev.waylon.weft.core.model.CommentPage
 import dev.waylon.weft.core.model.MediaComment
 import dev.waylon.weft.core.model.Episode
@@ -26,6 +27,7 @@ import dev.waylon.weft.core.network.WeftHttp
 import dev.waylon.weft.core.provider.CommentSort
 import dev.waylon.weft.core.provider.AccountProvider
 import dev.waylon.weft.core.provider.CloudFavoriteProvider
+import dev.waylon.weft.core.provider.CollectionProvider
 import dev.waylon.weft.core.provider.DanmakuProvider
 import dev.waylon.weft.core.provider.FilterableSearch
 import dev.waylon.weft.core.provider.LibraryFolder
@@ -51,7 +53,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class BiliProvider(
     private val http: WeftHttp = WeftHttp(),
 ) : VideoProvider, AccountProvider, SearchDiscovery, FilterableSearch, DanmakuProvider, SubtitleProvider, RelatedProvider,
-    LibraryProvider, WatchReporter, ReactionProvider, CloudFavoriteProvider {
+    CollectionProvider, LibraryProvider, WatchReporter, ReactionProvider, CloudFavoriteProvider {
 
     private val api = BiliApi(http)
 
@@ -472,6 +474,28 @@ class BiliProvider(
         return RelatedPage(api.related(bvid, limit).map(::toItem), nextPage = null)
     }
 
+    override suspend fun collectionPage(collectionId: String, page: Int, limit: Int): FeedPage {
+        // id 由 detail 的 CollectionInfo 生成："<mid>_<seasonId>"。
+        // 非法 id 属于能力内的坏参数，返回空页（不把解析异常抛到 UI），与「上游成功但无内容」同处理。
+        val parts = collectionId.split("_")
+        val mid = parts.getOrNull(0)?.toLongOrNull()
+        val seasonId = parts.getOrNull(1)?.toLongOrNull()
+        if (mid == null || seasonId == null) return FeedPage(emptyList(), null)
+
+        val pageSize = limit.coerceIn(1, 30)
+        val result = api.seasonArchives(mid, seasonId, page, pageSize)
+        val items = result.videos.map(::toItem)
+        // 真分页：优先上游 total（data.page.total）；缺失时用「本页满页」启发式续页，空页即到底。
+        val nextPage = when {
+            items.isEmpty() -> null
+            result.total != null ->
+                if (page * pageSize < result.total) page + 1 else null
+            items.size >= pageSize -> page + 1
+            else -> null
+        }
+        return FeedPage(items, nextPage)
+    }
+
     // ---------------- 我的库 ----------------
 
     override suspend fun watchLater(page: Int): FeedPage {
@@ -691,6 +715,21 @@ class BiliProvider(
             episodes = episodes,
             providerLabel = displayName,
             coverAspect = info?.coverAspect,
+            collection = info?.let { video ->
+                val mid = video.ownerMid
+                val seasonId = video.seasonId
+                val title = video.seasonTitle?.takeIf { it.isNotBlank() }
+                if (mid != null && mid > 0 && seasonId != null && seasonId > 0 && title != null) {
+                    CollectionInfo(
+                        // 源内不透明 id：mid / seasonId 都是数字，用 '_' 分隔，collectionPage 原样拆回。
+                        id = "${mid}_$seasonId",
+                        title = title,
+                        total = video.seasonTotal?.takeIf { it > 0 },
+                    )
+                } else {
+                    null
+                }
+            },
         )
     }
 

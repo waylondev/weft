@@ -131,6 +131,19 @@ data class Episode(
     val subtitle: String? = null,
 )
 
+/**
+ * 视频所属「合集 / 播单」的入口摘要（可选能力）。
+ *
+ * [id] 是源内不透明标识（B 站为 `<mid>_<seasonId>`），由详情页原样带回
+ * `CollectionProvider.collectionPage` 翻页；[total] 是上游给的总集数（可能为空），
+ * 仅用于入口文案，不参与分页判断（分页以列表接口的 total / 满页为准）。
+ */
+data class CollectionInfo(
+    val id: String,
+    val title: String,
+    val total: Int? = null,
+)
+
 data class MediaDetail(
     val id: MediaId,
     val title: String,
@@ -158,6 +171,11 @@ data class MediaDetail(
      * 详情页就能把框改成横版高度，整张图完整呈现。
      */
     val coverAspect: Float? = null,
+    /**
+     * 该视频所属合集的入口信息；null 表示源没给或该视频不属于合集（入口不显示）。
+     * 只描述「当前视频所在的这一个合集」，不承载 UP 全部投稿 / UP 合集聚合页。
+     */
+    val collection: CollectionInfo? = null,
 ) {
     /** 无分集信息时，详情页直接播放自身。 */
     val playableId: String get() = episodes.firstOrNull()?.id ?: id.value

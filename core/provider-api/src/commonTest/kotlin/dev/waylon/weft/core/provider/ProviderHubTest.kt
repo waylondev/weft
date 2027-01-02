@@ -17,6 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private class FakeProvider(
@@ -89,7 +90,60 @@ private class FilterableFakeProvider(
         PlaybackSpec(listOf(PlaybackCandidate("https://x/y.m3u8", Container.HLS)))
 }
 
+/** 同时实现 [CollectionProvider] 的源：用来固定「合集能力只转发给认它的源」。 */
+private class CollectionFakeProvider(
+    override val id: String,
+) : VideoProvider, CollectionProvider {
+
+    override val displayName: String = id
+    override val capabilities: Set<Capability> = setOf(Capability.FEED)
+
+    var lastCollectionId: String? = null
+    var lastPage: Int = -1
+
+    override suspend fun home(): List<FeedSection> = emptyList()
+
+    override suspend fun search(query: String, page: Int): FeedPage = FeedPage(emptyList())
+
+    override suspend fun detail(id: MediaId): MediaDetail = MediaDetail(id = id, title = id.value)
+
+    override suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec =
+        PlaybackSpec(listOf(PlaybackCandidate("https://x/y.m3u8", Container.HLS)))
+
+    override suspend fun collectionPage(collectionId: String, page: Int, limit: Int): FeedPage {
+        lastCollectionId = collectionId
+        lastPage = page
+        return FeedPage(
+            listOf(MediaItem(MediaId(id, "c-$collectionId"), title = "合集集")),
+            nextPage = page + 1,
+        )
+    }
+}
+
 class ProviderHubTest {
+
+    @Test
+    fun `collection page is capability gated and forwarded`() = runTest {
+        val plain = FakeProvider("plain")
+        val coll = CollectionFakeProvider("coll")
+        val hub = ProviderHub(listOf(plain, coll), { emptySet() })
+
+        // 不支持 CollectionProvider 的源：能力缺失，诚实返回空页，不抛异常。
+        val unsupported = hub.collectionPage("plain", "c1", page = 1, limit = 20)
+        assertTrue(unsupported.items.isEmpty())
+        assertNull(unsupported.nextPage)
+
+        // 未知源同样空页。
+        val unknown = hub.collectionPage("nope", "c1")
+        assertTrue(unknown.items.isEmpty())
+
+        // 支持的源：collectionId / page 原样转发，并透传分页。
+        val page = hub.collectionPage("coll", "335692980_457642", page = 2, limit = 20)
+        assertEquals(1, page.items.size)
+        assertEquals(3, page.nextPage)
+        assertEquals("335692980_457642", coll.lastCollectionId)
+        assertEquals(2, coll.lastPage)
+    }
 
     @Test
     fun `all sources failing is an error not an empty result`() = runTest {
