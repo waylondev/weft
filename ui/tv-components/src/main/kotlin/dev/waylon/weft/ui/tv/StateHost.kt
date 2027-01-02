@@ -6,28 +6,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.SearchOff
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Update
-import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import dev.waylon.weft.core.model.ContentFailure
 import dev.waylon.weft.core.model.ContentMessages
 import dev.waylon.weft.core.model.ContentState
 import dev.waylon.weft.core.model.EmptyReason
-import dev.waylon.weft.core.model.FailureKind
 import dev.waylon.weft.core.model.StateAction
 
 /**
@@ -144,7 +131,6 @@ fun <T> StateHost(
             }
             ErrorPane(
                 message = state.failure.message,
-                icon = failureIcon(state.failure.kind),
                 onRetry = if (state.failure.retryable) onRetry else null,
                 actionFocusRequester = actionFocusRequester,
                 compact = compact,
@@ -156,18 +142,4 @@ fun <T> StateHost(
             )
         }
     }
-}
-
-/** 失败种类 → 统一图标；集中一处，保证全站同一类错误视觉一致。 */
-internal fun failureIcon(kind: FailureKind): ImageVector = when (kind) {
-    FailureKind.Network -> Icons.Rounded.WifiOff
-    FailureKind.Timeout -> Icons.Rounded.Schedule
-    FailureKind.AuthRequired -> Icons.Rounded.Lock
-    FailureKind.RegionBlocked -> Icons.Rounded.Public
-    FailureKind.RateLimited -> Icons.Rounded.Speed
-    FailureKind.NotFound -> Icons.Rounded.SearchOff
-    FailureKind.UpstreamChanged -> Icons.Rounded.Update
-    FailureKind.Unsupported -> Icons.Rounded.Block
-    FailureKind.Unavailable -> Icons.Rounded.CloudOff
-    FailureKind.Unknown -> Icons.Rounded.ErrorOutline
 }

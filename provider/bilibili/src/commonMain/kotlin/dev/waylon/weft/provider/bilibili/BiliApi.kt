@@ -1102,7 +1102,11 @@ internal class BiliApi(private val http: WeftHttp) {
     suspend fun view(bvid: String): BiliVideo? {
         val body = getTextNoRisk("$API/x/web-interface/view?bvid=$bvid", headers())
         val root = root(body)
-        if ((root.int("code") ?: -1) != 0) return null
+        val code = root.int("code")
+        // 明确的「不存在 / 已下架」抛语义错误，不能和「暂时没数据」一起吞成 null：
+        // 否则详情层只能渲染一个只有 bvid 的空壳，用户点播放才知道失效。
+        if (code == -404 || code == -2) throw ProviderError.NotFound("视频不存在或已下架")
+        if (code != 0) return null
         val data = root["data"] as? JsonObject ?: return null
         val stat = data["stat"] as? JsonObject
         val pubdate = data.long("pubdate")
@@ -1134,6 +1138,8 @@ internal class BiliApi(private val http: WeftHttp) {
     suspend fun pages(bvid: String): List<BiliPage> {
         val body = http.getText("$API/x/player/pagelist?bvid=$bvid", headers())
         val root = root(body)
+        val code = root.int("code")
+        if (code == -404 || code == -2) throw ProviderError.NotFound("视频不存在或已下架")
         val array = root["data"] as? JsonArray ?: return emptyList()
         return array.mapIndexedNotNull { index, element ->
             val node = element as? JsonObject ?: return@mapIndexedNotNull null

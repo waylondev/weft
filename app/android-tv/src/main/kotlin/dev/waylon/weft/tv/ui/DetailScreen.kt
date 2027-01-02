@@ -1,5 +1,6 @@
 package dev.waylon.weft.tv.ui
 
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +61,7 @@ import dev.waylon.weft.core.model.Episode
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.PagedState
+import dev.waylon.weft.core.model.StateAction
 import dev.waylon.weft.ui.tokens.WeftColors
 import dev.waylon.weft.ui.tokens.WeftDimen
 import dev.waylon.weft.ui.tokens.WeftType
@@ -98,6 +100,8 @@ fun DetailScreen(
     sourceItem: MediaItem? = null,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    // 错误页的「返回」与物理 BACK 走同一个分发器，行为完全一致（关闭面板 / 退出详情）。
+    val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     // 缓存进度只在这一页显示，直接从仓库订阅，不额外在 ViewModel 里再抄一份状态
     val downloads by vm.offline.collectAsStateWithLifecycle()
     // 「播放」就是这一页的焦点入口：交给全仓统一的入口机制（FocusMemory），
@@ -127,9 +131,19 @@ fun DetailScreen(
         when {
             state.loading -> LoadingPane()
 
-            detail == null -> Box(Modifier.padding(WeftDimen.ScreenPadding)) {
-                ErrorPane(message = state.error ?: "加载失败", onRetry = vm::load)
-            }
+            detail == null -> ErrorPane(
+                message = state.error.orEmpty(),
+                onRetry = vm::load,
+                // 有明确分类时由统一错误页推导标题（下架 / 网络 / 登录等）；未知错误保留「详情加载失败」语境。
+                title = if (state.errorKind == null) "详情加载失败" else null,
+                kind = state.errorKind,
+                fullscreen = true,
+                modifier = Modifier.fillMaxSize(),
+                actions = listOf(StateAction.back()),
+                onAction = { action ->
+                    if (action.key == StateAction.BACK) backDispatcher?.onBackPressed()
+                },
+            )
 
             else -> {
                 // 背景只留一层"氛围"，不再把封面原图铺满整屏。

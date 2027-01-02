@@ -8,6 +8,7 @@ import dev.waylon.weft.core.playback.HotMoment
 import dev.waylon.weft.core.model.Container
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.ContentFailures
+import dev.waylon.weft.core.model.FailureKind
 import dev.waylon.weft.core.model.PlaybackSpec
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.PlaybackCandidate
@@ -101,6 +102,8 @@ class PlayerViewModel(
         val queue: List<MediaItem> = emptyList(),
         val queueIndex: Int = 0,
         val error: String? = null,
+        /** 最近一次失败的通用分类，驱动播放错误页的标题 / 图标 / 语义色；null 表示无错误。 */
+        val errorKind: FailureKind? = null,
     ) {
         val candidate: PlaybackCandidate? get() = candidates.getOrNull(index)
         val qualityLabel: String
@@ -139,7 +142,7 @@ class PlayerViewModel(
 
     fun load() {
         viewModelScope.launch {
-            _state.update { it.copy(loading = true, error = null) }
+            _state.update { it.copy(loading = true, error = null, errorKind = null) }
             // 设置里的"最大清晰度"以前没生效——解析永远按 AUTO 走，用户在设置里选的档位是摆设。
             store.load()
             val settings = store.settings.value
@@ -187,6 +190,7 @@ class PlayerViewModel(
                             specDurationMs = spec.durationMs ?: 0,
                             startPositionMs = livePositionMs,
                             error = null,
+                            errorKind = null,
                         )
                     }
                     // 播放地址解析结果里通常没有片名（B 站的 playurl 只有流），
@@ -199,7 +203,14 @@ class PlayerViewModel(
                     loadQueue(target, spec.isLive)
                 }
                 .onFailure { error ->
-                    _state.update { it.copy(loading = false, error = ContentFailures.from(error).message) }
+                    val failure = ContentFailures.from(error)
+                    _state.update {
+                        it.copy(
+                            loading = false,
+                            error = failure.message,
+                            errorKind = failure.kind,
+                        )
+                    }
                 }
         }
     }
@@ -274,15 +285,22 @@ class PlayerViewModel(
 
     fun onFailure(failure: PlaybackFailure) {
         session = session.onFailure(failure)
+        val failed = session.phase == PlaybackSession.Phase.Failed
+        val drm = session.failure == PlaybackFailure.DRM
         _state.update {
             it.copy(
                 index = session.index,
                 attempt = session.attempt,
                 startPositionMs = livePositionMs,
                 error = when {
-                    session.phase != PlaybackSession.Phase.Failed -> null
-                    session.failure == PlaybackFailure.DRM -> "该内容受 DRM 保护，当前设备无法播放。"
+                    !failed -> null
+                    drm -> "该内容受 DRM 保护，当前设备无法播放。"
                     else -> "所有播放地址都失败了。可能是网络问题，或这个源已经失效。"
+                },
+                errorKind = when {
+                    !failed -> null
+                    drm -> FailureKind.Unsupported
+                    else -> FailureKind.Unavailable
                 },
             )
         }
@@ -359,7 +377,7 @@ class PlayerViewModel(
     fun selectCandidate(index: Int) {
         session = session.select(index)
         _state.update {
-            it.copy(index = session.index, attempt = session.attempt, startPositionMs = livePositionMs, error = null)
+            it.copy(index = session.index, attempt = session.attempt, startPositionMs = livePositionMs, error = null, errorKind = null)
         }
     }
 

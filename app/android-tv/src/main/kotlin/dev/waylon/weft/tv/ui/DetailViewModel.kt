@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.waylon.weft.core.model.Capability
 import dev.waylon.weft.core.model.ContentFailures
+import dev.waylon.weft.core.model.FailureKind
 import dev.waylon.weft.core.model.MediaDetail
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.MediaId
@@ -35,6 +36,8 @@ class DetailViewModel(
         /** 云端收藏写进行中：只用于忽略连点，按钮外观不变化（和点赞同一道闸）。 */
         val favoritePending: Boolean = false,
         val error: String? = null,
+        /** 失败分类：驱动统一错误页的标题 / 图标 / 语义色（下架、网络、登录等），不按源分支。 */
+        val errorKind: FailureKind? = null,
         val resumeMs: Long = 0,
         /** 该源是否声明了评论能力，决定详情页显不显示「评论」入口。 */
         val commentsSupported: Boolean = false,
@@ -131,7 +134,7 @@ class DetailViewModel(
             store.load()
             // relatedLoading 从一开始就置位：详情主体一渲染，"相关推荐"标题与骨架就占位，
             // 不会等详情 / 点赞请求链走完才整块插入（真机反馈"一开始没有，过一会突然冒出来"）。
-            _state.update { it.copy(loading = true, error = null, relatedLoading = true) }
+            _state.update { it.copy(loading = true, error = null, errorKind = null, relatedLoading = true) }
             runCatching { hub.detail(mediaId) }
                 .onSuccess { detail ->
                     _state.update {
@@ -144,7 +147,10 @@ class DetailViewModel(
                     }
                 }
                 .onFailure { error ->
-                    _state.update { it.copy(loading = false, error = ContentFailures.from(error).message) }
+                    val failure = ContentFailures.from(error)
+                    _state.update {
+                        it.copy(loading = false, error = failure.message, errorKind = failure.kind)
+                    }
                 }
             // 相关推荐独立加载，且尽早发起（排在点赞态查询之前）：它是"锦上添花"，慢或失败都
             // 不能拖住详情页主体；但占位必须随详情首帧出现（relatedLoading 已在 load 开头置位），

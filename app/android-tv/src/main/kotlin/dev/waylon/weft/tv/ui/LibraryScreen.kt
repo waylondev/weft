@@ -166,6 +166,8 @@ fun LibraryScreen(
             state.error != null -> ErrorPane(
                 message = state.error.orEmpty(),
                 onRetry = vm::refresh,
+                title = "内容加载失败",
+                modifier = Modifier.fillMaxSize(),
             )
 
             showGrid -> ItemsGrid(

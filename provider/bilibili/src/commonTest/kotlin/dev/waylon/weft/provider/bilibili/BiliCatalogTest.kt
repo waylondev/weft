@@ -1,5 +1,6 @@
 package dev.waylon.weft.provider.bilibili
 
+import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.ProviderError
 import dev.waylon.weft.core.network.HttpTransport
 import dev.waylon.weft.core.network.TransportRequest
@@ -178,5 +179,51 @@ class BiliCatalogTest {
         assertFailsWith<ProviderError.RateLimited> {
             api("x/web-interface/popular" to """{"code":-412,"message":"请求被拦截","ttl":1}""").popular()
         }
+    }
+
+    @Test
+    fun `detail of a removed video throws not found instead of a bvid shell`() = runTest {
+        // 失效 id：view 与 pagelist 都明确回 -404。以前异常被 runCatching 吞成空，
+        // 详情页只剩一个 bvid 标题的占位壳，用户点播放才知道下架；现在直接抛 NotFound，
+        // 由公共错误页统一呈现「内容已下架或不存在」。
+        val gone = """{"code":-404,"message":"啥都木有","ttl":1}"""
+        val provider = BiliProvider(
+            WeftHttp(
+                FakeTransport(
+                    listOf(
+                        finger,
+                        nav,
+                        "x/web-interface/view" to gone,
+                        "x/player/pagelist" to gone,
+                    ),
+                ),
+            ),
+        )
+
+        assertFailsWith<ProviderError.NotFound> {
+            provider.detail(MediaId(BiliProvider.ID, "BV1111111111"))
+        }
+    }
+
+    @Test
+    fun `detail keeps pagelist fallback when view fails but episodes exist`() = runTest {
+        // view 失败但 pagelist 仍给分 P：保留降级，用分 P 标题渲染，而不是整页报错，
+        // 避免把「view 偶发失败、分集还在」误判成下架。
+        val provider = BiliProvider(
+            WeftHttp(
+                FakeTransport(
+                    listOf(
+                        finger,
+                        nav,
+                        "x/web-interface/view" to """{"code":-404,"message":"啥都木有"}""",
+                        "x/player/pagelist" to resource("pagelist_sample.json"),
+                    ),
+                ),
+            ),
+        )
+
+        val detail = provider.detail(MediaId(BiliProvider.ID, "BV1WEmXzoEGc"))
+        assertTrue(detail.episodes.isNotEmpty())
+        assertTrue(detail.title.isNotBlank())
     }
 }

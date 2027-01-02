@@ -587,6 +587,7 @@ fun SearchScreen(
                             onRetry = vm::submitQuery,
                             actionFocusRequester = stateActionRequester,
                             compact = true,
+                            title = "搜索失败",
                         )
                     }
 

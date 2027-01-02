@@ -489,6 +489,12 @@ internal class PlayerController(
      */
     fun handleKey(keyCode: Int, action: Int): Boolean {
         val state = vm.state.value
+        // 播放错误全屏页（内容下架 / 网络失败等）：快进、换集、暂停等播放命令全部停用，
+        // 否则会在错误文案上弹出「+10 秒」HUD 甚至切换视频。这里对任何按键都不消费、直接
+        // 放行给 Compose 焦点树：方向键在「重试 / 返回」之间移动、确认触发聚焦按钮、BACK 走
+        // BackHandler 退出。绝不能把方向键 return true 吞掉，否则按钮间无法选焦。
+        // 防止按键穿透到下层首页由 TvKeyBus.focusPassthrough（错误态恒 true、总线不遍历）负责。
+        if (state.error != null) return false
         val current = actions(state)
         val entries = panelEntries(state)
         val result = PlayerKeyRouter.route(

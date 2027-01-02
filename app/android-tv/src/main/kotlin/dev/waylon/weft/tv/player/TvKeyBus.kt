@@ -15,8 +15,19 @@ object TvKeyBus {
     private val handlers = mutableListOf<(Int, Int) -> Boolean>()
     private val latest = mutableMapOf<(Int, Int) -> Boolean, (Int, Int) -> Boolean>()
 
+    /**
+     * 模态焦点直通：全屏错误页 / 对话框等需要 Compose 焦点树接管方向键时置 true。
+     *
+     * 为 true 时 [dispatch] 不遍历任何播放按键处理器、恒返回 false，Activity 会继续走
+     * `super.dispatchKeyEvent`，把按键交给 Compose 焦点导航（重试 / 返回等按钮可正常选焦）；
+     * 同时也不会穿透到栈下层的首页内容墙。普通播放态必须保持 false。
+     */
+    @Volatile
+    var focusPassthrough: Boolean = false
+
     /** 后来的优先：后注册的一层（播放页、面板）盖住下面那层（首页内容墙）。返回 true 表示已消费。 */
     fun dispatch(keyCode: Int, action: Int): Boolean {
+        if (focusPassthrough) return false
         for (i in handlers.indices.reversed()) {
             val h = handlers[i]
             if ((latest[h] ?: h).invoke(keyCode, action)) return true

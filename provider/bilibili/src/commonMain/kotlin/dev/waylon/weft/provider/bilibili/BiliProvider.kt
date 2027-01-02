@@ -629,15 +629,35 @@ class BiliProvider(
         // 列表缓存下来的 meta 是"瘦"的：搜索、相关推荐里拿到的节点常常既没有播放数、
         // 也没有分 P 数，直接拿来渲染就会出现「下面写着选集 69、上面只显示 4:36」这种自相矛盾。
         // 所以详情页一律以 view 为准，view 拿不到才退回列表缓存；pages 与 view 并发，不叠加等待。
-        val (pages, fresh) = coroutineScope {
-            val pagesJob = async { runCatching { api.pages(bvid) }.getOrElse { emptyList() } }
-            val viewJob = async {
-                runCatching { api.view(bvid) }.getOrNull()?.takeIf { it.title.isNotBlank() }
-            }
+        val (pagesResult, viewResult) = coroutineScope {
+            val pagesJob = async { runCatching { api.pages(bvid) } }
+            val viewJob = async { runCatching { api.view(bvid) } }
             pagesJob.await() to viewJob.await()
         }
+        val pages = pagesResult.getOrDefault(emptyList())
+        val fresh = viewResult.getOrNull()?.takeIf { it.title.isNotBlank() }
         fresh?.let { meta[bvid] = it }
         val info = fresh ?: meta[bvid]
+        // view / pages 都没有任何可用数据、列表缓存也没有时，不返回只有 bvid 的占位详情：
+        // 明确下架优先，其次网络 / 限流等可重试错误，最后是无法解析的空响应。
+        // 只要列表缓存 meta 或任一接口还能给出标题 / 分 P，就照常降级渲染，把准确错误留给播放页。
+        if (info == null && pages.isEmpty()) {
+            val errors = listOfNotNull(pagesResult.exceptionOrNull(), viewResult.exceptionOrNull())
+            throw when {
+                errors.any { it is ProviderError.NotFound } ->
+                    errors.first { it is ProviderError.NotFound } as ProviderError
+                errors.any {
+                    it is ProviderError.Network || it is ProviderError.Timeout ||
+                        it is ProviderError.RateLimited
+                } -> errors.first {
+                    it is ProviderError.Network || it is ProviderError.Timeout ||
+                        it is ProviderError.RateLimited
+                } as ProviderError
+                errors.any { it is ProviderError } ->
+                    errors.first { it is ProviderError } as ProviderError
+                else -> ProviderError.NotFound("视频不存在或已下架")
+            }
+        }
         val title = info?.title ?: pages.firstOrNull()?.title ?: bvid
         val episodes = if (pages.size <= 1) {
             listOf(Episode(id = bvid, title = "正片", index = 1, durationMs = (info?.durationSec ?: 0) * 1000L))

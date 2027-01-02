@@ -141,8 +141,11 @@ fun CommentsScreen(
             when {
                 state.loading -> LoadingPane()
 
-                state.error != null && state.items.isEmpty() -> Box(Modifier.fillMaxWidth()) {
-                    ErrorPane(message = state.error.orEmpty(), onRetry = vm::load)
+                state.error != null && state.items.isEmpty() -> Box(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ErrorPane(message = state.error.orEmpty(), onRetry = vm::load, title = "评论加载失败")
                 }
 
                 state.empty -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {

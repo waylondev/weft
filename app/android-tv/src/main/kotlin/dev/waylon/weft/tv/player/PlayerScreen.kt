@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -184,7 +185,16 @@ fun PlayerScreen(
             latestPage.handleKey(keyCode, action)
         }
         TvKeyBus.push(handler)
-        onDispose { TvKeyBus.remove(handler) }
+        onDispose {
+            TvKeyBus.remove(handler)
+            TvKeyBus.focusPassthrough = false
+        }
+    }
+
+    // 全屏播放错误页（下架 / 网络失败）：方向键与确认键交还 Compose 焦点树，
+    // 让「重试 / 返回」像普通按钮一样选焦、确认；总线不拦截，也不穿透到下层首页。
+    LaunchedEffect(state.error) {
+        TvKeyBus.focusPassthrough = state.error != null
     }
 
     // 只在「正在播放 + 没有面板 + 5 秒无操作」时自动收起控制条；判定在 ControlsAutoHide 里（可测）
@@ -353,12 +363,16 @@ fun PlayerScreen(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.88f)),
+                    .background(WeftColors.Void)
+                    // 错误层盖过 HUD / 面板等所有播放叠加层，避免残留控件浮在错误文案上。
+                    .zIndex(10f),
             ) {
                 ErrorPane(
                     message = message,
+                    kind = state.errorKind,
                     onRetry = vm::load,
                     modifier = Modifier.fillMaxSize(),
+                    fullscreen = true,
                     actions = listOf(StateAction.back()),
                     onAction = { action -> if (action.key == StateAction.BACK) onExit() },
                 )
@@ -431,7 +445,7 @@ fun PlayerScreen(
             headline = page.hudHeadline,
             detail = page.hudLastText,
             delta = page.hudDelta,
-            visible = page.hudText != null,
+            visible = page.hudText != null && state.error == null,
             modifier = Modifier
                 .align(Alignment.Center)
                 .offset(y = (-28).dp),
