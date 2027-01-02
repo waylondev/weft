@@ -162,7 +162,15 @@
 - 合集归档 `x/polymer/web-space/seasons_archives_list?mid=<mid>&season_id=<sid>&page_num=<n>&page_size=20&sort_reverse=false`（匿名 `code=0`）：`data.archives[]` 与视频列表同构（`bvid/title/pic/owner/stat/duration`），按 `page_num` 真分页，`data.page.total` 给总数；样本首页 14 条 = 合集总数。
 - UP 的合集列表 `x/polymer/web-space/seasons_series_list?mid=<mid>&page_num=1&page_size=20`（匿名 `code=0`）：`data.items_lists.seasons_list[].meta` 含 `season_id/name/total`，可做「该 UP 的全部合集」入口；样本返回 10 个合集。
 - UP 全部投稿 `x/space/wbi/arc/search?mid=<mid>&pn=<n>&ps=20&order=pubdate&platform=web`（需 wbi 签名，沿用搜索的 mixin 算法）：**机房出口 IP 匿名直接 HTTP 412 风控 HTML（非 JSON）**；同次 `x/web-interface/nav` 为 `code=-101`（未登录）。与直播弹幕 `getDanmuInfo=-352`、搜索软风控 `v_voucher` 同类，属出口 IP 风控，**不能据此判定接口不可用**；需在用户家用网络、必要时登录 `SESSDATA` 后复测（扫码登录是可选增强，登录态下 space 接口通常可用）。复测通过前不把「UP 全部投稿」作为承诺能力；**不得用 `search/type?keyword=<UP名>` 冒充作者投稿**（同名/召回不准，违反「不搜索伪装」）。
-- 产品分档：**第一档 B 站合集**（`ugc_season` + 归档 + 合集列表，匿名稳定、有 total、可真分页，且天然是同系列连续观看）；**第二档 UP 全部投稿**（依赖 space 风控，家宽/登录复测后再定，仅登录可用时按可选能力门控、未登录隐藏）。不做粉丝/关注/私信/动态等社交功能，不做跨源「同一作者」自动匹配。
+- 产品分档：**第一档 B 站合集**（`ugc_season` + 归档，匿名稳定、有 total、可真分页，且天然是同系列连续观看）；**UP 的合集列表 `seasons_series_list` 虽匿名可用，但属额外「作者主页」入口，默认后置**，避免与「当前视频所属合集」两个入口并行铺摊子；**第二档 UP 全部投稿**（依赖 space 风控，家宽/登录复测后再定，仅登录可用时按可选能力门控、未登录隐藏）。不做粉丝/关注/私信/动态等社交功能，不做跨源「同一作者」自动匹配。
+
+> **2027-01-02 家用宽带匿名复验（Windows 本机，桌面 UA + Referer，无 cookie、低频；样本 UP `mid=335692980`「百万剪辑狮」、合集 `season_id=457642`）**：
+> - 同期 vm 机房出口对 `x/web-interface/view` 也回 `HTTP 412 code=-412 request was banned`，说明机房 IP 风控会漂移，**机房 412 不能作为接口不可用依据**；切家宽后同接口 `code=0`。
+> - `view?bvid=BV1cv1ZzeER8`：`code=0`，`owner.mid=335692980`、`ugc_season{id=457642,title=历史年度混剪,ep_count=14,sections=1}` 齐全。
+> - `seasons_archives_list` 真分页成立：`page_size=5` 时 `page_num=1` 返回 5 条（`BV1cv1ZzeER8` 等，2026→2023）、`page_num=2` 返回另外 5 条（`BV1Bi4y1R7GV` 等，2020→2008），`data.page.total=14`、`page_num/page_size` 回显正确；`archives[]` 节点与普通视频同构，可复用 `videoFrom` 与卡片。
+> - `seasons_series_list?mid=335692980`：`code=0`，`items_lists.seasons_list` 共 10 个合集，`meta.season_id/name/total` 齐全（备用，本档不做入口）。
+> - `x/space/wbi/arc/search`：**裸调与「nav 取 wbi_img + mixin 签名（wts/w_rid）」后在家宽匿名均为 `HTTP 412 code=-412`**，而同一出口 IP 的 view/archives/series 均 `code=0`，判定为该敏感投稿接口对未登录 / 无完整风控指纹请求的单独拦截，**不是签名算法问题、也不是整 IP 被封**。登录 `SESSDATA` 后是否可用**尚未验证**（不手动提取凭证）；按 2027-01-02 决策，UP 全部投稿本档不做、不投入，将来若做必须先在真机登录态专项验证通过，并接受 wbi/风控维护成本；仍禁止用搜索冒充投稿。
+> - 结论：第一档「当前视频所属合集浏览 + 真分页 + 连看」API 证据充分，进入实现（可选 `CollectionProvider` 能力，不写 providerId 分支）；UP 全部投稿与 UP 合集聚合页后置。
 
 ---
 
