@@ -28,7 +28,11 @@ sealed class ProviderError(
 
     class UpstreamChanged(message: String = "上游接口已变更") : ProviderError(message)
 
-    class Network(message: String = "网络异常", cause: Throwable? = null) : ProviderError(message, cause)
+    class Network(
+        message: String = "网络异常",
+        cause: Throwable? = null,
+        userMessage: String? = null,
+    ) : ProviderError(message, cause, userMessage)
 
     class Timeout(message: String = "请求超时", userMessage: String? = null) :
         ProviderError(message, userMessage = userMessage)

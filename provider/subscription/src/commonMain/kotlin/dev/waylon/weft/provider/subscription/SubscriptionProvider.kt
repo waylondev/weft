@@ -55,6 +55,12 @@ class SubscriptionProvider(
     override val capabilities: Set<Capability> = setOf(Capability.FEED, Capability.SEARCH)
 
     /**
+     * 订阅源整体超时（配置拉取 / 多站聚合超过统一首屏预算）时的可操作引导。
+     * 公共超时层只读这一声明，不按 subscription 这个 id 写分支。
+     */
+    override val timeoutHint: String = SUBSCRIPTION_UNAVAILABLE_HINT
+
+    /**
      * 类别 = 用户填的每一条订阅。
      *
      * 这里只读本地配置、不发请求：首页要先把类别列出来，一个连不上的采集地址
@@ -287,7 +293,17 @@ class SubscriptionProvider(
         val cached = expanded[config.id]
         if (cached != null && clock() - cached.at < CONFIG_TTL_MS) return cached.merged
 
-        val body = http.getText(config.url, timeoutMs = CONFIG_TIMEOUT_MS)
+        val body = try {
+            http.getText(config.url, timeoutMs = CONFIG_TIMEOUT_MS)
+        } catch (e: ProviderError.Network) {
+            // 配置地址本身拉不到（超时 / 连接失败 / 5xx；WeftHttp 把读超时也归为 Network）：
+            // 这是"这条订阅不可用"，不是"里面没有内容"。日志保留上游原文与 URL，UI 只给可操作引导。
+            throw ProviderError.Network(
+                "fetch subscription config failed: ${e.message}",
+                cause = e,
+                userMessage = SUBSCRIPTION_UNAVAILABLE_HINT,
+            )
+        }
         val root = SubscriptionParse.parse(body)
 
         // 后缀误判兜底：被标成 TVBox、实际返回单个 CMS 采集响应（含 list 数组）。
@@ -373,8 +389,13 @@ class SubscriptionProvider(
         private const val MAX_SEARCH_ITEMS = 40
         private const val LIST_TIMEOUT_MS = 6_000L
         private const val SEARCH_TIMEOUT_MS = 4_000L
-        private const val CONFIG_TIMEOUT_MS = 12_000L
+        // 必须小于 ProviderHub 首屏统一超时 homeTimeoutMs(12s)：配置阶段的具体 Network
+        // 错误要先于外层 withTimeout 抛出，否则外层取消会把它覆盖成无引导的通用 Timeout。
+        private const val CONFIG_TIMEOUT_MS = 8_000L
         private const val CHILD_TIMEOUT_MS = 8_000L
+        private const val SUBSCRIPTION_UNAVAILABLE_HINT =
+            "订阅源暂时无法加载（网络较慢，或订阅地址 / 内容站失效）。可稍后重试，" +
+                "或在「源管理」检查、更换订阅地址。"
         private const val CONFIG_TTL_MS = 30 * 60 * 1000L
     }
 }

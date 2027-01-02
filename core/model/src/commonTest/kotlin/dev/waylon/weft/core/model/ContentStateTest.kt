@@ -78,6 +78,23 @@ class ContentStateTest {
     }
 
     @Test
+    fun networkPrefersExplicitUserMessageAndFallsBackWithoutLeak() {
+        val guided = ContentFailures.from(
+            ProviderError.Network("请求失败 https://example.com/config.json", userMessage = "订阅地址暂时无法访问"),
+        )
+        assertEquals(FailureKind.Network, guided.kind)
+        assertEquals("订阅地址暂时无法访问", guided.message)
+
+        // 未给引导时回退统一文案，且绝不把含 URL 的日志 message 透给用户。
+        val fallback = ContentFailures.from(ProviderError.Network("请求失败 https://example.com/config.json"))
+        assertEquals(ContentMessages.of(FailureKind.Network), fallback.message)
+        assertFalse(fallback.message.contains("example.com"))
+
+        val blank = ContentFailures.from(ProviderError.Network(userMessage = "   "))
+        assertEquals(ContentMessages.of(FailureKind.Network), blank.message)
+    }
+
+    @Test
     fun rateLimitCarriesRetryAfter() {
         val f = ContentFailures.from(ProviderError.RateLimited(retryAfterMs = 4200))
         assertEquals(4200, f.retryAfterMs)

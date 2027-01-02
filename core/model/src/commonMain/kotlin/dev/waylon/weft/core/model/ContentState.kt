@@ -148,7 +148,10 @@ object ContentFailures {
     )
 
     private fun mapProvider(error: ProviderError): ContentFailure = when (error) {
-        is ProviderError.Network -> ContentFailure(FailureKind.Network, ContentMessages.of(FailureKind.Network))
+        is ProviderError.Network -> ContentFailure(
+            FailureKind.Network,
+            error.userMessage?.takeIf { it.isNotBlank() } ?: ContentMessages.of(FailureKind.Network),
+        )
         is ProviderError.Timeout -> ContentFailure(
             FailureKind.Timeout,
             error.userMessage?.takeIf { it.isNotBlank() } ?: ContentMessages.of(FailureKind.Timeout),

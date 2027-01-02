@@ -117,7 +117,7 @@ class ProviderHub(
         // 界面上的 key 带源前缀（`bili/popular`），回到源里要还原成它自己的分区名。
         val key = FeedKeys.local(sectionKey)
         return try {
-            val feed = withProviderTimeout(homeTimeoutMs) { open(target, key, page) }
+            val feed = withProviderTimeout(target, homeTimeoutMs) { open(target, key, page) }
             // section 首屏返回 null 表示源不认识该 key；sectionPage 默认返回空页（非 null）。
             if (feed == null) SectionResult.Unsupported else SectionResult.Page(feed)
         } catch (cancel: CancellationException) {
@@ -243,7 +243,7 @@ class ProviderHub(
                             // 会被下面的 catch 当成"用户取消"往上抛，于是一个源慢 20 秒
                             // 就把整次搜索静默取消，界面只剩"没有找到"（真机复现）。
                             Result.success(
-                                withProviderTimeout(searchTimeoutMs) {
+                                withProviderTimeout(provider, searchTimeoutMs) {
                                     if (filter.isDefault) {
                                         provider.search(keyword, page)
                                     } else if (provider is FilterableSearch) {
@@ -298,7 +298,7 @@ class ProviderHub(
         val provider = active().firstOrNull { it.id == providerId }
             ?.takeIf { Capability.SEARCH in it.capabilities }
             ?: return SearchPage(emptyList(), false)
-        val result = withProviderTimeout(searchTimeoutMs) {
+        val result = withProviderTimeout(provider, searchTimeoutMs) {
             if (filter.isDefault || provider !is FilterableSearch) {
                 provider.search(keyword, page)
             } else {
@@ -342,7 +342,7 @@ class ProviderHub(
 
     suspend fun detail(id: MediaId): MediaDetail {
         val provider = provider(id.providerId) ?: throw ProviderError.NotFound("未知源 ${id.providerId}")
-        return withProviderTimeout(homeTimeoutMs) { provider.detail(id) }
+        return withProviderTimeout(provider, homeTimeoutMs) { provider.detail(id) }
     }
 
     suspend fun comments(
@@ -351,7 +351,7 @@ class ProviderHub(
         sort: CommentSort = CommentSort.Hot,
     ): CommentPage {
         val provider = provider(id.providerId) ?: throw ProviderError.NotFound("未知源 ${id.providerId}")
-        return withProviderTimeout(homeTimeoutMs) { provider.comments(id, cursor, sort) }
+        return withProviderTimeout(provider, homeTimeoutMs) { provider.comments(id, cursor, sort) }
     }
 
     /**
@@ -363,23 +363,36 @@ class ProviderHub(
      * 有意不做跨源聚合：相关度只在同一源内部有意义（拿 B 站的相关推荐去混 PeerTube 没有道理）。
      */
     suspend fun relatedPage(id: MediaId, page: Int = 1, limit: Int = 12): RelatedPage {
-        val provider = provider(id.providerId) as? RelatedProvider ?: return RelatedPage(emptyList(), null)
-        return withProviderTimeout(relatedTimeoutMs) { provider.relatedPage(id, page, limit) }
+        val videoProvider = provider(id.providerId) ?: return RelatedPage(emptyList(), null)
+        val related = videoProvider as? RelatedProvider ?: return RelatedPage(emptyList(), null)
+        return withProviderTimeout(videoProvider, relatedTimeoutMs) {
+            related.relatedPage(id, page, limit)
+        }
     }
 
     suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec {
         val provider = provider(id.providerId) ?: throw ProviderError.NotFound("未知源 ${id.providerId}")
-        return withProviderTimeout(resolveTimeoutMs) { provider.resolve(id, quality) }
+        return withProviderTimeout(provider, resolveTimeoutMs) { provider.resolve(id, quality) }
     }
 
     /**
      * 超时必须转换成本模块的错误类型：
      * TimeoutCancellationException 是 CancellationException，直接透出去会被上层当成「协程取消」静默吞掉。
+     *
+     * 超时文案优先用源声明的 [VideoProvider.timeoutHint]（如订阅地址失效的排查指引）；
+     * 公共层不识别具体源、只做透传，缺省为 null 时由 UI 回退通用文案。
      */
-    private suspend fun <T> withProviderTimeout(timeoutMs: Long, block: suspend () -> T): T =
+    private suspend fun <T> withProviderTimeout(
+        provider: VideoProvider,
+        timeoutMs: Long,
+        block: suspend () -> T,
+    ): T =
         try {
             withTimeout(timeoutMs) { block() }
         } catch (e: TimeoutCancellationException) {
-            throw ProviderError.Timeout("源响应超过 ${timeoutMs}ms")
+            throw ProviderError.Timeout(
+                "源 ${provider.id} 响应超过 ${timeoutMs}ms",
+                userMessage = provider.timeoutHint,
+            )
         }
 }

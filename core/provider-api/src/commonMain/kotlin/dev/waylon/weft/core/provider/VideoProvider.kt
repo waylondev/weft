@@ -24,6 +24,15 @@ interface VideoProvider {
 
     val capabilities: Set<Capability>
 
+    /**
+     * 该源在统一超时（首屏 / 搜索 / 详情等）内没有响应时，展示给用户的可操作提示；
+     * 默认 null，由界面使用通用「内容源响应超时」文案。
+     *
+     * 源用它声明自己特有的排查指引（例如订阅地址失效时引导去「源管理」检查 / 更换），
+     * 公共超时层只透传该字符串，不按源 id 写分支（见 ProviderBranchGuardTest）。
+     */
+    val timeoutHint: String? get() = null
+
     /** 首页分区。允许返回空列表（例如播单尚未导入）。 */
     suspend fun home(): List<FeedSection>
 

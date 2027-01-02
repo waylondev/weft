@@ -292,15 +292,21 @@ private val PROVIDER_BLURB = mapOf(
 )
 
 /** 能力枚举 → 用户看得懂的中文。枚举名直接上屏是开发者视角，不是产品视角。 */
-private val CAPABILITY_LABEL = mapOf(
-    "FEED" to "首页",
-    "SEARCH" to "搜索",
-    "LIVE" to "直播",
-    "SUBTITLE" to "字幕",
-    "DANMAKU" to "弹幕",
-    "PGC" to "影视库",
-    "DOWNLOAD" to "离线",
-)
+/**
+ * 能力位的中文标签。用穷尽 when 而不是字符串 Map：新增 Capability 时编译器强制补标签，
+ * 避免漏配后回退显示英文枚举名（曾漏 COMMENT，源管理出现「COMMENT」）。
+ */
+private val dev.waylon.weft.core.model.Capability.label: String
+    get() = when (this) {
+        dev.waylon.weft.core.model.Capability.FEED -> "首页"
+        dev.waylon.weft.core.model.Capability.SEARCH -> "搜索"
+        dev.waylon.weft.core.model.Capability.LIVE -> "直播"
+        dev.waylon.weft.core.model.Capability.SUBTITLE -> "字幕"
+        dev.waylon.weft.core.model.Capability.DANMAKU -> "弹幕"
+        dev.waylon.weft.core.model.Capability.COMMENT -> "评论"
+        dev.waylon.weft.core.model.Capability.PGC -> "影视库"
+        dev.waylon.weft.core.model.Capability.DOWNLOAD -> "离线"
+    }
 
 /**
  * 开关外观：纯展示、不单独抢焦点。整行 [FocusableSurface] 已可点击切换，
@@ -403,7 +409,7 @@ private fun ProviderRow(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     capabilities.forEach { capability ->
-                        MetaChip(CAPABILITY_LABEL[capability.name] ?: capability.name)
+                        MetaChip(capability.label)
                     }
                 }
             }
