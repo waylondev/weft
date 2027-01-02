@@ -30,6 +30,11 @@ class WeftStore(
         encodeDefaults = true
         prettyPrint = false
     },
+    /**
+     * 仅用于 [FILE_SETTINGS] 的落盘加密（登录会话 / API Key）。为 null 时保持明文，
+     * 供纯 JVM 单测与未接入 Keystore 的环境使用；Android 端由 Koin 注入 [dev.waylon.weft.tv.security.AndroidSettingsCipher]。
+     */
+    private val cipher: SettingsCipher? = null,
 ) {
 
     private val mutex = Mutex()
@@ -71,11 +76,55 @@ class WeftStore(
         fs.createDirectories(root)
         _history.value = readList<HistoryEntry>(FILE_HISTORY).filter { it.isDisplayable }
         _favorites.value = readList<FavoriteEntry>(FILE_FAVORITES)
-        val loadedSettings = read<AppSettings>(FILE_SETTINGS) ?: AppSettings()
-        val migrated = migrate(loadedSettings)
+
+        val settingsFile = root / FILE_SETTINGS
+        val rawSettings = if (fs.exists(settingsFile)) {
+            runCatching { fs.read(settingsFile) { readUtf8() } }.getOrNull()
+        } else {
+            null
+        }
+
+        // 旧版本是明文 JSON；新版本密文带 [ENC_PREFIX]。明文在首次加载后立即加密回写（一次性迁移）。
+        var plaintextOnDisk = false
+        val loadedSettings = when {
+            rawSettings == null -> null
+            rawSettings.startsWith(ENC_PREFIX) ->
+                decryptSettings(rawSettings.removePrefix(ENC_PREFIX), settingsFile)
+            else -> {
+                plaintextOnDisk = true
+                runCatching { json.decodeFromString<AppSettings>(rawSettings) }.getOrNull()
+            }
+        }
+
+        val migrated = migrate(loadedSettings ?: AppSettings())
         _settings.value = migrated
-        if (migrated != loadedSettings) write(FILE_SETTINGS, migrated)
+        if (migrated != loadedSettings || (plaintextOnDisk && cipher != null)) {
+            write(FILE_SETTINGS, migrated)
+        }
         loaded.value = true
+    }
+
+    /**
+     * 解密设置文件。密钥丢失 / 密文损坏时不能让整个仓库崩溃，也不能让随后的写入静默覆盖
+     * 唯一一份密文：先把原文件移到带时间戳的备份保留现场，再按「无设置」启动（随后写入新文件）。
+     */
+    private fun decryptSettings(encoded: String, file: Path): AppSettings? {
+        val activeCipher = cipher ?: return backupUnreadable(file)
+        return try {
+            json.decodeFromString<AppSettings>(activeCipher.decrypt(encoded))
+        } catch (t: Throwable) {
+            println("WeftStore: settings.json 解密失败，保留原文件后按默认设置启动: ${t::class.simpleName}: ${t.message}")
+            backupUnreadable(file)
+        }
+    }
+
+    private fun backupUnreadable(file: Path): AppSettings? {
+        try {
+            fs.atomicMove(file, root / "$FILE_SETTINGS.unreadable-${nowMs()}-${Random.nextLong().toString(36)}")
+        } catch (t: Throwable) {
+            println("WeftStore: 备份无法解密的 settings.json 失败: ${t::class.simpleName}: ${t.message}")
+        }
+        return null
     }
 
     /**
@@ -311,7 +360,20 @@ class WeftStore(
         val target = root / name
         val tmp = root / "$name.tmp"
         try {
-            fs.write(tmp) { writeUtf8(json.encodeToString(value)) }
+            val jsonText = json.encodeToString(value)
+            // 仅设置文件含登录会话 / API Key，做落盘加密；历史、收藏是普通本地数据，保持明文与高频读写简单。
+            val activeCipher = cipher
+            val payload = if (name == FILE_SETTINGS && activeCipher != null) {
+                runCatching { ENC_PREFIX + activeCipher.encrypt(jsonText) }
+                    .onFailure {
+                        // Keystore 暂时不可用等：本次降级明文写盘，保证设置不丢；下次启动检测到明文会重新加密。
+                        println("WeftStore: settings.json 加密失败，本次降级明文落盘: ${it::class.simpleName}: ${it.message}")
+                    }
+                    .getOrDefault(jsonText)
+            } else {
+                jsonText
+            }
+            fs.write(tmp) { writeUtf8(payload) }
             fs.atomicMove(tmp, target)
         } catch (t: Throwable) {
             println("WeftStore: 写入 $name 失败 ${t::class.simpleName}: ${t.message}")
@@ -319,10 +381,14 @@ class WeftStore(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val FILE_HISTORY = "history.json"
         const val FILE_FAVORITES = "favorites.json"
         const val FILE_SETTINGS = "settings.json"
+
+        /** 密文设置文件的版本魔数前缀；明文 JSON 以 '{' 开头，二者可无歧义区分。 */
+        const val ENC_PREFIX = "WEFTENC1:"
+
         const val MAX_HISTORY = 300
     }
 }

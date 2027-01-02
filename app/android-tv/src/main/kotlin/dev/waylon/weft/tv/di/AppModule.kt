@@ -22,6 +22,7 @@ import dev.waylon.weft.provider.subscription.SubscriptionProvider
 import dev.waylon.weft.provider.subscription.SubscriptionKind
 import dev.waylon.weft.provider.subscription.SubscriptionRef
 import dev.waylon.weft.provider.playlist.PlaylistRef
+import dev.waylon.weft.tv.security.AndroidSettingsCipher
 import okio.Path.Companion.toPath
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
@@ -34,6 +35,7 @@ val appModule = module {
         WeftStore(
             root = androidContext().filesDir.resolve("weft-store").absolutePath.toPath(),
             nowMs = { System.currentTimeMillis() },
+            cipher = AndroidSettingsCipher(),
         )
     }
 
