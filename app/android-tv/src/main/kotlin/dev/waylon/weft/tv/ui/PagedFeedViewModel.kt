@@ -73,7 +73,10 @@ abstract class PagedFeedViewModel(
     fun loadMore() {
         val page = nextPage ?: return
         val current = _state.value
-        if (current.loadingMore || current.loadMoreFailure != null) return
+        // 只防「加载中重复触发」。续页失败后 loadMoreFailure 非空时，自动触底已由
+        // UiState.canLoadMore 关闭（避免失败→自动重试循环）；墙尾「重试」是用户显式动作，
+        // 必须放行，否则遥控器把焦点送到重试按钮、按确认却无反应。发起时会清掉旧失败态。
+        if (current.loadingMore) return
         _state.update { it.copy(loadingMore = true, loadMoreFailure = null) }
         fetch(page = page, append = true)
     }
