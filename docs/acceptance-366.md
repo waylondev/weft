@@ -102,7 +102,7 @@
 | 源管理 / 设置 | 6 源 + 添加播单；能力标签中文全量；源开关即时生效并还原；设置项（清晰度 / 自动连播 / 弹幕）；独立一级「源管理」 | 🟢 | 365（标签）；361（开关 / 设置） |
 | 本地行为数据 | 仅本机记录、开关、条数 / 占用、导出 JSON / 复制 / 清空入口 | 🟢 / ⚪ | 361（页面）；导出 SAF 与清空未真执行 |
 | 登录 | B站可选增强、无登录墙、不逐源登录；登录行在「我的」 | 🟢 | 361 |
-| 关于 | 版本号显示与 `versionName` 一致 | 🟢 | 361（366 待装机回读） |
+| 关于 | 版本号显示与 `versionName` 一致 | 🟢 | 361（App 内关于页）；366 包 `aapt2` 回读 `versionCode=366 / versionName=0.64.49`（包层证据，未单独肉眼进入关于页） |
 
 ---
 
@@ -145,7 +145,7 @@
 - **超时层级正确**：订阅配置 `CONFIG_TIMEOUT_MS=8s` 小于首屏统一 `homeTimeoutMs=12s`，保证配置阶段的具体 `Network` 错误先抛出并被引导包装，而不是被外层 `withTimeout` 的 `TimeoutCancellationException` 先取消（`CancellationException` 不被吞）。
 - **双模型一致性（用户问过的「双模型」）**：`Capability` 8 值枚举（用于粗能力声明与源管理标签，行为门控实际只读 `SEARCH` / `COMMENT`）与 10 个可选 Provider 接口（`Account / CloudFavorite / WatchReporter / Reaction / Danmaku / Subtitle / Related / Library / SearchDiscovery / FilterableSearch`，承载真实增强功能门控）是**有意的「粗标签 + 细能力接口」分层**，不是两套重复事实：标签只负责「展示支持什么」，功能是否出现由可选接口决定（无接口即无入口、无假按钮）。架构评审 `architecture-extension-review-20270101.md` P2 已记录「发版后走 ADR 收敛为能力 = 可选接口 / 或加一致性测试」；**临发版不改动公共契约**，避免引入回归。
 - **死代码清理**：362 移除无调用的 `SkeletonRow` 与跨源热搜聚合 `SearchFacets`（`0d310d2`）；365 删除被 `when` 取代的 `CAPABILITY_LABEL`。`typeIdCache` 等进程内小 Map 经评估条目极小、与既有缓存风格一致，暂不引入 LRU（避免过度设计），如后续源数量显著增长再评估。
-- **测试**：365 全量 **618 tests / 90 suites 通过**（新增 `ProviderHubTimeoutHintTest` 2 例、`ContentStateTest` 1 例）；366 修复后重跑 `testDebugUnitTest jvmTest :app:android-tv:lintDebug`，结果见 §9。
+- **测试**：365 全量 **618 tests / 90 suites 通过**（新增 `ProviderHubTimeoutHintTest` 2 例、`ContentStateTest` 1 例）；**366 全量 623 tests / 91 suites、0 失败，`:app:android-tv:lintDebug` 绿**（新增 `TimeLabelsTest` 5 例 + 1 suite），详见 §9。
 - **代码风格**：遵循「薄、DRY、极简、优雅」；本轮改动 9 文件 +180/-26，无新增源专属分支、无新依赖、无硬编码密钥 / 地址进正式逻辑（测试地址仅在文档与本机订阅数据中）。
 
 ### R3 发布就绪 Review
