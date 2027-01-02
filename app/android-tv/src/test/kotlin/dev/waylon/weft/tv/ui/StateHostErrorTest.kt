@@ -10,6 +10,7 @@ import dev.waylon.weft.core.model.ContentState
 import dev.waylon.weft.core.model.FailureKind
 import dev.waylon.weft.core.model.StateAction
 import dev.waylon.weft.ui.tokens.WeftTheme
+import dev.waylon.weft.ui.tv.ErrorPane
 import dev.waylon.weft.ui.tv.StateHost
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -109,5 +110,48 @@ class StateHostErrorTest {
 
         rule.onNodeWithText("返回").assertExists().performClick()
         assertEquals(true, backed)
+    }
+
+    @Test
+    fun fullscreenErrorPaneAddsBackWhenActionsEmpty() {
+        var backed = false
+        // 可重试的网络错误数据动作是空的：ensureBack 仍补一颗「返回」，与「重试」并存。
+        rule.setContent {
+            WeftTheme {
+                ErrorPane(
+                    message = ContentMessages.of(FailureKind.Network),
+                    kind = FailureKind.Network,
+                    onRetry = {},
+                    ensureBack = true,
+                    fullscreen = true,
+                    onAction = { action -> if (action.key == StateAction.BACK) backed = true },
+                )
+            }
+        }
+        rule.onNodeWithText("重试").assertExists()
+        rule.onNodeWithText("返回").assertExists().performClick()
+        assertEquals(true, backed)
+    }
+
+    @Test
+    fun fullscreenErrorPaneDoesNotDuplicateExistingBack() {
+        // 数据已带 BACK（登录态动作为 去登录+返回）时 ensureBack 不重复添加，登录动作保留。
+        rule.setContent {
+            WeftTheme {
+                ErrorPane(
+                    message = ContentMessages.of(FailureKind.AuthRequired),
+                    kind = FailureKind.AuthRequired,
+                    onRetry = null,
+                    ensureBack = true,
+                    fullscreen = true,
+                    actions = listOf(StateAction.login(), StateAction.back()),
+                    onAction = {},
+                )
+            }
+        }
+        // onNodeWithText 命中多颗「返回」会直接报歧义，等价于断言恰好一颗。
+        rule.onNodeWithText("返回").assertExists()
+        rule.onNodeWithText("去登录").assertExists()
+        rule.onNodeWithText("重试").assertDoesNotExist()
     }
 }

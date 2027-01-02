@@ -460,6 +460,7 @@ fun WeftRoot(
                     DetailScreen(
                         vm = vm,
                         sourceItem = detailSources[mediaId],
+                        onLogin = { navController.navigate(Routes.account(null)) },
                         onOpenComments = { title ->
                             navController.navigate(Routes.comments(mediaId, title))
                         },
@@ -512,6 +513,7 @@ fun WeftRoot(
                             onExit = { navController.popBackStack() },
                             onPlayNext = { next -> playNext(next) },
                             onSwitch = { item, queue, index -> switchPlayer(item, queue, index) },
+                            onLogin = { navController.navigate(Routes.account(null)) },
                         )
                     }
                 }

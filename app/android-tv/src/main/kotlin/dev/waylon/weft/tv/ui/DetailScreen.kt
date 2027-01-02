@@ -98,6 +98,8 @@ fun DetailScreen(
     onOpenRelated: (MediaItem) -> Unit = {},
     /** 进入详情前的列表卡片：收藏时用它补全播放量/日期/时长等结构化快照。 */
     sourceItem: MediaItem? = null,
+    /** 未登录类错误的「去登录」：外层导航到 B 站扫码账号页；未接线时不会出现死按钮。 */
+    onLogin: () -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     // 错误页的「返回」与物理 BACK 走同一个分发器，行为完全一致（关闭面板 / 退出详情）。
@@ -131,19 +133,29 @@ fun DetailScreen(
         when {
             state.loading -> LoadingPane()
 
-            detail == null -> ErrorPane(
-                message = state.error.orEmpty(),
-                onRetry = vm::load,
-                // 有明确分类时由统一错误页推导标题（下架 / 网络 / 登录等）；未知错误保留「详情加载失败」语境。
-                title = if (state.errorKind == null) "详情加载失败" else null,
-                kind = state.errorKind,
-                fullscreen = true,
-                modifier = Modifier.fillMaxSize(),
-                actions = listOf(StateAction.back()),
-                onAction = { action ->
-                    if (action.key == StateAction.BACK) backDispatcher?.onBackPressed()
-                },
-            )
+            detail == null -> {
+                val failure = state.failure
+                ErrorPane(
+                    message = failure?.message.orEmpty(),
+                    kind = failure?.kind,
+                    // 不可重试（下架 / 需登录 / 地区 / 不支持）不渲染重试；无分类的兜底错误仍给重试。
+                    onRetry = if (failure?.retryable != false) vm::load else null,
+                    // 有明确分类时由统一错误页推导标题（下架 / 网络 / 登录等）；未知错误保留「详情加载失败」语境。
+                    title = if (failure == null) "详情加载失败" else null,
+                    fullscreen = true,
+                    // 全屏错误层盖住外层导航，始终补一个可见「返回」。
+                    ensureBack = true,
+                    modifier = Modifier.fillMaxSize(),
+                    actions = failure?.actions ?: emptyList(),
+                    onAction = { action ->
+                        when (action.key) {
+                            StateAction.LOGIN -> onLogin()
+                            StateAction.RETRY -> vm.load()
+                            StateAction.BACK -> backDispatcher?.onBackPressed()
+                        }
+                    },
+                )
+            }
 
             else -> {
                 // 背景只留一层"氛围"，不再把封面原图铺满整屏。

@@ -4,8 +4,8 @@ package dev.waylon.weft.tv.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.waylon.weft.core.model.Capability
+import dev.waylon.weft.core.model.ContentFailure
 import dev.waylon.weft.core.model.ContentFailures
-import dev.waylon.weft.core.model.FailureKind
 import dev.waylon.weft.core.model.MediaDetail
 import dev.waylon.weft.core.model.MediaItem
 import dev.waylon.weft.core.model.MediaId
@@ -35,9 +35,11 @@ class DetailViewModel(
         val favorite: Boolean = false,
         /** 云端收藏写进行中：只用于忽略连点，按钮外观不变化（和点赞同一道闸）。 */
         val favoritePending: Boolean = false,
-        val error: String? = null,
-        /** 失败分类：驱动统一错误页的标题 / 图标 / 语义色（下架、网络、登录等），不按源分支。 */
-        val errorKind: FailureKind? = null,
+        /**
+         * 唯一的失败事实源：分类、人话文案、是否可重试与出口动作都在这里。
+         * [error] 是其文案的只读派生，供既有 HUD / 测试按字符串判断，避免两份状态不同步。
+         */
+        val failure: ContentFailure? = null,
         val resumeMs: Long = 0,
         /** 该源是否声明了评论能力，决定详情页显不显示「评论」入口。 */
         val commentsSupported: Boolean = false,
@@ -65,7 +67,10 @@ class DetailViewModel(
          * VM 按详情 mediaId 作用域、播放页压栈期间保留，返回原样恢复。
          */
         val liveGroupKey: String = GROUP_ALL,
-    )
+    ) {
+        /** 失败文案派生：failure 为 null 即无错误；保留给仍按字符串读取的 HUD / 测试。 */
+        val error: String? get() = failure?.message
+    }
 
     /**
      * 右栏频道网格的滚动位置（首个可见项下标 + 偏移）。滚动时高频回写，故意做成不进
@@ -134,7 +139,7 @@ class DetailViewModel(
             store.load()
             // relatedLoading 从一开始就置位：详情主体一渲染，"相关推荐"标题与骨架就占位，
             // 不会等详情 / 点赞请求链走完才整块插入（真机反馈"一开始没有，过一会突然冒出来"）。
-            _state.update { it.copy(loading = true, error = null, errorKind = null, relatedLoading = true) }
+            _state.update { it.copy(loading = true, failure = null, relatedLoading = true) }
             runCatching { hub.detail(mediaId) }
                 .onSuccess { detail ->
                     _state.update {
@@ -147,9 +152,8 @@ class DetailViewModel(
                     }
                 }
                 .onFailure { error ->
-                    val failure = ContentFailures.from(error)
                     _state.update {
-                        it.copy(loading = false, error = failure.message, errorKind = failure.kind)
+                        it.copy(loading = false, failure = ContentFailures.from(error))
                     }
                 }
             // 相关推荐独立加载，且尽早发起（排在点赞态查询之前）：它是"锦上添花"，慢或失败都

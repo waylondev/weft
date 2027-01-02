@@ -249,6 +249,12 @@ fun ErrorPane(
     tone: StateTone? = null,
     /** 播放页等全屏覆盖态：更大的徽章与标题、内容居中铺满。 */
     fullscreen: Boolean = false,
+    /**
+     * 全屏覆盖错误页（详情 / 播放）专用：错误层会盖住外层导航，即使数据动作里没有「返回」
+     * （如可重试的网络错误 actions 为空），也强制补一个返回出口；已声明 BACK 时不重复添加。
+     * 内嵌内容区（首页 / 搜索）本就有外层导航，保持 false。
+     */
+    ensureBack: Boolean = false,
 ) {
     val visual = kind?.let { failureVisual(it) }
     val resolvedTitle = title ?: visual?.title ?: "加载失败"
@@ -264,13 +270,19 @@ fun ErrorPane(
         else -> ""
     }
 
+    // 全屏错误页始终保留一个可见「返回」出口（数据已声明 BACK 时不重复）。
+    val effectiveActions = if (ensureBack && actions.none { it.key == StateAction.BACK }) {
+        actions + StateAction.back()
+    } else {
+        actions
+    }
     // 统一按钮顺序：重试（若有）→ 数据动作。重试由专用 onRetry 承载，
     // 因此 onRetry 存在时去掉 actions 里重复的 RETRY，避免出现两颗重试。
     val buttons = buildList {
         if (onRetry != null) {
             add(ErrorButtonSpec("重试", onRetry, Icons.Rounded.Refresh, primary = true))
         }
-        actions
+        effectiveActions
             .filter { action -> onRetry == null || action.key != StateAction.RETRY }
             .forEach { action ->
                 add(

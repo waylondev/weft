@@ -85,6 +85,8 @@ fun PlayerScreen(
     /** 换一个视频（上一个/下一个/连播）：外层把 MediaItem 与会话队列组装成新的播放请求。 */
     onSwitch: (dev.waylon.weft.core.model.MediaItem, List<dev.waylon.weft.core.model.MediaItem>, Int) -> Unit =
         { _, _, _ -> },
+    /** 需登录才能解析的错误：外层导航到 B 站扫码账号页。 */
+    onLogin: () -> Unit = {},
 ) {
     val vm: PlayerViewModel = viewModel(
         key = "player-${request.mediaId}-${request.episodeId}",
@@ -359,7 +361,7 @@ fun PlayerScreen(
             )
         }
 
-        state.error?.let { message ->
+        state.failure?.let { failure ->
             Box(
                 Modifier
                     .fillMaxSize()
@@ -368,13 +370,21 @@ fun PlayerScreen(
                     .zIndex(10f),
             ) {
                 ErrorPane(
-                    message = message,
-                    kind = state.errorKind,
-                    onRetry = vm::load,
+                    message = failure.message,
+                    kind = failure.kind,
+                    onRetry = if (failure.retryable) vm::load else null,
                     modifier = Modifier.fillMaxSize(),
                     fullscreen = true,
-                    actions = listOf(StateAction.back()),
-                    onAction = { action -> if (action.key == StateAction.BACK) onExit() },
+                    // 错误层盖住播放 HUD，始终保留可见返回出口。
+                    ensureBack = true,
+                    actions = failure.actions,
+                    onAction = { action ->
+                        when (action.key) {
+                            StateAction.LOGIN -> onLogin()
+                            StateAction.RETRY -> vm.load()
+                            StateAction.BACK -> onExit()
+                        }
+                    },
                 )
             }
         }
