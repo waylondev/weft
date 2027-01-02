@@ -73,6 +73,27 @@ class WeftStoreTest {
     }
 
     @Test
+    fun removeFavorite_isIdempotentAndNeverReAdds() = runTest {
+        val store = WeftStore(tempRoot(), nowMs = { 7L })
+        store.load()
+        val favorite = FavoriteEntry("demo", "x", "X")
+        assertTrue(store.toggleFavorite(favorite))
+
+        // 第一次删除：确实移除并返回 true。
+        assertTrue(store.removeFavorite(favorite))
+        assertTrue(store.favoriteKeys().isEmpty())
+
+        // 重复删除（快速双击 / 状态滞后 / 并发二次触发）：返回 false，且不会把收藏重新加回来。
+        assertEquals(false, store.removeFavorite(favorite))
+        assertTrue(store.favoriteKeys().isEmpty())
+
+        // 删除一个本就不存在的 key 是 no-op，不影响其它收藏。
+        store.toggleFavorite(FavoriteEntry("demo", "y", "Y"))
+        assertEquals(false, store.removeFavorite(FavoriteEntry("demo", "x", "X")))
+        assertEquals(setOf("demo:y"), store.favoriteKeys())
+    }
+
+    @Test
     fun settings_surviveReload() = runTest {
         val root = tempRoot()
         val store = WeftStore(root, nowMs = { 1L })

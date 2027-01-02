@@ -187,6 +187,22 @@ class WeftStore(
         !exists
     }
 
+    /**
+     * 幂等删除收藏（「我的」管理页单条删除专用）：仅当条目存在时移除并返回 true；
+     * 不存在（重复点击 / 状态滞后 / 并发二次触发）时返回 false，**绝不重新添加**。
+     *
+     * 不能用 [toggleFavorite] 做删除：它对不存在的 key 会执行新增并返回 true，
+     * 重复触发会把刚删掉的收藏加回来，还会让云端同步误发一次「收藏」。
+     */
+    suspend fun removeFavorite(entry: FavoriteEntry): Boolean = mutateReturning {
+        val exists = _favorites.value.any { it.key == entry.key }
+        if (!exists) return@mutateReturning false
+        val next = _favorites.value.filterNot { it.key == entry.key }
+        _favorites.value = next
+        write(FILE_FAVORITES, next)
+        true
+    }
+
     /** 清空本机收藏。收藏只是几百字节的标记，不做定时清理，只由用户手动清空。 */
     suspend fun clearFavorites() = mutate {
         _favorites.value = emptyList()

@@ -214,17 +214,16 @@ class MineViewModel(
         viewModelScope.launch { store.removeHistory(item.id.toString()) }
 
     fun removeFavorite(item: MediaItem) = viewModelScope.launch {
-        // 管理页单条删除的语义就是「取消收藏」：本地先删（toggle 对已存在条目返回 false），
-        // 再与详情页心形走同一套云端取消；云端失败不回滚本地，只给弱提示。
-        val added = store.toggleFavorite(
-            dev.waylon.weft.core.store.FavoriteEntry(
-                providerId = item.id.providerId,
-                mediaId = item.id.value,
-                title = item.title,
-                posterUrl = item.posterUrl,
-            ),
+        // 管理页单条删除的语义就是「取消收藏」：用幂等 removeFavorite，重复触发不会把条目加回来；
+        // 仅在确实删除时，与详情页心形走同一套云端取消；云端失败不回滚本地，只给弱提示。
+        val entry = dev.waylon.weft.core.store.FavoriteEntry(
+            providerId = item.id.providerId,
+            mediaId = item.id.value,
+            title = item.title,
+            posterUrl = item.posterUrl,
         )
-        val hint = FavoriteCloudSync.sync(hub, store, item.id, added)
+        if (!store.removeFavorite(entry)) return@launch
+        val hint = FavoriteCloudSync.sync(hub, store, item.id, false)
         if (hint != null) _notice.value = hint
     }
 
