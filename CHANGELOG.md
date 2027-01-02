@@ -2,6 +2,15 @@
 
 ## 未发布
 
+- 373 / 0.64.56（安全与质量债加固：登录凭据 Keystore 加密、CI 签名防呆、下载空间预检、日志脱敏补全；无新功能、无 UI 改版）：
+  - **登录会话 / AI Key 本地加密（`5084951`）**：`settings.json` 中的 B站 SESSDATA 等 `providerSessions` 与 AI API Key 改用 Android Keystore（AES-GCM，密钥不可导出、随机 IV、128bit tag）加密落盘；旧明文文件首次启动自动加密迁移、**无需重新登录**；解密失败时把原文件改名备份并按默认设置启动（不静默覆盖、不崩），加密失败降级写明文以保证配置不丢。收藏 / 历史仍为本地 JSON（不含凭证）。
+  - **CI 签名校验 + 发布指纹防呆（`faf10c0`）**：正式 keystore 存在时 `assembleRelease` 后用 `apksigner verify --print-certs` 比对固定证书 SHA-256（`6ad192df…e63f48`，v2+v3），不匹配直接失败；GitHub Actions 在 assemble 后强制执行签名校验，找不到 apksigner 或没有 APK 也判失败，避免 debug 证书误发。
+  - **离线下载空间预检与残片清理（`faf10c0`）**：写盘前按「可用空间 − 下载大小 < 50MB 预留」拦截并给出中文提示；分片取消或写异常时删除当前分片残文件（前序分片保留），避免半片占用空间。
+  - **日志 / 诊断脱敏补全（`8f44d86`）**：崩溃堆栈写入 `filesDir/crash/*.txt` 前与诊断事件环走同一套 `DiagRedact`（URL userinfo、query 中 token/sessdata/cookie/sign/api_key 等、`Authorization`/`Cookie` 头、裸凭证键值）；屏幕报告 / 文件导出 / 8388 诊断端口三出口本就共用已脱敏事件环，8388 正式包默认关闭且只读；新增完整崩溃堆栈脱敏用例。
+  - **隐私文档与安全核查（`faf10c0`/`8f44d86`）**：`docs/privacy.md` 如实说明 Keystore 加密、全局明文流量开关现状，以及「按来源应用层授权随订阅多地址 / 自建库落地」的后置决策；新增 `docs/security-audit.md`，记录已落地措施、日志 / analytics / 深链出口只读核查结论与证据分级。
+  - 测试：全量 **659 tests / 95 suites / 0 failures / 0 errors / 0 skipped**（较 372 净增 10：`SettingsEncryptionTest` 5、`OfflineDownloadsSpaceTest` 4、`DiagRedactTest` +1）；`assembleRelease` BUILD SUCCESSFUL（`lintVitalRelease` 通过），完整 R8 包 3,103,555 B、SHA-256 `e903992043021b4df160c94007b395c18c843f21cee7daf6cff8f4871f3946c2`，签名证书与 347–372 一致，可 `-r` 覆盖安装保数据。
+  - 真机（MI 8 SE，373 覆盖安装，B站「干饭人王老五」登录态，详见 `docs/acceptance-373.md`）：🟢 加密迁移后二次冷启动仍登录，首页 / 我的 / 详情 / 合集入口 / 相关推荐无回归，无 FATAL 与解密异常；🟡 下载低空间拦截与分片中断残片清理仅单测覆盖（未在真机制造低空间 / 下载中断）；⚪ CI 签名校验以 GitHub Actions 实跑为准（本地用 debug + release APK 实跑通过）；85 寸 / 物理遥控器 / overscan / 低端盒仍是发布前最高证据缺口。
+  - 后置：明文 HTTP「按来源应用层授权」（统一覆盖接口 / 播放 / 下载 / 图片四个网络出口）随订阅多地址 / Jellyfin 自建库线落地，当前全局开关 + 隐私告知为有意临时状态；TVBox / 订阅多地址、自建库、其他新源、UP 全部投稿 / UP 合集聚合页继续后置。
 - 372 / 0.64.55（B站「当前视频所属合集」浏览第一档 + 模糊业务码文案收敛）：
   - **合集能力（先验证 API 再实现，用户拍板只做第一档）**：新增可选 `CollectionProvider` 能力与 `ProviderHub.collectionPage` 门控转发（不支持的源返回空页、异常上抛、超时复用内容页预算，公共层不按 providerId 写分支）；`MediaDetail` 增加可空 `collection` 入口摘要（B站 id 为 `<mid>_<seasonId>`）。B站 `view` 解析 `owner.mid` / `ugc_season`，`seasons_archives_list` 按 `page_num/page_size` 真分页（`nextPage` 优先 `data.page.total`，缺失时满页启发式，空页即到底；非法 id 不发请求）。新增合集页（网格密度 / 焦点滚动 / 分页尾 / 四态复用首页与搜索公共内核）、详情动作条条件「合集」按钮（仅合集视频出现，复用统一焦点桥）、`collection` 路由 / 深链；点卡片压栈进详情，返回保留滚动位置与焦点。
   - **API 验证结论（2027-01-02 家宽匿名）**：合集归档真分页成立（`page_size=5` 两页零重叠、`total=14`）；`seasons_series_list` UP 合集聚合可用但本档不做入口；UP 全部投稿 `arc/search` 正确 wbi 签名后匿名仍 `-412`（敏感投稿接口单独拦截，非签名 / 整 IP 问题），登录态未验证前不做，禁止用搜索冒充投稿。UP 投稿、UP 合集聚合页、jellyfin 自建库、TVBox / 订阅多地址、其他新源按决策后置。

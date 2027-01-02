@@ -641,3 +641,14 @@ powershell -ExecutionPolicy Bypass -File .\scripts\tv-focus-regression.ps1 `
   - 🟢 导航与状态恢复：点合集卡片压栈进详情、BACK 回合集；滚动到第三行后进详情再返回，滚动位置与焦点卡片（同 bounds / 标题）精确恢复；14 条单页全部加载，墙尾显示「已经到底了」，无错误重试 / 重复加载。
   - 🟢 异常 / 回归：非法合集 id（`collection:bili:badid`，无 `<mid>_<sid>`）冷启动显示空态「这个合集暂时没有可播放的视频。」且不崩溃；合集视频 `play:` 深链正常出画 + 弹幕；首页深链 / 推荐分区聚焦 / 内容墙无回归。
 - ⚪ **未在真机触发（证据分级，不写成真机通过）**：样本合集仅 14 集 < 每页 20，首屏即到底，未在真机触发「触底加载第 2 页」——真分页由 `BiliCollectionTest`（total 翻页 / 末页 null / 满页启发式 / 非法 id / -412 上抛 / detail 映射 / 无 season 为 null）+ 2027-01-02 家宽 `seasons_archives_list` 两页零重叠接口证据覆盖，触底加载复用搜索 / 评论已真机验证的 `loadMoreNearEnd` + `PagedFooter`；续页失败墙尾重试未造断网 / 限流（异常上抛与 `PagedFooter` 为公共组件，单测覆盖）。物理遥控器 / 85 寸电视 / overscan / 低端盒子仍为发布前最高证据缺口（本轮为 MI 8 SE 横屏 + adb keyevent，触摸 tap 受 MIUI 限制未用，遥控器操作以 DPAD 等价验证）。
+
+### 7.18 release 373 / 0.64.56 安全与质量债加固（2027-01-02，云主机全量单测 / 完整 R8 + MI 8 SE 真机）
+
+> 无新功能、无 UI 改版；372 release 点 `4fae71b` 后 3 个安全提交 `faf10c0` / `5084951` / `8f44d86`。详见 `docs/acceptance-373.md` 与 `docs/security-audit.md`，截图留档 Windows `C:\weft-test\shots373\`。
+
+- **登录凭据加密（`5084951`）**：`settings.json` 的 B站 SESSDATA / AI Key 等经 Android Keystore AES-GCM 加密（`WEFTENC1:` 前缀、随机 12B IV、128bit tag、密钥不可导出），旧明文首次启动自动迁移、无需重登；解密失败把原文件备份为 `settings.json.unreadable-*` 不静默覆盖，加密失败降级写明文不丢配置。收藏 / 历史仍为明文 JSON（不含凭证）。
+- **CI 签名防呆 + 下载安全（`faf10c0`）**：正式 keystore 存在时 `assembleRelease` 后用 apksigner 比对固定证书 SHA-256 `6ad192df…e63f48`（v2+v3），不匹配即失败；CI 新增 apksigner 校验步骤（找不到工具 / 无 APK 也失败）；离线下载加 50MB 空间预留预检，分片取消 / 写异常清理当前残片（前序分片保留）。
+- **日志脱敏补全（`8f44d86`）**：`CrashCatcher` 写 `filesDir/crash/*.txt` 前过 `DiagRedact`；屏幕报告 / 文件导出 / 8388 端口三出口本就共用已脱敏事件环，8388 正式包默认关、只读；新增 `docs/security-audit.md` 记录出口核查与后置项。
+- **测试**：全量 🟢 **659 tests / 95 suites / 0 failures / 0 errors / 0 skipped**（`allTests` 的 jvmTest 354 + `:app:android-tv:testDebugUnitTest` 305；较 372 的 649 / 93 净增 10 tests / 2 suites：`SettingsEncryptionTest` 5、`OfflineDownloadsSpaceTest` 4、`DiagRedactTest` +1）。完整 R8 包 3,103,555 B、SHA-256 `e903992043021b4df160c94007b395c18c843f21cee7daf6cff8f4871f3946c2`，签名 `6ad192df…` v2+v3，`lintVitalRelease` 通过，可 `-r` 保数据覆盖。
+- **真机（MI 8 SE，373 完整 R8 覆盖安装，B站「干饭人王老五」登录态；全程只读、未写云端）**：🟢 正式混淆包覆盖安装后「我的」仍登录（Keystore 解密 + 明文迁移在 R8 下正常），收藏 0 / 缓存 2·242MB 保留；首页、详情动作条（含合集）、合集 4 列网格 + 首卡焦点、相关推荐无回归；logcat 无 FATAL / 类找不到 / WeftStore 异常。
+- ⚪ 下载低空间 / 分片中断残片、崩溃文件落盘脱敏、损坏设置备份 / 加密失败降级仅单测（未造低存储 / 崩溃 / 破坏真实设置）；CI Actions 远端实跑以 push 后为准；物理遥控器 / 85 寸 / overscan / 低端盒仍为发布前最高缺口。明文 HTTP「按来源应用层授权」随订阅多地址 / Jellyfin 自建库线后置。
