@@ -95,15 +95,17 @@ android {
     }
 }
 
-// 截图测试(HomeScreenshotTest)基于 Robolectric，首次运行要经 MavenArtifactFetcher 下载
-// android-all 运行时；CI runner 无该缓存、网络不稳时会在“类初始化”阶段失败——方法体内的
-// assumeTrue(WEFT_SCREENSHOT=1) 拦不住 Robolectric runner 的创建与下载。它本就只在本地显式
-// 开启时运行(见该类注释)，因此未设 WEFT_SCREENSHOT=1 时在测试类加载前直接排除，让 CI 门禁
-// 不依赖外网下载；本地 `WEFT_SCREENSHOT=1 ./gradlew ... --tests "*HomeScreenshotTest*"` 照常。
-val screenshotEnabled = System.getenv("WEFT_SCREENSHOT") == "1"
+// 基于 Robolectric 的 JVM 渲染测试（HomeScreenshotTest 截图、StateHostErrorTest 状态页断言）
+// 首次运行要经 MavenArtifactFetcher 下载 android-all 运行时；CI runner 无该缓存、网络不稳时会在
+// “类初始化”阶段失败——方法体内的 assumeTrue(WEFT_SCREENSHOT=1) 拦不住 Robolectric runner 的创建
+// 与下载。它们本就只在本地显式开启时运行，因此未设 WEFT_SCREENSHOT=1 时在测试类加载前直接排除，
+// 让 CI 门禁不依赖外网下载；本地
+// `WEFT_SCREENSHOT=1 ./gradlew :app:android-tv:testDebugUnitTest --tests "*StateHostErrorTest*"` 照常。
+val robolectricUiEnabled = System.getenv("WEFT_SCREENSHOT") == "1"
 tasks.withType<Test>().configureEach {
-    if (!screenshotEnabled) {
+    if (!robolectricUiEnabled) {
         exclude("**/HomeScreenshotTest.class")
+        exclude("**/StateHostErrorTest.class")
     }
 }
 

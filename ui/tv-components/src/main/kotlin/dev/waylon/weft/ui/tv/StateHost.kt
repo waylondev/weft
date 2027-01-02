@@ -131,6 +131,8 @@ fun <T> StateHost(
             }
             ErrorPane(
                 message = state.failure.message,
+                // 必须透传分类：ErrorPane 据此给标题/图标/语义色；漏传会全部退化成通用网络错误。
+                kind = state.failure.kind,
                 onRetry = if (state.failure.retryable) onRetry else null,
                 actionFocusRequester = actionFocusRequester,
                 compact = compact,
