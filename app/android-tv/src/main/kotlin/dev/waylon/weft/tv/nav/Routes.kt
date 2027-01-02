@@ -28,6 +28,7 @@ object Routes {
     const val DIAGNOSTICS = "diagnostics"
     const val DETAIL = "detail/{mediaId}"
     const val COMMENTS = "comments/{mediaId}?title={title}"
+    const val COLLECTION = "collection/{providerId}/{collectionId}?title={title}"
     const val PLAYER = "player/{mediaId}"
 
     const val DETAIL_PREFIX = "detail/"
@@ -42,6 +43,9 @@ object Routes {
 
     fun comments(mediaId: MediaId, title: String): String =
         "comments/${Uri.encode(mediaId.toString())}?title=${Uri.encode(title)}"
+
+    fun collection(providerId: String, collectionId: String, title: String): String =
+        "collection/${Uri.encode(providerId)}/${Uri.encode(collectionId)}?title=${Uri.encode(title)}"
 
     fun player(mediaId: MediaId): String =
         "player/${Uri.encode(mediaId.toString())}"
@@ -67,6 +71,7 @@ object Routes {
         Destination.Diagnostics -> DIAGNOSTICS
         is Destination.Detail -> detail(dest.mediaId)
         is Destination.Comments -> comments(dest.mediaId, dest.title)
+        is Destination.Collection -> collection(dest.providerId, dest.collectionId, dest.title)
         is Destination.Player -> player(dest.request.mediaId)
     }
 }

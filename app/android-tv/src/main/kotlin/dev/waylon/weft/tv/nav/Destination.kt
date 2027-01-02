@@ -76,6 +76,15 @@ sealed interface Destination {
         override val railKey: String? = null
     }
 
+    /** 合集：从详情页进入，浏览当前视频所属合集的全部视频（真分页），返回回到详情。 */
+    data class Collection(
+        val providerId: String,
+        val collectionId: String,
+        val title: String,
+    ) : Destination {
+        override val railKey: String? = null
+    }
+
     data class Player(val request: PlayerRequest) : Destination {
         override val railKey: String? = null
     }

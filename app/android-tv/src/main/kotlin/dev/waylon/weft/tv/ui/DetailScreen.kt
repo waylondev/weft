@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Download
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import dev.waylon.weft.core.model.CollectionInfo
 import dev.waylon.weft.core.model.Episode
 import dev.waylon.weft.core.model.MediaId
 import dev.waylon.weft.core.model.MediaItem
@@ -95,6 +97,7 @@ fun DetailScreen(
     vm: DetailViewModel,
     onPlay: (Episode?) -> Unit,
     onOpenComments: (String) -> Unit = {},
+    onOpenCollection: (CollectionInfo) -> Unit = {},
     onOpenRelated: (MediaItem) -> Unit = {},
     /** 进入详情前的列表卡片：收藏时用它补全播放量/日期/时长等结构化快照。 */
     sourceItem: MediaItem? = null,
@@ -467,6 +470,17 @@ fun DetailScreen(
                                 tone = ButtonTone.Ghost,
                                 modifier = actionDownModifier,
                                 onClick = { onOpenComments(detail.title) },
+                            )
+                        }
+                        // 合集：仅当上游详情带合集（如 B站 UGC season）时出现；无合集的源 / 视频
+                        // 不渲染，也不按 providerId 写 UI 分支。放在评论之后、缓存之前，复用动作条焦点桥。
+                        detail.collection?.let { collection ->
+                            WeftButton(
+                                text = "合集",
+                                icon = Icons.Rounded.PlaylistPlay,
+                                tone = ButtonTone.Ghost,
+                                modifier = actionDownModifier,
+                                onClick = { onOpenCollection(collection) },
                             )
                         }
                         // 缓存：直播没有"缓存"这回事，直接不出现

@@ -37,6 +37,15 @@ object DeepLink {
                 Destination.Detail(mediaId(arg)),
                 Destination.Comments(mediaId(arg), "评论"),
             )
+            // 合集直达：collection:<providerId>:<collectionId>[:标题]，标题可省略。
+            // 例：collection:bili:335692980_457642:历史年度混剪
+            "collection" -> {
+                val parts = arg.split(":", limit = 3)
+                val providerId = parts.getOrNull(0)?.takeIf { it.isNotBlank() } ?: DEFAULT_PROVIDER
+                val collectionId = parts.getOrNull(1).orEmpty()
+                val title = parts.getOrNull(2)?.takeIf { it.isNotBlank() } ?: "合集"
+                listOf(Destination.Home, Destination.Collection(providerId, collectionId, title))
+            }
             // 播放页直达：不经过详情页拿分集，直接按 mediaId 解析主视频。
             // 只用于验收/排障，标题先占位，播放页拿到 spec 后会以请求里的片名为准。
             "play" -> listOf(

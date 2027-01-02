@@ -444,6 +444,45 @@ fun WeftRoot(
             }
 
             composable(
+                Routes.COLLECTION,
+                arguments = listOf(
+                    navArgument("providerId") { type = NavType.StringType },
+                    navArgument("collectionId") { type = NavType.StringType },
+                    navArgument("title") {
+                        type = NavType.StringType
+                        defaultValue = "合集"
+                    },
+                ),
+            ) { entry ->
+                val providerId = entry.arguments?.getString("providerId").orEmpty()
+                val collectionId = entry.arguments?.getString("collectionId").orEmpty()
+                val title = entry.arguments?.getString("title") ?: "合集"
+                val vm: CollectionViewModel = viewModel(
+                    key = "collection-$providerId-$collectionId",
+                    factory = viewModelFactory {
+                        initializer {
+                            CollectionViewModel(
+                                hub = koinGet(),
+                                providerId = providerId,
+                                collectionId = collectionId,
+                                title = title,
+                            )
+                        }
+                    },
+                )
+                CollectionScreen(
+                    vm = vm,
+                    title = title,
+                    onBack = { navController.popBackStack() },
+                    onOpen = { item ->
+                        detailSources[item.id] = item
+                        // 压栈进详情：从详情返回时回到合集并保留滚动位置（VM 与网格状态随返回栈保存）。
+                        navController.navigate(Routes.detail(item.id))
+                    },
+                )
+            }
+
+            composable(
                 Routes.DETAIL,
                 arguments = listOf(navArgument("mediaId") { type = NavType.StringType }),
             ) { entry ->
@@ -463,6 +502,11 @@ fun WeftRoot(
                         onLogin = { navController.navigate(Routes.account(null)) },
                         onOpenComments = { title ->
                             navController.navigate(Routes.comments(mediaId, title))
+                        },
+                        onOpenCollection = { info ->
+                            navController.navigate(
+                                Routes.collection(mediaId.providerId, info.id, info.title),
+                            )
                         },
                         onOpenRelated = { item ->
                             detailSources[item.id] = item
