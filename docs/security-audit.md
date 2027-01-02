@@ -10,7 +10,7 @@
 |---|---|---|
 | 登录会话 / AI Key 本地加密 | `settings.json` 中 `providerSessions`、AI key 等敏感配置经 Android Keystore（AES-GCM，密钥不可导出、IV 随机、128bit tag）加密；旧明文文件首次启动自动加密迁移，解密失败保留原文件并按默认设置启动，不静默覆盖；加密失败降级写明文保证不丢配置 | 真机：覆盖安装后二次冷启动仍为登录态、无解密异常；单测：`SettingsEncryptionTest` 5 例（加密落盘、旧明文迁移、无 cipher 兼容、损坏密文备份、加密失败降级） |
 | 云备份 / 设备迁移关闭 | `allowBackup=false`、`fullBackupContent=false`、`dataExtractionRules` 关闭云备份与迁移；卸载或清数据同删 Keystore 密钥与本地数据 | 代码核查（`AndroidManifest.xml`） |
-| Release 签名防呆 + CI 校验 | 正式 keystore 存在时 `assembleRelease` 后用 `apksigner verify --print-certs` 比对固定 SHA-256 指纹（`6ad192df…e63f48`，v2+v3），不匹配直接失败；CI 在 assemble 后强制执行，找不到 apksigner / 无 APK 也判失败 | 本地用 debug + release APK 实跑通过；CI 步骤已写入 `.github/workflows/ci.yml`，以 Actions 实际运行为准 |
+| Release 签名防呆（本地正式包）+ CI 签名有效性校验 | ① 本地存在 `keystore/weft-release.jks` 时，`assembleRelease` 后由 `verifyReleaseSignature` 用 `apksigner verify --print-certs` 比对固定 SHA-256 指纹（`6ad192df…e63f48`，v2+v3），不匹配直接失败；② CI 无正式 keystore，release 有意回退 debug 签名（`38d3edb` 实测指纹 `cd5229…`），CI 只做 apksigner 签名**有效性**校验并打印指纹（找不到 apksigner / 无 APK 判失败），**不比对正式指纹，其 release 产物不可分发、也不能 `-r` 覆盖正式包**；正式发布包只能在持有 jks 的机器（Windows）构建 | 本地 debug + release 实跑通过；CI `38d3edb`（run `53315409694`）全绿，含有效性校验；正式指纹比对以 Windows 出包时 `verifyReleaseSignature` 为准 |
 | 离线下载空间预检 + 残片清理 | 写盘前按"总大小 − 已用 < 预留 50MB"拦截并给出中文提示；分片取消或写异常时删除当前分片残文件，前序分片保留 | 单测：`OfflineDownloadsSpaceTest` 4 例；**未在真机构造低空间/中断下载场景** |
 | 日志 / 诊断统一脱敏 | 所有诊断事件在进入事件环前过 `DiagRedact`：URL userinfo、query 中的 `token/sessdata/bili_jct/cookie/auth/sign/api_key` 等、`Authorization`/`Cookie` 头、裸凭证键值；刻意保留 bvid、`page`、焦点日志 `key=bili:…` 等排障信息 | 单测：`DiagRedactTest` 9 例（含完整崩溃堆栈中的凭证） |
 | 权限最小化 | 仅 `INTERNET`、`ACCESS_NETWORK_STATE`；不申请相机（扫码为应用内展示二维码）、存储、位置、通讯录等；下载写应用私有目录，无需公共存储权限 | 代码核查（`AndroidManifest.xml`） |
@@ -37,5 +37,5 @@
 
 - 373 升版时在 MI 8 SE 回归：加密迁移后登录/收藏/下载/合集无回归（加密迁移已在 372 安全包验过，升版包再走一遍覆盖安装）。
 - 离线下载低空间拦截、分片中断残片清理目前仅单测，真机可在低存储（< 50MB 预留）与下载中杀进程场景各验一次。
-- CI 签名校验以 GitHub Actions 首次实跑结果为准。
+- CI 签名步骤已在 `38d3edb` 实跑通过，但仅校验签名有效性；CI 无正式 keystore、release 为 debug 签名，正式指纹 `6ad192…` 只在 Windows 本地出包时强制，发布前需确认 Windows 包指纹与 373 一致（`verifyReleaseSignature` 会自动拦截）。
 - 85 寸大屏、物理遥控器、overscan、低端盒仍是发布前最高证据缺口，与安全债无关。
