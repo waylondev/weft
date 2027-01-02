@@ -61,7 +61,7 @@
 | 源 | 搜索分页 | 排序/筛选 |
 |---|---|---|
 | B站 | 🟡 真分页（`page`，WBI 签名；空页停、重复 id 去重） | 综合/最多播放/最新发布/最多弹幕（按 `FilterableSearch` 能力显示，紧凑小 chip） |
-| A站 | 🟡 真分页（`pCursor`，总页数优先，缺总数非空即续） | 按源能力显示 |
+| A站 | ⚠️→🟡 历史真分页（`pCursor`，总页数优先，缺总数非空即续）；**2027-01-02 匿名搜索当前第一页即空壳，上游受限，见 §10** | 按源能力显示 |
 | PeerTube | 🟡 真分页（`start` 偏移） | 综合/最新/最多播放；**无弹幕排序**，传入不支持项 fail-closed |
 | Internet Archive | ⚪ 页码真分页（`rows=24`，未在线实测） | — |
 | 订阅源 | 🟢 合并与到底 368 真机（真实双源搜「AI」，两站结果合并、滚到底）；🟡 **单批 40、不分页**的精确上限未真机计数（代码 `take(40)` + JVM 单测，curl 两源各 20）；CMS 单站搜索未单独真机 | 不做跨站聚合排序 |
@@ -271,7 +271,7 @@ A 站现行一级频道 `channelId`（名称以 `query/match` 的 `channelInfo.n
   - 🟢 **单站标准苹果 CMS 已端到端真机**（363，测试地址 `https://360zy.com/api.php/provide/vod/`，仅验证、不内置不传播）：添加后首页类别 chip 即时出现；分类列表连续滚动真分页（实测 10→50、每轮 +8、无重复 id；服务端 `pagecount=3920`、`total=78385`、强制 `limit=20`）；详情选集（如《黄蜂第四季》6 集 m3u8）、相关推荐互推且排除自己、来源称谓「来源·360zy.com」、播放均通过。
   - 🟢 **TVBox 订阅配置不可达的失败引导**（365，`fastly.jsdelivr.net/gh/SakuraByteCore/subHub@main/tvbox.json` 手机网络持续超时）：首屏不再只显示通用「内容源响应超时，稍后再试」，而展示订阅专用引导「订阅源暂时无法加载（网络较慢，或订阅地址 / 内容站失效）。可稍后重试，或在「源管理」检查、更换订阅地址。」，「重试」可点并进入加载态。文案由 `SubscriptionProvider.timeoutHint` 声明、`ProviderHub` 统一超时转换透传；公共内核只读多态属性，不按源 id 写分支（`ProviderBranchGuardTest` 门禁）。
   - 🟢 **TVBox 多站聚合成功路径 368 真机通过**（真实双标准 JSON 源 360zy + 巨量，临时配置仅验收、不内置不传播；无后缀短链触发嗅探自愈）：聚合列表先取 360zy 20 条再补巨量前 4 条凑满 24、底部「已经到底了」（单批不分页）；巨量条目详情「来源 · 聚合测试-巨量」、选集完整、真实播放出画；搜索「AI」两站合并并到底；杀进程重启后源管理标签 `CMS→JSON`（类型落盘）且聚合可用。详见 `acceptance-368.md`。🟡 搜索 40 上限精确条数与聚合卡片来源角标仍未真机验证（单测 / curl 佐证，见 §0.1）。
-  - 🟡 **TVBox 多站聚合成功路径仍未真机**：测试网络下可达的 TVBox JSON 配置持续超时（备用 `sakurabytecore.github.io/subHub/tvbox.json` 尚未测），凑满 24 条单批、搜索去重上限 40、`page>1` 为空等由 `CmsApiTest` / `SubscriptionProviderTest` 等 JVM 单测覆盖；**不使用 mock 成功响应冒充真机结果**。
+  - ~~🟡 TVBox 多站聚合成功路径仍未真机~~ **该缺口已于 368 真机关闭**（真实双 JSON 源聚合 24 / 多站详情播放 / 搜索合并 / 无后缀嗅探，见上一条与 `acceptance-368.md`）。搜索 40 上限精确条数、聚合卡片来源角标仍为 🟡（单测 / curl 佐证，未逐条真机计数）；其余 `page>1` 为空、去重等由 `CmsApiTest` / `SubscriptionProviderTest` 覆盖，**不使用 mock 成功响应冒充真机结果**。
   - 订阅地址由用户自备、仓库不内置；早期只读可行性报告：44 个去重订阅中 93.45% 为爬虫 / 脚本源，仅 6 个静态 `type=0` 候选且云主机 503 / 空回复；`type=3/4` 的 Jar / JS / Python 爬虫源不下载、不执行。
 - 详情 / 播放：`detail` 拉 CMS 线路与分集；`resolve` 取指定集（默认第 1 集）的最终地址，按 URL 后缀识别 HLS（`.m3u8`）/ DASH（`.mpd`）/ 渐进式，**不猜、不拼、不代转码**；无线路抛 `Unsupported`。
 
@@ -423,3 +423,28 @@ curl -s -A "$UA" -H "Referer: https://www.acfun.cn/" \
 - ✅ **直播换台（M3U）361 复核正常**：控制条收起态 `DPAD_DOWN` 严格按 M3U 顺序 `ABN China → Ando TV → Angel TV Chinese` +1，标题 / 清晰度（576p→720p）/ `LIVE` 与 `ExoPlayer Release→Init` 重建同步；`KEYCODE_CHANNEL_UP(166)` 未绑定（预期，电视用方向键）。用户反馈的「Ando 标题却是 CCTV-1 画面」经上游核查为 **Ando TV 第三方流 `play.kankanlive.com` 错链到 CCTV-1**（同组 Angel 内容与标题一致），属 iptv-org 上游质量，非客户端换台 / 分页缺陷；失效台错误页兜底对「错链播错内容」无效，频道实时预览缩略图为可选缓解（用户已明确非重点）。
 - ✅ **缓存列表进度与单删**：下载中在「我的-缓存」卡片显示实时百分比；下载中管理态单删会停止并清理临时分片、容量即时回准（见 §0.4 更新）。
 - 🟡 **仍未在 361 真机重跑分页滚动**：B站热门 / A站游戏频道的深翻证据停留在 317/318（分页代码 359→361 未变）；PeerTube / A站其余频道 / 订阅 / Archive 仍为 🟡/⚪，不得因本轮手机冒烟通过而记为已验。TV 大屏与真实遥控器焦点专项仍全部 ⚪。
+
+---
+
+## 10. 2027-01-02（369 / 0.64.52）A站搜索受限与 PeerTube 搜索复测
+
+> 本轮只做接口核查与文档，**未改分页代码**；用户视角汇总见 [`pagination-status-user.md`](./pagination-status-user.md)。
+
+### 10.1 A站匿名搜索当前整体空壳（⚠️ 上游受限，非 App 分页 bug）
+
+- 云主机出口、桌面 Chrome UA、先访问首页取 `_did` / `csrfToken` cookie 后，`GET https://www.acfun.cn/rest/pc-direct/search/video?keyword=<词>&pCursor=1&pageSize=30&sortType=1&channelId=0&type=video`：
+  - 关键词「网红」与对照词「游戏」均 HTTP 200，响应体约 149B 空壳：`result=0,totalNum=0,pageNum=20(网红)/22(游戏),pageSize=30`，**无 `feed` 字段**；`pCursor=2` 同空。
+  - 已排除：`x-csrf-token` 头、PC / 移动 UA、`quickViewId=video-list&ajaxpipe=1` BigPipe、`sortType=0/缺省`、`type=all/缺省`、用 `page` 代替 `pCursor`、`filter=0`、`searchType=video` 等变体，结果一致。旧端点 `/rest/pc-direct/search` 已 404。
+- **同 cookie / IP 对照**：频道流 `POST rest/pc-direct/channel/resource/query/match`（`channelId=59` 游戏，`page=1`，表单 `sortField=rankScore`）正常返回 29 条真实视频（约 134KB），证明网络 / 整体鉴权正常，问题专属搜索。
+- 手机 MI 8 SE 小米浏览器（移动网络、完整 JS、未登录）打开 `https://www.acfun.cn/search?keyword=网红`：同意隐私协议后「综合」标签结果区全空白（仅 AI 搜索气泡），切「视频」标签明确显示 **"共 0 条结果 / empty-img / 空空如也..."**（截图 `C:\weft-test\shots369\21–24_acf_*.png`，Windows 侧未入库）。
+- 历史对照：2026-12-30 同一 `pCursor` 接口匿名实测 `pCursor=1/2/3` 各 30 条、`totalNum=600`、`pageNum=20` 为总页数（§2.1）。故定性为**上游对匿名搜索收紧风控 / 新增签名或登录门槛，或接口改版**；`AcFunProvider.search` 的 `pCursor` 实现正确，但当前首页无数据，无法在有数据前提下复验翻页，证据维持 🟡（历史接口 + 代码 / 单测）并标 ⚠️ 当前受限。
+- 待拍板的健壮性改进（本轮未改）：
+  1. 首页空 `feed` 且 `totalNum=0`（疑似受限 / 风控）与"正常零结果"分开提示，走公共空态 / 错误类型声明，**不按 `providerId` 分支**；
+  2. `AcFunProvider.search`（约 136–152 行）在首页 cards 为空且 `totalNum=0` 时不应因响应里 `pageNum>0` 给出 `nextPage=2`（当前靠 VM 零新增终止兜底，会空转一次）；`AcFunParser.parseSearch`（约 135 行）对矛盾响应的总页数解析需一并收敛。
+- 不建议为该问题做登录墙（违背"不逐源登录 / 不设墙"）或逆向新签名（易失效、维护成本高）；登录态（`acPasstoken/auth_key`）复测成本高，需用户拍板后再做。
+
+### 10.2 PeerTube 联邦搜索 `start` 偏移真分页复测（🟡）
+
+- `GET https://sepiasearch.org/api/v1/search/videos?search=linux&count=20&start=0&nsfw=false&isLive=false` → `total=10000`、20 条，首条 uuid `da5463ca-fbc7…`；`start=20` 首条 `f04db76a-7493…`，与第 1 页不同，偏移分页有效。
+- 默认实例 `https://tilvids.com/api/v1/search/videos?search=linux&start=0` 当时 HTTP 503（`upstream connect error … connection timeout`，实例网关超时）；App 搜索固定走 sepiasearch 联邦索引（`PeerTubeApi.searchUrl`），首页列表才走 tilvids，故搜索不受该实例 503 影响。
+- 代码口径不变：`PeerTubeProvider.search` 以 `start=(page-1)*COUNT`（COUNT=20）翻页，`nextPage` 按"本页满 20"启发；相关推荐每页 14、`start+count<total` 判底（§2.5.1 / §2.5.2）。
