@@ -475,14 +475,17 @@ fun Badge(text: String, modifier: Modifier = Modifier, danger: Boolean = false) 
             .clip(RoundedCornerShape(6.dp))
             .background(
                 if (danger) WeftColors.Danger.copy(alpha = 0.92f)
-                else Color.Black.copy(alpha = 0.55f),
+                // 信息角标压在封面图上，而封面常含大字标题或亮部；底色与文字对比度对齐
+                // DurationBadge（0.72 黑 + 近白字），避免「剩余 10:44」「已缓存」等长角标
+                // 和封面文字叠在一起发灰、难以辨认。危险角标仍是红底深字。
+                else Color.Black.copy(alpha = 0.72f),
             )
             .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
         Text(
             text = text,
             style = WeftType.Mono,
-            color = if (danger) WeftColors.Void else WeftColors.TextSecondary,
+            color = if (danger) WeftColors.Void else Color.White.copy(alpha = 0.92f),
             // 来源角标可能是较长的全名（如 Internet Archive），单行省略，避免换行把角标撑高。
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

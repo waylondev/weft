@@ -591,3 +591,13 @@ powershell -ExecutionPolicy Bypass -File .\scripts\tv-focus-regression.ps1 `
 - 🟡 **同日接口核查（非本版代码改动）**：A站搜索「网红」「游戏」匿名均返回 `result=0,totalNum=0` 空壳（无 `feed`），`pCursor=2` 同空，cookie / csrf / UA / BigPipe / 参数变体无效；同 cookie 频道流 `query/match`（游戏 cid=59）正常 29 条；手机小米浏览器网页搜「网红」视频 tab 显示"共 0 条结果 / 空空如也"。历史 2026-12-30 `pCursor=1/2/3` 各 30、`totalNum=600`，定性上游匿名搜索收紧 / 签名或登录门槛，**不是 App 分页漏实现**；当前首页空无法复验翻页。PeerTube 联邦搜索 `sepiasearch search/videos?start=0/20` 首条不同、`total=10000`，`start` 真分页有效；默认实例 tilvids 本地 search 当时 503 不影响联邦搜索。详见 `pagination-status-user.md` §3 与 `pagination-matrix.md` §10。
 - ⚪ **未验 / 边界（不得记为通过）**：85 寸 / 物理遥控器 / overscan / 低端盒（最高优先级，手机 adb 不能替代）；各「清空」二次确认后真删除（保护用户数据）；中文 IME；PeerTube / A站其余频道深翻、Internet Archive 在线、TVBox 搜索 40 精确计数、聚合卡片来源角标、本地行为数据 SAF；缓存卡观看进度条本轮未改 `MineScreen`，沿用 368 真机证据（下载中显示下载进度、没看过不显示观看条，属正常）。
 - 🔧 **数据**：未删改收藏 / 云端 / 缓存 / 订阅，B站保持登录；测试真实播放产生少量观看流水（300 上限自动裁剪）。截图 `C:\weft-test\shots369\01–43`（Windows 侧，未入库）。
+
+### 7.15 release 370 / 0.64.53 封面信息角标可读性打磨（2027-01-02，MI 8 SE / Android 10）
+
+> 完整真机证据与哈希见 **[`acceptance-370.md`](./acceptance-370.md)**。本轮仅改公共组件 `ui/tv-components` 的 `Badge` 颜色常量与版本号，未触播放 / 分页 / 订阅 / 云同步 / 存储；369 及以前的功能真机证据继续有效。
+
+- **缺陷（369 冒烟发现）**：海报卡「剩余 m:ss / h:mm:ss」「已缓存」等通用 `Badge` 为 0.55 黑底 + 次级灰字，压在自带大字 / 亮部的封面上对比不足、与封面笔画交叠，且与时长角标 `DurationBadge`（0.62 黑 + 近白字）样式不统一。
+- **修复**：非危险态统一为 0.72 黑底 + `White 92%` 近白字，与 `DurationBadge` 对齐；危险态（管理态「删除」、缓存失败红底深字）不变；全源海报卡通用，无 `providerId` 分支，无布局 / 交互变化。
+- 测试：纯颜色常量调整、用例数不变；全量 **636 tests / 92 suites / 0 failures / 0 errors / 0 skipped**（16 个有测试模块）；`assembleRelease` BUILD SUCCESSFUL（4m47s）。完整 R8 包 3,103,559 B、SHA-256 `54ca5745eeb0cd090db5affa25581816af39b8adf0bde0fb8bdae8de03e7e6f5`，签名与 347–369 一致，可 `-r` 保数据覆盖。
+- 🟢 **真机（370 包 `54ca5745` 覆盖安装）**：缓存两卡「已缓存 / 剩余 11:44 / 3:05」与观看记录网格 7 处「剩余」角标在亮山景 / 大字 / 人物等复杂封面上均清晰（`shots370/v370_02_cache.png`、`v370_03_history.png`）；观看记录管理态红底深字「删除」+「✓ 完成 / 按确认键删除」无回归（`v370_04_history_manage.png`），未点删除，44 条历史与 242MB 缓存原样保留。
+- ⚪ **未验 / 边界**：同 §7.14 末条（85 寸 / 物理遥控器 / overscan / 低端盒、各「清空」二次确认真删除、中文 IME、PeerTube / A站深翻、IA 在线、TVBox 搜索 40 精确计数、来源角标、SAF 导出），本版不关闭任何既有未验项。
