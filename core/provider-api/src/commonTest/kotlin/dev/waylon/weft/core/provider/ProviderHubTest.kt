@@ -120,6 +120,36 @@ private class CollectionFakeProvider(
     }
 }
 
+/** 同时实现 [AuthorCollectionProvider] 的源：固定「作者合集能力只转发给认它的源」。 */
+private class AuthorCollectionFakeProvider(
+    override val id: String,
+) : VideoProvider, AuthorCollectionProvider {
+
+    override val displayName: String = id
+    override val capabilities: Set<Capability> = setOf(Capability.FEED)
+
+    var lastAuthorId: String? = null
+    var lastPage: Int = -1
+
+    override suspend fun home(): List<FeedSection> = emptyList()
+
+    override suspend fun search(query: String, page: Int): FeedPage = FeedPage(emptyList())
+
+    override suspend fun detail(id: MediaId): MediaDetail = MediaDetail(id = id, title = id.value)
+
+    override suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec =
+        PlaybackSpec(listOf(PlaybackCandidate("https://x/y.m3u8", Container.HLS)))
+
+    override suspend fun authorCollections(authorId: String, page: Int, limit: Int): FeedPage {
+        lastAuthorId = authorId
+        lastPage = page
+        return FeedPage(
+            listOf(MediaItem(MediaId(id, "a-$authorId"), title = "作者合集")),
+            nextPage = page + 1,
+        )
+    }
+}
+
 class ProviderHubTest {
 
     @Test
@@ -143,6 +173,29 @@ class ProviderHubTest {
         assertEquals(3, page.nextPage)
         assertEquals("335692980_457642", coll.lastCollectionId)
         assertEquals(2, coll.lastPage)
+    }
+
+    @Test
+    fun `author collections page is capability gated and forwarded`() = runTest {
+        val plain = FakeProvider("plain")
+        val author = AuthorCollectionFakeProvider("author")
+        val hub = ProviderHub(listOf(plain, author), { emptySet() })
+
+        // 不支持 AuthorCollectionProvider 的源：能力缺失，诚实返回空页，不抛异常。
+        val unsupported = hub.authorCollections("plain", "335692980", page = 1, limit = 20)
+        assertTrue(unsupported.items.isEmpty())
+        assertNull(unsupported.nextPage)
+
+        // 未知源同样空页。
+        val unknown = hub.authorCollections("nope", "1")
+        assertTrue(unknown.items.isEmpty())
+
+        // 支持的源：authorId / page 原样转发，并透传分页。
+        val page = hub.authorCollections("author", "335692980", page = 2, limit = 10)
+        assertEquals(1, page.items.size)
+        assertEquals(3, page.nextPage)
+        assertEquals("335692980", author.lastAuthorId)
+        assertEquals(2, author.lastPage)
     }
 
     @Test

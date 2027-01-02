@@ -85,6 +85,15 @@ sealed interface Destination {
         override val railKey: String? = null
     }
 
+    /** 作者的合集 / 系列聚合页：从详情页 UP 名或合集页兜底入口进入，返回回到来源页。 */
+    data class AuthorCollections(
+        val providerId: String,
+        val authorId: String,
+        val title: String,
+    ) : Destination {
+        override val railKey: String? = null
+    }
+
     data class Player(val request: PlayerRequest) : Destination {
         override val railKey: String? = null
     }

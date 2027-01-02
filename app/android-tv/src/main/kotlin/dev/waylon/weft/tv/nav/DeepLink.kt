@@ -46,6 +46,15 @@ object DeepLink {
                 val title = parts.getOrNull(2)?.takeIf { it.isNotBlank() } ?: "合集"
                 listOf(Destination.Home, Destination.Collection(providerId, collectionId, title))
             }
+            // 作者合集/系列直达：author:<providerId>:<authorId>[:作者名]，作者名可省略。
+            // 例：author:bili:335692980:百万剪辑狮
+            "author", "author-collections" -> {
+                val parts = arg.split(":", limit = 3)
+                val providerId = parts.getOrNull(0)?.takeIf { it.isNotBlank() } ?: DEFAULT_PROVIDER
+                val authorId = parts.getOrNull(1).orEmpty()
+                val title = parts.getOrNull(2).orEmpty()
+                listOf(Destination.Home, Destination.AuthorCollections(providerId, authorId, title))
+            }
             // 播放页直达：不经过详情页拿分集，直接按 mediaId 解析主视频。
             // 只用于验收/排障，标题先占位，播放页拿到 spec 后会以请求里的片名为准。
             "play" -> listOf(

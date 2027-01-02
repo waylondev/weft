@@ -1184,6 +1184,117 @@ internal class BiliApi(private val http: WeftHttp) {
         return BiliSeasonPage(videos, total)
     }
 
+    /**
+     * 作者合集/系列聚合的一条摘要。
+     *
+     * [kind] 为 `season`（UGC 合集）或 `series`（视频系列）；[routeId] 是可直接回传
+     * [seasonArchives] / [seriesArchives] 的源内 id（season 为 `<mid>_<seasonId>`，
+     * series 为 `series_<mid>_<seriesId>`）。
+     */
+    internal data class BiliAuthorCollection(
+        val kind: String,
+        val routeId: String,
+        val title: String,
+        val cover: String?,
+        val total: Int?,
+    )
+
+    internal data class BiliAuthorCollectionPage(
+        val items: List<BiliAuthorCollection>,
+        val total: Int?,
+    )
+
+    /**
+     * 某 UP 主的合集 + 系列混合分页：`x/polymer/web-space/seasons_series_list`（wbi 签名）。
+     *
+     * 2027-01-02 家用宽带匿名实测 `code=0`：服务端把「先全部合集、后全部系列」放进同一个
+     * `items_lists.page` 真分页（样本 mid=335692980 total=13，ps=10 时第 1 页 10 个合集、
+     * 第 2 页 3 个系列）。`ps=50` 回 -400、`ps=20` 偶发 -504（每项预载 archives，payload 大），
+     * 故调用方固定小页长 10。合集干净标题在 `meta.title`（`meta.name` 带「合集·」前缀），
+     * 系列只有 `meta.name`（无前缀）。
+     */
+    suspend fun seasonsSeriesList(
+        mid: Long,
+        page: Int,
+        pageSize: Int = 10,
+    ): BiliAuthorCollectionPage {
+        val query = Wbi.sign(
+            params = mapOf(
+                "mid" to mid.toString(),
+                "page_num" to page.toString(),
+                "page_size" to pageSize.toString(),
+            ),
+            mixinKey = key(),
+            timestampSec = nowSec(),
+        )
+        val body = getTextNoRisk("$API/x/polymer/web-space/seasons_series_list?$query", headers())
+        val root = root(body)
+        val code = root.int("code") ?: -1
+        if (code != 0) throw codeError(code, root.string("message").orEmpty())
+        val data = root["data"] as? JsonObject ?: return BiliAuthorCollectionPage(emptyList(), null)
+        val lists = data["items_lists"] as? JsonObject
+            ?: return BiliAuthorCollectionPage(emptyList(), null)
+        val total = (lists["page"] as? JsonObject)?.int("total")
+
+        fun parseList(key: String, kind: String): List<BiliAuthorCollection> {
+            val array = lists[key] as? JsonArray ?: return emptyList()
+            return array.mapNotNull { element ->
+                val meta = (element as? JsonObject)?.get("meta") as? JsonObject ?: return@mapNotNull null
+                val id = when (kind) {
+                    "season" -> meta.long("season_id")
+                    else -> meta.long("series_id")
+                } ?: return@mapNotNull null
+                val title = when (kind) {
+                    "season" -> meta.string("title")?.takeIf { it.isNotBlank() }
+                        ?: meta.string("name")?.removePrefix("合集·")?.takeIf { it.isNotBlank() }
+                    else -> meta.string("name")?.takeIf { it.isNotBlank() }
+                } ?: return@mapNotNull null
+                val routeId = if (kind == "season") "${mid}_$id" else "series_${mid}_$id"
+                BiliAuthorCollection(
+                    kind = kind,
+                    routeId = routeId,
+                    title = title,
+                    cover = meta.string("cover")?.normalizeImageUrl(),
+                    total = meta.int("total"),
+                )
+            }
+        }
+
+        // 顺序照上游：合集在前、系列在后；同页内不重排。
+        return BiliAuthorCollectionPage(
+            items = parseList("seasons_list", "season") + parseList("series_list", "series"),
+            total = total,
+        )
+    }
+
+    /**
+     * 视频系列分集分页：`x/series/archives`（裸 GET，免签名）。
+     *
+     * 2027-01-02 匿名实测 `code=0`，`pn/ps` 真分页，`data.page={num,size,total}`。
+     * 与 UGC 合集不同，这里的 archives 是**精简结构**：有 bvid/title/pic/整数秒 duration/
+     * stat.view/upMid，但没有 owner.name、弹幕、点赞；[videoFrom] 对缺字段一律给默认值，
+     * 集内卡片不显示作者，可直接复用。
+     */
+    suspend fun seriesArchives(
+        mid: Long,
+        seriesId: Long,
+        page: Int,
+        pageSize: Int = 20,
+    ): BiliSeasonPage {
+        val url = "$API/x/series/archives?mid=$mid&series_id=$seriesId&pn=$page&ps=$pageSize"
+        val body = getTextNoRisk(url, headers())
+        val root = root(body)
+        val code = root.int("code") ?: -1
+        if (code != 0) throw codeError(code, root.string("message").orEmpty())
+        val data = root["data"] as? JsonObject ?: return BiliSeasonPage(emptyList(), null)
+        val archives = data["archives"] as? JsonArray
+        val videos = archives
+            ?.mapNotNull { element -> (element as? JsonObject)?.let { videoFrom(it) } }
+            .orEmpty()
+        val total = (data["page"] as? JsonObject)?.int("total")
+        return BiliSeasonPage(videos, total)
+    }
+
     suspend fun pages(bvid: String): List<BiliPage> {
         val body = http.getText("$API/x/player/pagelist?bvid=$bvid", headers())
         val root = root(body)
@@ -1532,6 +1643,8 @@ internal class BiliApi(private val http: WeftHttp) {
             cid = node.long("cid"),
             progressSec = node.int("progress"),
             parts = node.int("videos")?.takeIf { it > 1 },
+            // 普通节点在 owner.mid；视频系列分集的精简 archives 把 UP mid 放在顶层 upMid。
+            ownerMid = (node["owner"] as? JsonObject)?.long("mid") ?: node.long("upMid"),
         )
     }
 

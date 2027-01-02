@@ -43,6 +43,8 @@ class DetailViewModel(
         val resumeMs: Long = 0,
         /** 该源是否声明了评论能力，决定详情页显不显示「评论」入口。 */
         val commentsSupported: Boolean = false,
+        /** 该源是否声明「作者合集 / 系列」能力，决定详情页作者名是否可点进聚合页。 */
+        val authorCollectionsSupported: Boolean = false,
         /** 源支持点赞（登录态的源才有），false 时界面不出现点赞按钮。 */
         val likedSupported: Boolean = false,
         val liked: Boolean = false,
@@ -148,6 +150,10 @@ class DetailViewModel(
                             detail = detail,
                             favorite = mediaId.toString() in store.favoriteKeys(),
                             commentsSupported = hub.supports(mediaId.providerId, Capability.COMMENT),
+                            authorCollectionsSupported = hub.supports(
+                                mediaId.providerId,
+                                Capability.AUTHOR_COLLECTION,
+                            ),
                         )
                     }
                 }

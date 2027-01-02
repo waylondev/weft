@@ -98,6 +98,8 @@ fun DetailScreen(
     onPlay: (Episode?) -> Unit,
     onOpenComments: (String) -> Unit = {},
     onOpenCollection: (CollectionInfo) -> Unit = {},
+    /** 点击可点的 UP 名：进入该作者的合集 / 系列聚合页（仅能力支持且有 authorId 时可点）。 */
+    onOpenAuthorCollections: (authorId: String, authorName: String) -> Unit = { _, _ -> },
     onOpenRelated: (MediaItem) -> Unit = {},
     /** 进入详情前的列表卡片：收藏时用它补全播放量/日期/时长等结构化快照。 */
     sourceItem: MediaItem? = null,
@@ -356,8 +358,20 @@ fun DetailScreen(
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             detail.providerLabel?.takeIf { it.isNotBlank() }?.let { MetaChip(it.trim()) }
                             if (detail.isLive) MetaChip("直播")
-                            detail.author?.takeIf { it.isNotBlank() }?.let {
-                                MetaChip("${detail.authorLabel ?: "UP 主"} · ${it.trim().sanitizeDisplayText()}")
+                            detail.author?.takeIf { it.isNotBlank() }?.let { authorName ->
+                                val authorChip =
+                                    "${detail.authorLabel ?: "UP 主"} · ${authorName.trim().sanitizeDisplayText()}"
+                                val authorId = detail.authorId?.takeIf { it.isNotBlank() }
+                                // 能力驱动：源声明作者合集且详情带稳定 authorId 时，UP 名才是入口；
+                                // 否则保持纯展示胶囊，不放假按钮。
+                                if (state.authorCollectionsSupported && authorId != null) {
+                                    MetaChip(
+                                        text = authorChip,
+                                        onClick = { onOpenAuthorCollections(authorId, authorName.trim()) },
+                                    )
+                                } else {
+                                    MetaChip(authorChip)
+                                }
                             }
                             detail.genres.filter { it.isNotBlank() }.take(3).forEach { MetaChip(it.trim()) }
                             if (detail.metrics.isEmpty()) {

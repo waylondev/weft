@@ -140,6 +140,7 @@ class BiliCollectionTest {
         assertEquals("历史年度混剪", collection.title)
         assertEquals(14, collection.total)
         assertEquals("百万剪辑狮", detail.author)
+        assertEquals("335692980", detail.authorId)
     }
 
     @Test

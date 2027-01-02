@@ -10,6 +10,8 @@ enum class Capability {
     COMMENT,
     PGC,
     DOWNLOAD,
+    /** 作者（UP 主 / 频道）名下的合集、系列聚合页；入口由源能力驱动，不支持的源隐藏。 */
+    AUTHOR_COLLECTION,
 }
 
 /** 用户可选的清晰度上限。AUTO 表示不限制，交由候选列表与硬解能力决定。 */
@@ -176,6 +178,11 @@ data class MediaDetail(
      * 只描述「当前视频所在的这一个合集」，不承载 UP 全部投稿 / UP 合集聚合页。
      */
     val collection: CollectionInfo? = null,
+    /**
+     * 作者在源内的稳定 id（B 站为 UP 主 mid）。非空且源声明 [Capability.AUTHOR_COLLECTION]
+     * 时，详情页作者名可点进「作者的合集 / 系列」聚合页；null 时作者名仅作展示。
+     */
+    val authorId: String? = null,
 ) {
     /** 无分集信息时，详情页直接播放自身。 */
     val playableId: String get() = episodes.firstOrNull()?.id ?: id.value

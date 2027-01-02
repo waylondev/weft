@@ -26,6 +26,7 @@ import dev.waylon.weft.core.model.Quality
 import dev.waylon.weft.core.network.WeftHttp
 import dev.waylon.weft.core.provider.CommentSort
 import dev.waylon.weft.core.provider.AccountProvider
+import dev.waylon.weft.core.provider.AuthorCollectionProvider
 import dev.waylon.weft.core.provider.CloudFavoriteProvider
 import dev.waylon.weft.core.provider.CollectionProvider
 import dev.waylon.weft.core.provider.DanmakuProvider
@@ -53,7 +54,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class BiliProvider(
     private val http: WeftHttp = WeftHttp(),
 ) : VideoProvider, AccountProvider, SearchDiscovery, FilterableSearch, DanmakuProvider, SubtitleProvider, RelatedProvider,
-    CollectionProvider, LibraryProvider, WatchReporter, ReactionProvider, CloudFavoriteProvider {
+    CollectionProvider, AuthorCollectionProvider, LibraryProvider, WatchReporter, ReactionProvider, CloudFavoriteProvider {
 
     private val api = BiliApi(http)
 
@@ -291,6 +292,7 @@ class BiliProvider(
             Capability.DANMAKU,
             Capability.SUBTITLE,
             Capability.COMMENT,
+            Capability.AUTHOR_COLLECTION,
         )
 
     override suspend fun home(): List<FeedSection> {
@@ -475,25 +477,64 @@ class BiliProvider(
     }
 
     override suspend fun collectionPage(collectionId: String, page: Int, limit: Int): FeedPage {
+        val pageSize = limit.coerceIn(1, 30)
+        // 视频系列（series）与 UGC 合集（season）是两个上游接口，用前缀区分；
+        // 旧的 "<mid>_<seasonId>" 纯数字格式保持不变（详情入口、深链、已入库收藏都依赖它）。
+        if (collectionId.startsWith(SERIES_ID_PREFIX)) {
+            val parts = collectionId.removePrefix(SERIES_ID_PREFIX).split("_")
+            val mid = parts.getOrNull(0)?.toLongOrNull()
+            val seriesId = parts.getOrNull(1)?.toLongOrNull()
+            if (mid == null || seriesId == null) return FeedPage(emptyList(), null)
+            return api.seriesArchives(mid, seriesId, page, pageSize).toFeedPage(page, pageSize)
+        }
+
         // id 由 detail 的 CollectionInfo 生成："<mid>_<seasonId>"。
         // 非法 id 属于能力内的坏参数，返回空页（不把解析异常抛到 UI），与「上游成功但无内容」同处理。
         val parts = collectionId.split("_")
         val mid = parts.getOrNull(0)?.toLongOrNull()
         val seasonId = parts.getOrNull(1)?.toLongOrNull()
         if (mid == null || seasonId == null) return FeedPage(emptyList(), null)
+        return api.seasonArchives(mid, seasonId, page, pageSize).toFeedPage(page, pageSize)
+    }
 
-        val pageSize = limit.coerceIn(1, 30)
-        val result = api.seasonArchives(mid, seasonId, page, pageSize)
-        val items = result.videos.map(::toItem)
-        // 真分页：优先上游 total（data.page.total）；缺失时用「本页满页」启发式续页，空页即到底。
-        val nextPage = when {
-            items.isEmpty() -> null
-            result.total != null ->
-                if (page * pageSize < result.total) page + 1 else null
-            items.size >= pageSize -> page + 1
-            else -> null
+    /**
+     * 作者名下的合集/系列聚合。作者 id 就是 B 站 mid；非法 id 同坏参数返回空页、不发请求。
+     * 上游是「先合集后系列」的混合真分页，页长固定小值（见 [BiliApi.seasonsSeriesList]）。
+     */
+    override suspend fun authorCollections(authorId: String, page: Int, limit: Int): FeedPage {
+        val mid = authorId.toLongOrNull()
+        if (mid == null || mid <= 0) return FeedPage(emptyList(), null)
+        val pageSize = limit.coerceIn(1, AUTHOR_COLLECTION_PAGE_SIZE)
+        val result = api.seasonsSeriesList(mid, page, pageSize)
+        val items = result.items.map { summary ->
+            MediaItem(
+                id = MediaId(this.id, summary.routeId),
+                title = summary.title,
+                posterUrl = summary.cover,
+                // 合集/系列没有播放量与时长；集数走 subtitle，卡片元信息行在无结构化字段时回退显示它。
+                subtitle = summary.total?.takeIf { it > 0 }?.let { "$it 集" },
+                badge = if (summary.kind == "series") "系列" else "合集",
+            )
         }
-        return FeedPage(items, nextPage)
+        return FeedPage(items, nextPageOf(items, result.total, page, pageSize))
+    }
+
+    /** 合集 / 系列分集页统一的真分页判定：优先上游 total，缺失时用「本页满页」启发式，空页即到底。 */
+    private fun BiliApi.BiliSeasonPage.toFeedPage(page: Int, pageSize: Int): FeedPage {
+        val items = videos.map(::toItem)
+        return FeedPage(items, nextPageOf(items, total, page, pageSize))
+    }
+
+    private fun nextPageOf(
+        items: List<MediaItem>,
+        total: Int?,
+        page: Int,
+        pageSize: Int,
+    ): Int? = when {
+        items.isEmpty() -> null
+        total != null -> if (page * pageSize < total) page + 1 else null
+        items.size >= pageSize -> page + 1
+        else -> null
     }
 
     // ---------------- 我的库 ----------------
@@ -730,6 +771,7 @@ class BiliProvider(
                     null
                 }
             },
+            authorId = info?.ownerMid?.toString(),
         )
     }
 
@@ -862,6 +904,12 @@ class BiliProvider(
 
         /** 直播的 MediaId 约定：`live:{roomId}`。与视频的 `BVxxxx|cid` 形态互不冲突。 */
         const val LIVE_PREFIX = "live:"
+
+        /** 视频系列（series）合集 id 前缀，与 UGC 合集的纯数字 `<mid>_<seasonId>` 区分。 */
+        const val SERIES_ID_PREFIX = "series_"
+
+        /** 作者合集/系列混合列表的页长：上游每项预载 archives，ps=10 实测稳定，过大易 -504/-400。 */
+        private const val AUTHOR_COLLECTION_PAGE_SIZE = 10
 
         /** 首页结果在内存里留 3 分钟：TV 上反复进出首页不该重复冷启动握手。 */
         private const val HOME_TTL_MS = 180_000L

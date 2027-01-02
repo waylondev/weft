@@ -391,6 +391,24 @@ class ProviderHub(
         }
     }
 
+    /**
+     * 作者合集 / 系列聚合分页。源不支持 [AuthorCollectionProvider] 时返回空页（能力缺失，
+     * 详情页本就不显示作者入口）；网络 / 超时 / 上游异常原样抛出，由调用方区分首屏错误与续页重试，
+     * 不吞成空页冒充到底。超时复用内容页的 [homeTimeoutMs]。
+     */
+    suspend fun authorCollections(
+        providerId: String,
+        authorId: String,
+        page: Int = 1,
+        limit: Int = 20,
+    ): FeedPage {
+        val target = provider(providerId) ?: return FeedPage(emptyList(), null)
+        val author = target as? AuthorCollectionProvider ?: return FeedPage(emptyList(), null)
+        return withProviderTimeout(target, homeTimeoutMs) {
+            author.authorCollections(authorId, page, limit)
+        }
+    }
+
     suspend fun resolve(id: MediaId, quality: Quality): PlaybackSpec {
         val provider = provider(id.providerId) ?: throw ProviderError.NotFound("未知源 ${id.providerId}")
         return withProviderTimeout(provider, resolveTimeoutMs) { provider.resolve(id, quality) }

@@ -177,14 +177,48 @@ private fun buttonFill(tone: ButtonTone, focused: Boolean, solid: Color): Brush 
         SolidColor(solid)
     }
 
+/**
+ * 元信息小胶囊（来源 / UP 主 / 分区等）。
+ *
+ * [onClick] 为 null 时是纯展示，外观与历史完全一致；非 null 时变成可聚焦的轻量入口
+ * （如详情页 UP 名 → 作者合集），静止仍是同一圈细边，遥控聚焦时边框切强调色，
+ * 不做放大 / 抬升 / 光晕，避免在一排 meta 标签里显得像主按钮。
+ */
 @Composable
-fun MetaChip(text: String, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier
-            .border(1.dp, WeftColors.Outline, RoundedCornerShape(6.dp))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-    ) {
-        Text(text = text, style = WeftType.Mono, color = WeftColors.TextSecondary)
+fun MetaChip(
+    text: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    focusRequester: FocusRequester? = null,
+) {
+    val shape = RoundedCornerShape(6.dp)
+    val content: @Composable (borderColor: Color) -> Unit = { borderColor ->
+        Row(
+            modifier = Modifier
+                .border(1.dp, borderColor, shape)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        ) {
+            Text(text = text, style = WeftType.Mono, color = WeftColors.TextSecondary)
+        }
+    }
+    if (onClick == null) {
+        content(WeftColors.Outline)
+    } else {
+        var focused by remember { mutableStateOf(false) }
+        FocusableSurface(
+            onClick = onClick,
+            modifier = modifier,
+            shape = shape,
+            focusScale = 1.04f,
+            focusElevation = 0f,
+            liftDp = 0.dp,
+            glow = false,
+            chrome = false,
+            focusRequester = focusRequester,
+            onFocused = { focused = it },
+        ) {
+            content(if (focused) WeftColors.Accent else WeftColors.Outline)
+        }
     }
 }
 

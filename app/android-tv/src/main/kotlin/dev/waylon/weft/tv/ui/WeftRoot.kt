@@ -479,6 +479,58 @@ fun WeftRoot(
                         // 压栈进详情：从详情返回时回到合集并保留滚动位置（VM 与网格状态随返回栈保存）。
                         navController.navigate(Routes.detail(item.id))
                     },
+                    // 合集页兜底：从某个合集顺手看该 UP 的全部合集 / 系列。合集 id 含 mid，可反解；
+                    // 这里没有作者名，标题留空（作者页副标题不显示），不拿合集名冒充作者名。
+                    // 能力位驱动：不支持作者合集的源不显示入口，避免点进去是空页。
+                    onOpenAuthor = if (vm.authorCollectionSupported) {
+                        vm.authorId?.let { authorId ->
+                            { navController.navigate(Routes.authorCollections(providerId, authorId, "")) }
+                        }
+                    } else {
+                        null
+                    },
+                )
+            }
+
+            composable(
+                Routes.AUTHOR_COLLECTIONS,
+                arguments = listOf(
+                    navArgument("providerId") { type = NavType.StringType },
+                    navArgument("authorId") { type = NavType.StringType },
+                    navArgument("title") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                ),
+            ) { entry ->
+                val providerId = entry.arguments?.getString("providerId").orEmpty()
+                val authorId = entry.arguments?.getString("authorId").orEmpty()
+                val authorName = entry.arguments?.getString("title").orEmpty()
+                val vm: AuthorCollectionsViewModel = viewModel(
+                    key = "author-collections-$providerId-$authorId",
+                    factory = viewModelFactory {
+                        initializer {
+                            AuthorCollectionsViewModel(
+                                hub = koinGet(),
+                                providerId = providerId,
+                                authorId = authorId,
+                                title = authorName,
+                            )
+                        }
+                    },
+                )
+                AuthorCollectionsScreen(
+                    vm = vm,
+                    authorName = authorName,
+                    onBack = { navController.popBackStack() },
+                    onOpen = { item ->
+                        detailSources[item.id] = item
+                        // 合集 / 系列卡片 → 现有合集分集页；season 走 seasons_archives_list，
+                        // series 走 x/series/archives，由 BiliProvider.collectionPage 按 id 前缀路由。
+                        navController.navigate(
+                            Routes.collection(item.id.providerId, item.id.value, item.title),
+                        )
+                    },
                 )
             }
 
@@ -506,6 +558,11 @@ fun WeftRoot(
                         onOpenCollection = { info ->
                             navController.navigate(
                                 Routes.collection(mediaId.providerId, info.id, info.title),
+                            )
+                        },
+                        onOpenAuthorCollections = { authorId, authorName ->
+                            navController.navigate(
+                                Routes.authorCollections(mediaId.providerId, authorId, authorName),
                             )
                         },
                         onOpenRelated = { item ->

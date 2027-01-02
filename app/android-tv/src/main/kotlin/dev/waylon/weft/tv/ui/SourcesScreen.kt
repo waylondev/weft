@@ -306,6 +306,7 @@ private val dev.waylon.weft.core.model.Capability.label: String
         dev.waylon.weft.core.model.Capability.COMMENT -> "评论"
         dev.waylon.weft.core.model.Capability.PGC -> "影视库"
         dev.waylon.weft.core.model.Capability.DOWNLOAD -> "离线"
+        dev.waylon.weft.core.model.Capability.AUTHOR_COLLECTION -> "作者合集"
     }
 
 /**
