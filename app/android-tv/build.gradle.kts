@@ -179,3 +179,83 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kermit)
 }
+
+// 发布签名防呆：本机存在正式 keystore 时，assembleRelease 成功后强制校验 APK 证书指纹，
+// 防止 keystore/口令缺失时静默回退 debug 签名、却被当成发布包分发。
+// CI 没有 keystore（release 回退 debug 仅用于上传测试产物），此时不挂载该检查、不阻断流水线；
+// CI 侧的 apksigner 签名有效性校验见 .github/workflows/ci.yml。
+val expectedReleaseCertSha256 =
+    "6ad192df4ac074c93f52c0fbe22376eca2a85bc07e0a447d87633da062e63f48"
+
+if (releaseKeystore.exists()) {
+    // AGP 9 移除了 android.sdkDirectory，这里直接从环境变量 / local.properties 定位 SDK，
+    // 避免依赖具体 AGP API；CI 走 ANDROID_HOME，本机走 local.properties 的 sdk.dir。
+    fun resolveAndroidSdkDir(): File? {
+        listOf("ANDROID_HOME", "ANDROID_SDK_ROOT").forEach { name ->
+            System.getenv(name)?.takeIf { it.isNotBlank() }?.let { return File(it) }
+        }
+        val localProps = rootProject.file("local.properties")
+        if (localProps.exists()) {
+            val props = Properties()
+            localProps.inputStream().use { props.load(it) }
+            props.getProperty("sdk.dir")?.takeIf { it.isNotBlank() }?.let { return File(it) }
+        }
+        listOf(
+            "/home/user/toolchain/android-sdk",
+            "/home/user/Android/Sdk",
+            "${System.getProperty("user.home")}/Android/Sdk",
+        ).forEach { path ->
+            File(path).takeIf { it.exists() }?.let { return it }
+        }
+        return null
+    }
+
+    fun resolveApksigner(sdkDir: File): File? {
+        val exe = if (System.getProperty("os.name").lowercase().contains("win")) {
+            "apksigner.bat"
+        } else {
+            "apksigner"
+        }
+        val buildTools = File(sdkDir, "build-tools")
+        return buildTools.listFiles()
+            ?.filter { it.isDirectory && File(it, exe).exists() }
+            ?.maxByOrNull { it.name }
+            ?.let { File(it, exe) }
+    }
+
+    fun verifyReleaseSignature() {
+        val sdkDir = resolveAndroidSdkDir()
+            ?: error("未找到 Android SDK（ANDROID_HOME / local.properties sdk.dir），无法校验 release 签名")
+        val apksigner = resolveApksigner(sdkDir)
+            ?: error("未找到 apksigner（$sdkDir/build-tools/*/），请安装 Android SDK build-tools")
+        val apkDir = layout.buildDirectory.dir("outputs/apk/release").get().asFile
+        val apks = apkDir.listFiles { f ->
+            f.isFile && f.extension.equals("apk", ignoreCase = true) &&
+                !f.name.contains("unsigned", ignoreCase = true)
+        }?.sortedBy { it.name }.orEmpty()
+        require(apks.isNotEmpty()) { "未在 ${apkDir.absolutePath} 找到 release APK" }
+
+        apks.forEach { apk ->
+            val process = ProcessBuilder(
+                apksigner.absolutePath, "verify", "--print-certs", apk.absolutePath,
+            ).redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().readText()
+            val exit = process.waitFor()
+            if (exit != 0) {
+                error("apksigner verify 失败（exit=$exit）：\n$output")
+            }
+            val digest = Regex("SHA-256 digest:\\s*([0-9a-fA-F:]+)")
+                .find(output)?.groupValues?.get(1)?.replace(":", "")?.lowercase()
+            require(digest == expectedReleaseCertSha256) {
+                "release APK ${apk.name} 的签名证书不是正式指纹。\n" +
+                    "  实际：$digest\n  期望：$expectedReleaseCertSha256\n" +
+                    "若为 debug 回退包，说明 keystore/口令未生效，禁止作为发布包。\n$output"
+            }
+            logger.lifecycle("✅ verifyReleaseSignature: ${apk.name} 正式证书指纹匹配 $digest")
+        }
+    }
+
+    tasks.matching { it.name == "assembleRelease" }.configureEach {
+        doLast { verifyReleaseSignature() }
+    }
+}

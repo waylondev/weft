@@ -72,6 +72,21 @@ object OfflineDownloads {
     private const val INDEX = "index.json"
     private const val TAG = "WeftDownload"
 
+    /** 下载前额外预留的空间，避免恰好写满导致系统或其它应用异常。 */
+    private const val RESERVE_BYTES = 50L * 1024 * 1024
+
+    /**
+     * 空间预检纯逻辑：拿不到总大小（[requiredBytes]<=0，如 HEAD 不支持）时不拦截，避免误杀；
+     * 已知大小时要求可用空间不少于「总大小 + 预留」。
+     */
+    internal fun hasEnoughSpace(
+        usableBytes: Long,
+        requiredBytes: Long,
+        reserveBytes: Long = RESERVE_BYTES,
+    ): Boolean = requiredBytes <= 0L || usableBytes >= requiredBytes + reserveBytes
+
+    private fun formatMb(bytes: Long): String = "%.1f MB".format(bytes / 1024.0 / 1024.0)
+
     private var root: File? = null
     private var hub: ProviderHub? = null
     private var store: WeftStore? = null
@@ -287,19 +302,42 @@ object OfflineDownloads {
         val total = sizes.sum()
         update(entry.key) { it.copy(totalBytes = total, durationMs = spec.durationMs ?: it.durationMs) }
 
+        // 电视盒子存储常被占满：开始写之前先预检，避免下到一半磁盘满、留下残片还反复重试。
+        // HEAD 拿不到大小（total=0）时不拦截，交给实际写入与系统报错。
+        val usable = dir.usableSpace
+        if (!hasEnoughSpace(usable, total)) {
+            val message = "存储空间不足：需要约 ${formatMb(total)}，当前可用 ${formatMb(usable)}，请清理后重试"
+            update(entry.key) {
+                it.copy(state = DownloadEntry.FAILED, error = message, doneBytes = 0, totalBytes = total)
+            }
+            Diag.log(TAG, "空间不足，跳过缓存 ${entry.key} need=$total usable=$usable")
+            return@withContext
+        }
+
         val files = mutableListOf<String>()
         var written = 0L
         var lastPersist = 0L
         urls.forEachIndexed { index, url ->
-            if (isCancelled(entry.key)) return@withContext
+            if (isCancelled(entry.key)) {
+                // 取消发生在分片边界：删掉可能只写了一半的当前分片，避免残片长期占空间。
+                File(dir, "part$index.mp4").delete()
+                return@withContext
+            }
             val file = File(dir, "part$index.mp4")
-            fetch(url, candidate.headers, file) { delta ->
-                written += delta
-                val now = System.currentTimeMillis()
-                if (now - lastPersist > 400) {
-                    lastPersist = now
-                    update(entry.key) { it.copy(doneBytes = written) }
+            try {
+                fetch(url, candidate.headers, file) { delta ->
+                    written += delta
+                    val now = System.currentTimeMillis()
+                    if (now - lastPersist > 400) {
+                        lastPersist = now
+                        update(entry.key) { it.copy(doneBytes = written) }
+                    }
                 }
+            } catch (t: Throwable) {
+                // 网络中断 / 磁盘满等：删除写了一半的当前分片再上抛，由队列标记失败；
+                // 已完成的前序分片保留（重试时同名覆盖），删除整条缓存时目录会被整体清掉。
+                runCatching { file.delete() }
+                throw t
             }
             files += file.absolutePath
         }

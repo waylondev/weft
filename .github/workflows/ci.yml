@@ -68,6 +68,39 @@ jobs:
       - name: Assemble debug + release
         run: ./gradlew :app:android-tv:assembleDebug :app:android-tv:assembleRelease --stacktrace --no-daemon
 
+      # CI 没有正式 keystore，release 会回退 debug 签名（仅用于测试产物，不可分发）。
+      # 这里校验每个 APK 签名有效并打印证书指纹；正式发布指纹由本地
+      # verifyReleaseSignature 任务（存在 weft-release.jks 时，assembleRelease 后强制）校验。
+      - name: Verify APK signatures (apksigner)
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          APKSIGNER="$(command -v apksigner || true)"
+          if [ -z "$APKSIGNER" ] && [ -n "$SDK_ROOT" ]; then
+            APKSIGNER="$(ls "$SDK_ROOT"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)"
+          fi
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::未找到 apksigner（ANDROID_HOME=$SDK_ROOT）"
+            exit 1
+          fi
+          echo "using $APKSIGNER"
+          shopt -s nullglob
+          found=0
+          for apk in \
+            app/android-tv/build/outputs/apk/debug/*.apk \
+            app/android-tv/build/outputs/apk/release/*.apk; do
+            [ -e "$apk" ] || continue
+            found=1
+            echo "== verify $apk =="
+            "$APKSIGNER" verify --verbose "$apk"
+            "$APKSIGNER" verify --print-certs "$apk" \
+              | grep -E "SHA-256 digest|certificate DN" || true
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "::error::没有找到待校验的 APK"
+            exit 1
+          fi
+
       - name: Collect APKs
         run: |
           mkdir -p artifacts
